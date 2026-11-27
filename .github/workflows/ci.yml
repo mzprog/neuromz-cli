@@ -61,6 +61,8 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }} -DNMZ_SERVER="$PWD/server-build/neuromz-server" $NMZP_ARG
       - run: cmake --build build -j 4
       - run: ctest --test-dir build --output-on-failure
+      - name: The remote section ran against the server
+        run: grep -E "remote checks run|CLI checks" build/Testing/Temporary/LastTest.log && grep -q "remote checks run" build/Testing/Temporary/LastTest.log
 
   sanitize:
     name: Linux ${{ matrix.cc }} ASan + UBSan
@@ -123,6 +125,8 @@ jobs:
         run: cmake -S . -B build -DNMZ_SERVER="$(cygpath -m "$PWD")/server-build/Release/neuromz-server.exe" $NMZP_ARG
       - run: cmake --build build --config Release -j 4
       - run: ctest --test-dir build -C Release --output-on-failure
+      - name: The remote section ran against the server
+        run: grep -E "remote checks run|CLI checks" build/Testing/Temporary/LastTest.log && grep -q "remote checks run" build/Testing/Temporary/LastTest.log
 
   # The library's CUDA backend, compiled with the program (no GPU here: the
   # smoke test checks that "auto" falls back to the CPU and that --device
