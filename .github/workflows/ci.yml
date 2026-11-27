@@ -1,8 +1,9 @@
 # CI for the neuromz program: builds against the pinned library release
 # (FetchContent, NMZ_LIBRARY_TAG) and runs the CLI smoke test on Linux
 # (GCC, Clang, ASan + UBSan), Windows (MSVC; the smoke test in Git's bash)
-# and macOS. One job builds against the library's master branch, so a
-# library change that breaks the program shows up before a release.
+# and macOS, and with the library's CUDA backend on Linux. One job builds
+# against the library's master branch, so a library change that breaks the
+# program shows up before a release.
 # No dataset downloads and no benchmarks: those checks are skipped.
 name: CI
 on:
@@ -59,6 +60,32 @@ jobs:
       - run: cmake -S . -B build # the newest Visual Studio, x64
       - run: cmake --build build --config Release -j 4
       - run: ctest --test-dir build -C Release --output-on-failure
+
+  # The library's CUDA backend, compiled with the program (no GPU here: the
+  # smoke test checks that "auto" falls back to the CPU and that --device
+  # cuda fails cleanly). nvcc and the runtime from NVIDIA's redistributables.
+  cuda-linux:
+    name: Linux CUDA 13.5 (compile; smoke test without a GPU)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: CUDA 13.5.0 (nvcc, nvvm, runtime, headers)
+        run: |
+          set -euo pipefail
+          base=https://developer.download.nvidia.com/compute/cuda/redist
+          curl -fsSL "$base/redistrib_13.5.0.json" -o redist.json
+          mkdir -p "$HOME/cuda"
+          for pkg in cuda_nvcc cuda_cudart cuda_crt cccl libnvvm; do
+            rel=$(python3 -c "import json; print(json.load(open('redist.json'))['$pkg']['linux-x86_64']['relative_path'])")
+            curl -fsSL "$base/$rel" -o pkg.tar.xz
+            tar -xf pkg.tar.xz --strip-components=1 -C "$HOME/cuda"
+          done
+          # the archives install into lib/; nvcc.profile links from lib64/
+          [ -e "$HOME/cuda/lib64" ] || ln -s lib "$HOME/cuda/lib64"
+          echo "CUDA=$HOME/cuda" >> "$GITHUB_ENV"
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNMZ_CUDA=ON -DCMAKE_CUDA_COMPILER="$CUDA/bin/nvcc" -DCUDAToolkit_ROOT="$CUDA"
+      - run: cmake --build build -j 4
+      - run: ctest --test-dir build --output-on-failure
 
   macos:
     name: macOS Apple Clang
