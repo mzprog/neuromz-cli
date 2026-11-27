@@ -14,7 +14,7 @@
 #   -DNMZ_LOCAL_PATH=../neuromz  a local checkout (for working on both at once)
 #   -DNMZ_USE_INSTALLED=ON     an installed package: find_package(neuromz)
 cmake_minimum_required(VERSION 3.21)
-project(neuromz_cli VERSION 2.2.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
+project(neuromz_cli VERSION 2.3.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
 
 set(NMZ_LIBRARY_TAG "v2.2.0" CACHE STRING "Release tag of the NeuroMZ library fetched from GitHub")
 set(NMZ_LIBRARY_REPO "https://github.com/mzprog/neuromz.git" CACHE STRING "Git URL of the NeuroMZ library")
@@ -24,7 +24,7 @@ option(NMZ_CLI_WERROR "Treat compiler warnings in the CLI as errors" ON)
 option(NMZ_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(NMZ_OPENMP "Multi-threaded matrix products and attention heads in the library (OpenMP)" OFF)
 option(NMZ_CUDA "Build the library's CUDA backend: --device cuda trains on an NVIDIA GPU" OFF)
-set(NMZP_TAG "v1.0.0" CACHE STRING "Release tag of neuromz-protocol (the remote mode's wire format)")
+set(NMZP_TAG "v2.0.0" CACHE STRING "Release tag of neuromz-protocol (the remote mode's protocol 2)")
 set(NMZP_REPO "https://github.com/mzprog/neuromz-protocol.git" CACHE STRING "Git URL of neuromz-protocol")
 set(NMZP_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-protocol instead (e.g. ../neuromz-protocol)")
 set(NMZ_SERVER "" CACHE FILEPATH "A neuromz-server program for the smoke test's remote section (else skipped)")
@@ -78,7 +78,7 @@ else()
   set(NMZ_LIB_SOURCE_DIR "${neuromz_SOURCE_DIR}")
 endif()
 
-# the remote mode's wire format (JSON, HTTP, SSE): neuromz-protocol's nmzp
+# the remote mode's protocol 2 (frames, MessagePack, the handshake): neuromz-protocol's nmzp
 if(NMZP_LOCAL_PATH)
   get_filename_component(_proto "${NMZP_LOCAL_PATH}" ABSOLUTE BASE_DIR "${PROJECT_SOURCE_DIR}")
   message(STATUS "NeuroMZ protocol: local checkout ${_proto}")
@@ -97,6 +97,8 @@ add_executable(neuromz_cli
 set_target_properties(neuromz_cli PROPERTIES OUTPUT_NAME neuromz C_STANDARD 11 C_STANDARD_REQUIRED ON
                                              C_EXTENSIONS OFF)
 target_link_libraries(neuromz_cli PRIVATE neuromz::neuromz nmzp::nmzp cli_flags)
+# the program's own version (since 2.3 it is not always the library's)
+target_compile_definitions(neuromz_cli PRIVATE NMZ_CLI_VERSION="${PROJECT_VERSION}")
 if(WIN32)
   target_link_libraries(neuromz_cli PRIVATE shell32) # CommandLineToArgvW (UTF-8 argv)
 endif()
