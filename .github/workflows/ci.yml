@@ -29,7 +29,7 @@ permissions:
   contents: read
 
 env:
-  NMZ_SERVER_REF: ${{ inputs.server_ref != '' && inputs.server_ref || 'v0.1.0' }}
+  NMZ_SERVER_REF: ${{ inputs.server_ref != '' && inputs.server_ref || 'v0.2.0' }}
   # with protocol_ref: the protocol from a checkout, for the program and the server alike
   NMZP_ARG: ${{ inputs.protocol_ref != '' && format('-DNMZP_LOCAL_PATH={0}/protocol', github.workspace) || '' }}
 

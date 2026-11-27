@@ -8,7 +8,7 @@
  *     [local]
  *     mode = local
  *     [gpu]
- *     host = 192.168.1.20      # host[:port]
+ *     host = 192.168.1.20      # host[:port] (not a URL)
  *     port = 8470
  *     token = nmz_...
  *     save = server            # or client
@@ -19,7 +19,10 @@
  * `trace` compute on the server; a local data file is uploaded once (named
  * by its SHA-256, so the same file is never sent twice). `show` downloads
  * the model and shows it with the program's own views. Every command says
- * which server it used. Plain HTTP: TLS through a reverse proxy. */
+ * which server it used. Protocol 2 (PROTOCOL.md): one connection, the token
+ * proved in the handshake and never sent, files in chunks with their
+ * SHA-256, the training progress pushed by the server; no TLS yet (an SSH
+ * tunnel or a VPN beyond a trusted network). */
 #include "cli.h"
 
 #include <math.h>
@@ -27,6 +30,7 @@
 #include <string.h>
 
 #include "nmzp.h"
+#include "nmzp_json.h"
 
 /* ------------------------------------------------------------ config */
 
@@ -122,8 +126,8 @@ static int read_profile(const char *want, cli_remote *r, int *is_local) {
                 *is_local = !strcmp(v, "local");
             } else if (!strcmp(k, "host")) {
                 if (nmzp_parse_hostport(v, r->host, sizeof r->host, &r->port)) {
-                    fprintf(stderr, "error: %s:%d: host is HOST or HOST:PORT (plain HTTP; for TLS use a proxy)\n", path,
-                            line_no);
+                    fprintf(stderr, "error: %s:%d: host is HOST or HOST:PORT, not a URL (http:// was protocol 1)\n",
+                            path, line_no);
                     fclose(f);
                     return -1;
                 }
@@ -169,7 +173,7 @@ int cli_remote_setup(cli_state *st, const char *profile, const char *host, const
     if ((rc = read_profile(profile, r, &local)) < 0) return 1;
     if (host) {
         if (nmzp_parse_hostport(host, r->host, sizeof r->host, &r->port)) {
-            fprintf(stderr, "error: --host takes HOST or HOST:PORT (plain HTTP), got '%s'\n", host);
+            fprintf(stderr, "error: --host takes HOST or HOST:PORT (not a URL), got '%s'\n", host);
             return 1;
         }
         local = 0;
@@ -216,47 +220,85 @@ static nmzp_client *client(cli_state *st) {
         c = calloc(1, sizeof *c);
         if (!c) return NULL;
         nmzp_client_init(c, st->remote.host, st->remote.port, st->remote.token);
-        snprintf(c->user_agent, sizeof c->user_agent, "neuromz-cli/%s", NMZ_VERSION_STRING);
+        snprintf(c->name, sizeof c->name, "neuromz-cli");
+        snprintf(c->version, sizeof c->version, "%s", NMZ_CLI_VERSION);
         c->timeout_ms = 600000; /* inference on a big model may take a while */
         st->remote.client = c;
     }
     return c;
 }
 
+/* a request map being written: "op" first */
+typedef struct req {
+    nmzp_buf b;
+    nmzp_mw w;
+} req;
+
+static nmzp_mw *begin(req *r, const char *op) {
+    nmzp_buf_init(&r->b);
+    nmzp_mw_init(&r->w, &r->b);
+    nmzp_mw_map(&r->w);
+    nmzp_mw_kstr(&r->w, "op", op);
+    return &r->w;
+}
+
 typedef struct reply {
-    nmzp_response r;
-    nmzp_json *j;
+    int status; /* 0 = the answer (v), 1 = the server's ERROR (e), -1 = no connection (e.message) */
+    nmzp_val *v;
+    nmzp_error e;
 } reply;
 
 static void reply_free(reply *rp) {
-    nmzp_response_free(&rp->r);
-    nmzp_json_free(rp->j);
+    nmzp_val_free(rp->v);
     memset(rp, 0, sizeof *rp);
-}
-
-/* one request; -1 = the server could not be reached (printed) */
-static int call(cli_state *st, const char *method, const char *path, const char *ctype, const void *body, size_t n,
-                reply *rp) {
-    nmzp_client *c = client(st);
-    memset(rp, 0, sizeof *rp);
-    if (!c) return cli_fail("out of memory%s", NULL), -1;
-    if (nmzp_client_request(c, method, path, body ? (ctype ? ctype : "application/json") : NULL, body,
-                            body ? (n ? n : strlen((const char *)body)) : 0, NULL, &rp->r)) {
-        fprintf(stderr, "error: %s: %s\n", cli_remote_where(st), c->err);
-        return -1;
-    }
-    if (rp->r.body.len && rp->r.body.data[0] == '{') rp->j = nmzp_json_parse(rp->r.body.data, rp->r.body.len, 64, NULL, 0);
-    return rp->r.status;
 }
 
 /* an error answer, printed with where it came from; returns 1 */
 static int server_error(cli_state *st, const reply *rp) {
-    char msg[900];
-    nmzp_response_error(&rp->r, msg, sizeof msg);
-    fprintf(stderr, "error: %s: %s\n", cli_remote_where(st), msg);
-    if (rp->r.status == 401)
+    if (rp->status < 0 && rp->e.code <= 0) { /* no connection: the reason is in the message */
+        fprintf(stderr, "error: %s: %s\n", cli_remote_where(st), rp->e.message);
+        return 1;
+    }
+    fprintf(stderr, "error: %s: %s: %s\n", cli_remote_where(st), rp->e.name, rp->e.message);
+    if (rp->e.code == NMZP_E_UNAUTHORIZED)
         fprintf(stderr, "  (the token is missing or wrong: `token =` in the profile, or --token)\n");
     return 1;
+}
+
+/* send r (consumed) and wait for its answer */
+static int call(cli_state *st, req *r, reply *rp) {
+    nmzp_client *c = client(st);
+    memset(rp, 0, sizeof *rp);
+    nmzp_mw_end_map(&r->w);
+    if (!c) {
+        nmzp_buf_free(&r->b);
+        rp->status = -1;
+        snprintf(rp->e.message, sizeof rp->e.message, "out of memory");
+        return -1;
+    }
+    rp->status = nmzp_call(c, &r->b, &rp->v, &rp->e);
+    nmzp_buf_free(&r->b);
+    return rp->status;
+}
+
+static int upload(cli_state *st, req *r, const void *data, size_t n, reply *rp) {
+    nmzp_client *c = client(st);
+    memset(rp, 0, sizeof *rp);
+    nmzp_mw_kint(&r->w, "size", (long long)n);
+    nmzp_mw_end_map(&r->w);
+    rp->status = c ? nmzp_call_upload_mem(c, &r->b, data, n, &rp->v, &rp->e) : -1;
+    nmzp_buf_free(&r->b);
+    return rp->status;
+}
+
+/* a download (a model file, a trace) into out; rp->v = its head */
+static int download(cli_state *st, req *r, nmzp_buf *out, reply *rp) {
+    nmzp_client *c = client(st);
+    memset(rp, 0, sizeof *rp);
+    nmzp_mw_end_map(&r->w);
+    rp->status = c ? nmzp_call_download(c, &r->b, &rp->v, nmzp_write_to_buf, out, &rp->e) : -1;
+    nmzp_buf_free(&r->b);
+    return rp->status;
 }
 
 static int need_model(cli_state *st) {
@@ -265,12 +307,6 @@ static int need_model(cli_state *st) {
                     "with `load NAME`\n",
             cli_remote_where(st));
     return 0;
-}
-
-static const char *mpath(cli_state *st, const char *suffix) {
-    static char b[300];
-    snprintf(b, sizeof b, "/v1/models/%s%s", st->remote.model, suffix);
-    return b;
 }
 
 static void random_name(char *out, size_t n, const char *prefix) {
@@ -331,12 +367,12 @@ static char *read_all(const char *path, size_t *n) {
 
 /* upload a local file as a dataset (once: named by its content); the name into out */
 static int put_dataset(cli_state *st, const char *file, const char *format, const char *labels, char *out, size_t n) {
-    char hex[65], base[48], path[400];
+    char hex[65], base[48];
     size_t len, i, w = 0;
     char *data = read_all(file, &len);
     const char *b = file;
+    req r;
     reply rp;
-    int status;
     if (!data) return fprintf(stderr, "error: cannot read %s\n", file), 1;
     nmzp_sha256_hex(data, len, hex);
     for (i = 0; file[i]; i++)
@@ -347,26 +383,31 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
     }
     base[w] = '\0';
     snprintf(out, n, "%s-%.10s", w && base[0] != '-' ? base : "data", hex);
-    snprintf(path, sizeof path, "/v1/datasets/%s", out);
-    status = call(st, "GET", path, NULL, NULL, 0, &rp);
-    if (status == 200 && nmzp_json_get_str(rp.j, "sha256") && !strcmp(nmzp_json_get_str(rp.j, "sha256"), hex)) {
+    begin(&r, "datasets.describe");
+    nmzp_mw_kstr(&r.w, "name", out);
+    if (call(st, &r, &rp) == 0 && nmzp_get_str(rp.v, "sha256") && !strcmp(nmzp_get_str(rp.v, "sha256"), hex)) {
         reply_free(&rp);
         free(data);
         return 0; /* the server has it already */
     }
-    reply_free(&rp);
-    if (status < 0) {
+    if (rp.status < 0) {
+        server_error(st, &rp);
+        reply_free(&rp);
         free(data);
         return 1;
     }
-    snprintf(path, sizeof path, "/v1/datasets/%s?format=%s&overwrite=true%s%s", out, format, labels ? "&labels=" : "",
-             labels ? labels : "");
-    status = call(st, "PUT", path, "application/octet-stream", data, len, &rp);
+    reply_free(&rp);
+    begin(&r, "datasets.upload");
+    nmzp_mw_kstr(&r.w, "name", out);
+    nmzp_mw_kstr(&r.w, "format", format);
+    if (labels) nmzp_mw_kstr(&r.w, "labels", labels);
+    nmzp_mw_kbool(&r.w, "overwrite", 1);
+    upload(st, &r, data, len, &rp);
     free(data);
-    if (status != 200 && status != 201) {
-        int r = status < 0 ? 1 : server_error(st, &rp);
+    if (rp.status != 0) {
+        int rc = server_error(st, &rp);
         reply_free(&rp);
-        return r;
+        return rc;
     }
     printf("(uploaded %s, %.1f KiB, to %s as dataset %s)\n", file, len / 1024.0, cli_remote_where(st), out);
     reply_free(&rp);
@@ -409,51 +450,65 @@ static int remote_data(cli_state *st, const char *spec, int want_test, int seque
 
 /* the server's description of the current model */
 static int model_info(cli_state *st, reply *rp) {
-    int status = call(st, "GET", mpath(st, ""), NULL, NULL, 0, rp);
-    if (status == 200 && rp->j) return 0;
-    if (status >= 0) server_error(st, rp);
+    req r;
+    begin(&r, "models.describe");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    if (call(st, &r, rp) == 0) return 0;
+    server_error(st, rp);
     reply_free(rp);
     return 1;
 }
 
 static int is_sequence(const reply *info) {
     int b = 0;
-    nmzp_json_get_bool(info->j, "sequence", &b);
+    nmzp_get_bool(info->v, "sequence", &b);
     return b;
+}
+
+static int cross_entropy(const reply *info) {
+    const char *loss = nmzp_get_str(info->v, "loss");
+    return loss && strstr(loss, "cross") != NULL;
 }
 
 /* the model on the server, downloaded into st->net (for views); cached by version */
 static int fetch(cli_state *st) {
     reply info, file;
-    double v = 0;
+    req r;
+    long long v = 0;
     char tmp[1100];
     FILE *f;
     nmz_net *net = NULL;
+    nmzp_buf data;
     if (model_info(st, &info)) return 1;
-    nmzp_json_get_num(info.j, "version", &v);
+    nmzp_get_int(info.v, "version", &v);
     reply_free(&info);
     if (st->net && st->remote.fetched == (long)v) return 0;
-    if (call(st, "GET", mpath(st, "/file"), NULL, NULL, 0, &file) != 200) {
-        int r = file.r.status ? server_error(st, &file) : 1;
+    nmzp_buf_init(&data);
+    begin(&r, "models.download");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    if (download(st, &r, &data, &file) != 0) {
+        int rc = server_error(st, &file);
         reply_free(&file);
-        return r;
+        nmzp_buf_free(&data);
+        return rc;
     }
+    reply_free(&file);
     {
         const char *t = getenv("TEMP"), *t2 = getenv("TMPDIR");
-        unsigned char r[4];
+        unsigned char rb[4];
         char hex[9];
-        nmzp_random(r, sizeof r);
-        nmzp_hex(r, sizeof r, hex);
+        nmzp_random(rb, sizeof rb);
+        nmzp_hex(rb, sizeof rb, hex);
         snprintf(tmp, sizeof tmp, "%s/neuromz-remote-%s.nmz", t ? t : t2 ? t2 : ".", hex);
     }
     f = cli_fopen(tmp, "wb");
-    if (!f || fwrite(file.r.body.data, 1, file.r.body.len, f) != file.r.body.len) {
+    if (!f || fwrite(data.data, 1, data.len, f) != data.len) {
         if (f) fclose(f);
-        reply_free(&file);
+        nmzp_buf_free(&data);
         return cli_fail("cannot write a temporary file for the downloaded model%s", NULL);
     }
     fclose(f);
-    reply_free(&file);
+    nmzp_buf_free(&data);
     if (nmz_net_load(&net, tmp) != NMZ_OK) {
         remove(tmp);
         return cli_lib_fail("the downloaded model");
@@ -467,37 +522,34 @@ static int fetch(cli_state *st) {
 
 /* ------------------------------------------------------------ commands */
 
-static void device_body(cli_state *st, nmzp_jw *w) {
-    if (st->device_set) nmzp_jw_kstr(w, "device", st->device);
+static void device_arg(cli_state *st, nmzp_mw *w) {
+    if (st->device_set) nmzp_mw_kstr(w, "device", st->device);
 }
 
 static int r_new(cli_state *st, int argc, char **argv) {
-    nmzp_buf body;
-    nmzp_jw w;
+    req r;
     reply rp;
     char name[80] = "", ds[96];
-    int i, status, rc = 1;
-    nmzp_buf_init(&body);
-    nmzp_jw_init(&w, &body);
-    nmzp_jw_obj(&w);
-    nmzp_jw_key(&w, "args");
-    nmzp_jw_arr(&w);
+    int i, rc = 1;
+    begin(&r, "models.create");
+    nmzp_mw_key(&r.w, "args");
+    nmzp_mw_arr(&r.w);
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--name") && i + 1 < argc) {
             snprintf(name, sizeof name, "%s", argv[++i]);
         } else if (!strcmp(a, "--data") && i + 1 < argc) { /* the text goes to the server */
             if (remote_data(st, argv[++i], 0, 1, ds, sizeof ds)) goto out;
-            nmzp_jw_str(&w, "--data");
-            nmzp_jw_str(&w, ds);
+            nmzp_mw_str(&r.w, "--data");
+            nmzp_mw_str(&r.w, ds);
         } else if (!strcmp(a, "--device") || !strncmp(a, "--device=", 9)) {
             const char *v = a[8] == '=' ? a + 9 : cli_opt_value(argc, argv, &i);
             if (!v || cli_device_set(st, v, 1)) goto out;
         } else {
-            nmzp_jw_str(&w, a);
+            nmzp_mw_str(&r.w, a);
         }
     }
-    nmzp_jw_end_arr(&w);
+    nmzp_mw_end_arr(&r.w);
     if (!name[0]) {
         if (st->output) name_from_file(st->output, name, sizeof name);
         else random_name(name, sizeof name, "model");
@@ -506,48 +558,49 @@ static int r_new(cli_state *st, int argc, char **argv) {
         cli_fail("'%s' is not a valid model name (letters, digits, . _ -; at most 64)", name);
         goto out;
     }
-    nmzp_jw_kstr(&w, "name", name);
-    if (st->remote.save[0]) nmzp_jw_kstr(&w, "save", st->remote.save);
-    nmzp_jw_end_obj(&w);
-    status = call(st, "POST", "/v1/models", NULL, body.data, body.len, &rp);
-    if (status == 201 || status == 200) {
-        const nmzp_json *ex = nmzp_json_get(rp.j, "explanation"), *m = nmzp_json_get(rp.j, "model");
+    nmzp_mw_kstr(&r.w, "name", name);
+    if (st->remote.save[0]) nmzp_mw_kstr(&r.w, "save", st->remote.save);
+    if (call(st, &r, &rp) == 0) {
+        const nmzp_val *ex = nmzp_get(rp.v, "explanation"), *m = nmzp_get(rp.v, "model");
         size_t k;
-        for (k = 0; ex && k < ex->n; k++) printf("%s\n", nmzp_json_str(ex->items[k]) ? nmzp_json_str(ex->items[k]) : "");
+        for (k = 0; ex && k < ex->n; k++) printf("%s\n", nmzp_str(ex->items[k]) ? nmzp_str(ex->items[k]) : "");
         snprintf(st->remote.model, sizeof st->remote.model, "%s", name);
         st->remote.fetched = 0;
         printf("(built on %s as model %s, kept %s)\n", cli_remote_where(st), name,
-               nmzp_json_get_str(m, "storage") && !strcmp(nmzp_json_get_str(m, "storage"), "client")
+               nmzp_get_str(m, "storage") && !strcmp(nmzp_get_str(m, "storage"), "client")
                    ? "for this client: `save FILE` keeps it"
                    : "in the server's model store");
         rc = 0;
-    } else if (status >= 0) {
+    } else {
         rc = server_error(st, &rp);
     }
     reply_free(&rp);
+    return rc;
 out:
-    nmzp_buf_free(&body);
+    nmzp_buf_free(&r.b);
     return rc;
 }
 
 static int r_load(cli_state *st, int argc, char **argv) {
-    char name[80], path[400];
+    char name[80];
+    req r;
     reply rp;
-    int status;
     if (argc != 2) return cli_fail("usage: load FILE (uploads it) | load NAME (a model on the server)%s", NULL);
     if (cli_file_exists(argv[1])) {
         size_t n;
         char *data = read_all(argv[1], &n);
         if (!data) return cli_fail("cannot read %s", argv[1]);
         name_from_file(argv[1], name, sizeof name);
-        snprintf(path, sizeof path, "/v1/models/%s/file?overwrite=true&save=%s", name,
-                 st->remote.save[0] ? st->remote.save : "server");
-        status = call(st, "PUT", path, "application/octet-stream", data, n, &rp);
+        begin(&r, "models.upload");
+        nmzp_mw_kstr(&r.w, "name", name);
+        nmzp_mw_kstr(&r.w, "save", st->remote.save[0] ? st->remote.save : "server");
+        nmzp_mw_kbool(&r.w, "overwrite", 1);
+        upload(st, &r, data, n, &rp);
         free(data);
-        if (status != 200 && status != 201) {
-            int r = status < 0 ? 1 : server_error(st, &rp);
+        if (rp.status != 0) {
+            int rc = server_error(st, &rp);
             reply_free(&rp);
-            return r;
+            return rc;
         }
         reply_free(&rp);
         snprintf(st->remote.model, sizeof st->remote.model, "%s", name);
@@ -556,20 +609,20 @@ static int r_load(cli_state *st, int argc, char **argv) {
         return 0;
     }
     if (!nmzp_name_valid(argv[1])) return cli_fail("no file %s here, and it is not a model name on the server", argv[1]);
-    snprintf(path, sizeof path, "/v1/models/%s", argv[1]);
-    status = call(st, "GET", path, NULL, NULL, 0, &rp);
-    if (status != 200) {
-        int r = status < 0 ? 1 : server_error(st, &rp);
+    begin(&r, "models.describe");
+    nmzp_mw_kstr(&r.w, "name", argv[1]);
+    if (call(st, &r, &rp) != 0) {
+        int rc = server_error(st, &rp);
         reply_free(&rp);
-        return r;
+        return rc;
     }
     snprintf(st->remote.model, sizeof st->remote.model, "%s", argv[1]);
     st->remote.fetched = 0;
     {
-        double p = 0, v = 0;
-        nmzp_json_get_num(rp.j, "params", &p);
-        nmzp_json_get_num(rp.j, "version", &v);
-        printf("Using model %s on %s (%.0f parameters, version %.0f).\n", argv[1], cli_remote_where(st), p, v);
+        long long p = 0, v = 0;
+        nmzp_get_int(rp.v, "params", &p);
+        nmzp_get_int(rp.v, "version", &v);
+        printf("Using model %s on %s (%lld parameters, version %lld).\n", argv[1], cli_remote_where(st), p, v);
     }
     reply_free(&rp);
     return 0;
@@ -577,94 +630,104 @@ static int r_load(cli_state *st, int argc, char **argv) {
 
 static int r_save(cli_state *st, int argc, char **argv) {
     char file[1024];
+    req r;
     reply rp;
+    nmzp_buf data;
     FILE *f;
-    int status;
     if (!need_model(st)) return 1;
     if (argc > 2 && strcmp(argv[2], "--no-optimizer"))
         return cli_fail("usage: save [FILE] (downloads the model from the server)%s", NULL);
     if (argc >= 2 && strcmp(argv[1], "--no-optimizer")) snprintf(file, sizeof file, "%s", argv[1]);
     else snprintf(file, sizeof file, "%s.nmz", st->remote.model);
-    status = call(st, "GET", mpath(st, "/file"), NULL, NULL, 0, &rp);
-    if (status != 200) {
-        int r = status < 0 ? 1 : server_error(st, &rp);
+    nmzp_buf_init(&data);
+    begin(&r, "models.download");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    if (download(st, &r, &data, &rp) != 0) {
+        int rc = server_error(st, &rp);
         reply_free(&rp);
-        return r;
+        nmzp_buf_free(&data);
+        return rc;
     }
+    reply_free(&rp);
     f = cli_fopen(file, "wb");
-    if (!f || fwrite(rp.r.body.data, 1, rp.r.body.len, f) != rp.r.body.len) {
+    if (!f || fwrite(data.data, 1, data.len, f) != data.len) {
         if (f) fclose(f);
-        reply_free(&rp);
+        nmzp_buf_free(&data);
         return cli_fail("cannot write %s", file);
     }
     fclose(f);
     printf("Saved model %s from %s to %s (%lu bytes; the same file on every device).\n", st->remote.model,
-           cli_remote_where(st), file, (unsigned long)rp.r.body.len);
-    reply_free(&rp);
+           cli_remote_where(st), file, (unsigned long)data.len);
+    nmzp_buf_free(&data);
     return 0;
 }
 
 /* -------------------------------------------------------------- train */
 
-typedef struct stream {
-    nmzp_sse sse;
+typedef struct follow {
     int ce, has_val, ended, every, max_epochs, quiet, ran;
     double t0;
-    char final[16384];
-    cli_state *st;
-} stream;
+    /* the end: the final job object's parts */
+    char state[16], out[80], err_name[40], err_msg[700];
+    long long epochs, best;
+    double loss, acc, vloss, peak;
+    int converged;
+} follow;
 
-static double num_or_nan(const nmzp_json *j, const char *k) {
+static double num_or_nan(const nmzp_val *j, const char *k) {
     double d;
-    return nmzp_json_get_num(j, k, &d) ? d : NAN;
+    return nmzp_get_num(j, k, &d) ? d : NAN;
 }
 
-static int on_event(const char *event, const char *id, const char *data, void *user) {
-    stream *s = (stream *)user;
-    nmzp_json *j;
-    (void)id;
+static int on_event(void *user, const char *event, long long seq, const nmzp_val *j) {
+    follow *s = (follow *)user;
+    (void)seq;
     if (!strcmp(event, "end")) {
-        snprintf(s->final, sizeof s->final, "%s", data);
+        const nmzp_val *res = nmzp_get(j, "result"), *err = nmzp_get(j, "error");
+        snprintf(s->state, sizeof s->state, "%s", nmzp_get_str(j, "state") ? nmzp_get_str(j, "state") : "?");
+        snprintf(s->out, sizeof s->out, "%s", nmzp_get_str(j, "output_model") ? nmzp_get_str(j, "output_model") : "");
+        snprintf(s->err_name, sizeof s->err_name, "%s", nmzp_get_str(err, "name") ? nmzp_get_str(err, "name") : "");
+        snprintf(s->err_msg, sizeof s->err_msg, "%s", nmzp_get_str(err, "message") ? nmzp_get_str(err, "message") : "?");
+        nmzp_get_int(res, "epochs", &s->epochs);
+        nmzp_get_int(res, "best_epoch", &s->best);
+        s->loss = num_or_nan(res, "loss");
+        s->acc = num_or_nan(res, "accuracy");
+        s->vloss = num_or_nan(res, "val_loss");
+        nmzp_get_bool(res, "converged", &s->converged);
+        if (!nmzp_get_num(j, "gpu_memory_peak_mb", &s->peak)) s->peak = 0;
         s->ended = 1;
-        return 1;
+        return 0;
     }
-    j = nmzp_json_parse(data, strlen(data), 64, NULL, 0);
-    if (!strcmp(event, "state") && j) {
-        const char *state = nmzp_json_get_str(j, "state"), *cfg = nmzp_json_get_str(j, "config");
+    if (!strcmp(event, "state")) {
+        const char *state = nmzp_get_str(j, "state"), *cfg = nmzp_get_str(j, "config");
         if (state && !strcmp(state, "running") && !s->quiet) {
-            const nmzp_json *pr = nmzp_json_get(j, "progress");
-            double e = 0;
-            printf("  running on device %s%s%s\n", nmzp_json_get_str(j, "device") ? nmzp_json_get_str(j, "device") : "?",
+            long long e = 0;
+            printf("  running on device %s%s%s\n", nmzp_get_str(j, "device") ? nmzp_get_str(j, "device") : "?",
                    cfg ? ": " : "", cfg ? cfg : "");
-            if (nmzp_json_get_num(pr, "epochs", &e)) s->max_epochs = (int)e;
+            if (nmzp_get_int(nmzp_get(j, "progress"), "epochs", &e)) s->max_epochs = (int)e;
             s->ran = 1;
         } else if (state && !strcmp(state, "queued") && s->ran && !s->quiet) {
             printf("  waiting again: out of GPU memory beside other jobs; it runs again when the GPU is free\n");
         }
-    } else if (!strcmp(event, "epoch") && j && !s->quiet) {
+    } else if (!strcmp(event, "epoch") && !s->quiet) {
         nmz_epoch_info info;
-        double d;
+        long long v;
         int b = 0;
         memset(&info, 0, sizeof info);
-        info.epoch = nmzp_json_get_num(j, "epoch", &d) ? (int)d : 0;
+        info.epoch = nmzp_get_int(j, "epoch", &v) ? (int)v : 0;
         info.loss = num_or_nan(j, "loss");
         info.accuracy = num_or_nan(j, "accuracy");
         info.val_loss = num_or_nan(j, "val_loss");
         info.val_accuracy = num_or_nan(j, "val_accuracy");
         info.learning_rate = (float)num_or_nan(j, "learning_rate");
-        info.clipped_batches = nmzp_json_get_num(j, "clipped_batches", &d) ? (int)d : 0;
-        if (nmzp_json_get_bool(j, "improved", &b)) info.improved = b;
+        info.clipped_batches = nmzp_get_int(j, "clipped_batches", &v) ? (int)v : 0;
+        if (nmzp_get_bool(j, "improved", &b)) info.improved = b;
         s->has_val = !isnan(info.val_loss);
         if (info.epoch == 1 || info.epoch % s->every == 0 || info.epoch == s->max_epochs || s->has_val)
             cli_print_epoch(&info, s->ce, s->has_val, s->t0);
     }
-    nmzp_json_free(j);
+    fflush(stdout);
     return 0;
-}
-
-static int on_bytes(const char *p, size_t n, void *user) {
-    stream *s = (stream *)user;
-    return nmzp_sse_feed(&s->sse, p, n) != 0;
 }
 
 /* training options without a value (the rest take one) */
@@ -678,21 +741,19 @@ static int takes_value(const char *opt) {
 
 static int r_train(cli_state *st, int argc, char **argv) {
     const char *spec = NULL, *val = NULL, *device = st->device_set ? st->device : NULL;
-    char ds[96], vds[96], jid[32] = "", path[96];
+    char ds[96], vds[96], jid[32] = "";
     long limit = 0, every = 0;
-    int i, header = -1, quiet = 0, status, rc = 1, seq;
-    nmzp_buf body;
-    nmzp_jw w;
+    int i, header = -1, quiet = 0, rc = 1, seq, ce;
+    req r;
     reply info, rp;
-    stream s;
-    nmzp_response sr;
+    follow s;
     if (!need_model(st) || model_info(st, &info)) return 1;
     seq = is_sequence(&info);
-    nmzp_buf_init(&body);
-    nmzp_jw_init(&w, &body);
-    nmzp_jw_obj(&w);
-    nmzp_jw_key(&w, "args"); /* the training options as the program spells them: the server parses them the same way */
-    nmzp_jw_arr(&w);
+    ce = cross_entropy(&info);
+    reply_free(&info);
+    begin(&r, "jobs.train");
+    nmzp_mw_key(&r.w, "args"); /* the training options as the program spells them: the server parses them the same way */
+    nmzp_mw_arr(&r.w);
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--limit") && i + 1 < argc) limit = atol(argv[++i]);
@@ -702,105 +763,83 @@ static int r_train(cli_state *st, int argc, char **argv) {
         else if (!strcmp(a, "--every") && i + 1 < argc) every = atol(argv[++i]);
         else if ((!strcmp(a, "--device") && i + 1 < argc) || !strncmp(a, "--device=", 9)) device = a[8] == '=' ? a + 9 : argv[++i];
         else if (cli_is_option(a)) {
-            nmzp_jw_str(&w, a);
-            if (takes_value(a) && i + 1 < argc) nmzp_jw_str(&w, argv[++i]); /* its value */
+            nmzp_mw_str(&r.w, a);
+            if (takes_value(a) && i + 1 < argc) nmzp_mw_str(&r.w, argv[++i]); /* its value */
         } else if (!spec) {
             spec = a;
         } else {
-            nmzp_buf_free(&body);
-            reply_free(&info);
+            nmzp_buf_free(&r.b);
             return cli_fail("train takes one dataset; unexpected '%s'", a);
         }
     }
-    nmzp_jw_end_arr(&w);
+    nmzp_mw_end_arr(&r.w);
     if (!spec) {
-        nmzp_buf_free(&body);
-        reply_free(&info);
+        nmzp_buf_free(&r.b);
         return cli_fail("usage: train DATA [options]   DATA = FILE.csv, a text file, mnist, or an IDX images file%s", NULL);
     }
     if (remote_data(st, spec, 0, seq, ds, sizeof ds) || (val && remote_data(st, val, 0, seq, vds, sizeof vds))) {
-        nmzp_buf_free(&body);
-        reply_free(&info);
+        nmzp_buf_free(&r.b);
         return 1;
     }
-    nmzp_jw_kstr(&w, "type", "train");
-    nmzp_jw_kstr(&w, "model", st->remote.model);
-    nmzp_jw_kstr(&w, "dataset", ds);
-    if (val) nmzp_jw_kstr(&w, "validation", vds);
-    if (device) nmzp_jw_kstr(&w, "device", device);
-    if (st->remote.save[0]) nmzp_jw_kstr(&w, "save", st->remote.save);
-    if (limit > 0) nmzp_jw_kint(&w, "limit", limit);
-    if (header >= 0) nmzp_jw_kbool(&w, "header", header);
-    nmzp_jw_end_obj(&w);
-    status = call(st, "POST", "/v1/jobs", NULL, body.data, body.len, &rp);
-    nmzp_buf_free(&body);
-    if (status != 202) {
-        rc = status < 0 ? 1 : server_error(st, &rp);
+    nmzp_mw_kstr(&r.w, "model", st->remote.model);
+    nmzp_mw_kstr(&r.w, "dataset", ds);
+    if (val) nmzp_mw_kstr(&r.w, "validation", vds);
+    if (device) nmzp_mw_kstr(&r.w, "device", device);
+    if (st->remote.save[0]) nmzp_mw_kstr(&r.w, "save", st->remote.save);
+    if (limit > 0) nmzp_mw_kint(&r.w, "limit", limit);
+    if (header >= 0) nmzp_mw_kbool(&r.w, "header", header);
+    if (call(st, &r, &rp) != 0) {
+        rc = server_error(st, &rp);
         reply_free(&rp);
-        reply_free(&info);
         return rc;
     }
-    snprintf(jid, sizeof jid, "%s", nmzp_json_get_str(rp.j, "id") ? nmzp_json_get_str(rp.j, "id") : "");
+    snprintf(jid, sizeof jid, "%s", nmzp_get_str(rp.v, "id") ? nmzp_get_str(rp.v, "id") : "");
     reply_free(&rp);
     printf("Training model %s on %s: job %s, dataset %s%s%s\n", st->remote.model, cli_remote_where(st), jid, ds,
            device ? ", device " : "", device ? device : "");
+    fflush(stdout);
     memset(&s, 0, sizeof s);
-    s.st = st;
-    s.ce = nmzp_json_get_str(info.j, "loss") && strstr(nmzp_json_get_str(info.j, "loss"), "cross");
+    s.ce = ce;
     s.every = every > 0 ? (int)every : 1;
     s.quiet = quiet;
     s.t0 = cli_now();
-    reply_free(&info);
-    nmzp_sse_init(&s.sse, on_event, &s);
-    snprintf(path, sizeof path, "/v1/jobs/%s/events", jid);
-    if (nmzp_client_stream(client(st), "GET", path, "Accept: text/event-stream\r\n", on_bytes, &s, &sr)) {
-        fprintf(stderr, "error: %s: the progress stream broke: %s (the job goes on: GET /v1/jobs/%s)\n",
-                cli_remote_where(st), client(st)->err, jid);
-        nmzp_sse_free(&s.sse);
+    s.loss = s.acc = s.vloss = NAN;
+    /* the progress is pushed by the server on this connection (PROTOCOL §9) */
+    begin(&r, "jobs.subscribe");
+    nmzp_mw_kstr(&r.w, "id", jid);
+    nmzp_mw_end_map(&r.w);
+    {
+        nmzp_error e;
+        int st2 = nmzp_call_events(client(st), &r.b, NULL, on_event, &s, &e);
+        nmzp_buf_free(&r.b);
+        if (st2 != 0) {
+            fprintf(stderr, "error: %s: the progress broke off: %s (the job goes on: jobs.status %s)\n", cli_remote_where(st),
+                    e.message, jid);
+            return 1;
+        }
+    }
+    if (!s.ended) return cli_fail("the server ended the progress before the job finished%s", NULL);
+    if (!strcmp(s.state, "failed")) {
+        fprintf(stderr, "error: training failed on %s: %s\n", cli_remote_where(st), s.err_msg);
+        if (!strcmp(s.err_name, "out_of_memory")) fprintf(stderr, "  (try a smaller --batch)\n");
         return 1;
     }
-    nmzp_response_free(&sr);
-    nmzp_sse_free(&s.sse);
-    if (!s.ended) return cli_fail("the server ended the progress stream before the job finished%s", NULL);
-    {
-        nmzp_json *j = nmzp_json_parse(s.final, strlen(s.final), 64, NULL, 0);
-        const char *state = nmzp_json_get_str(j, "state"), *out = nmzp_json_get_str(j, "output_model");
-        const nmzp_json *res = nmzp_json_get(j, "result"), *err = nmzp_json_get(j, "error");
-        double ep = 0, loss = NAN, acc = NAN, vl = NAN, peak = 0, best = 0;
-        int conv = 0;
-        nmzp_json_get_num(res, "epochs", &ep);
-        nmzp_json_get_num(res, "loss", &loss);
-        nmzp_json_get_num(res, "accuracy", &acc);
-        nmzp_json_get_num(res, "val_loss", &vl);
-        nmzp_json_get_num(res, "best_epoch", &best);
-        nmzp_json_get_bool(res, "converged", &conv);
-        if (state && !strcmp(state, "failed")) {
-            fprintf(stderr, "error: training failed on %s: %s\n", cli_remote_where(st),
-                    nmzp_json_get_str(err, "message") ? nmzp_json_get_str(err, "message") : "?");
-            if (nmzp_json_get_str(err, "code") && !strcmp(nmzp_json_get_str(err, "code"), "out_of_memory"))
-                fprintf(stderr, "  (try a smaller --batch)\n");
-        } else {
-            if (state && !strcmp(state, "cancelled")) printf("Cancelled after %.0f epoch(s): ", ep);
-            else if (conv) printf("Converged after %.0f epoch(s): ", ep);
-            else if (best > 0 && best < ep) printf("Early stop after %.0f epoch(s), kept epoch %.0f: ", ep, best);
-            else printf("Finished %.0f epoch(s): ", ep);
-            printf("loss %.6g, ", loss);
-            cli_print_acc(acc);
-            printf(" on the training set, %.1fs (on %s)\n", cli_now() - s.t0, cli_remote_where(st));
-            if (!isnan(vl)) printf("  validation: loss %.6g%s\n", vl, s.ce ? "" : "");
-            if (nmzp_json_get_num(j, "gpu_memory_peak_mb", &peak) && peak > 0)
-                printf("  GPU memory: %.*f MiB at most (on the server)\n", peak < 10 ? 1 : 0, peak);
-            if (out && strcmp(out, st->remote.model)) {
-                printf("  (save=client: the trained model is %s; the stored %s is unchanged. `save FILE` keeps it)\n", out,
-                       st->remote.model);
-                snprintf(st->remote.model, sizeof st->remote.model, "%s", out);
-            }
-            st->remote.fetched = 0;
-            rc = 0;
-        }
-        nmzp_json_free(j);
+    if (!strcmp(s.state, "cancelled")) printf("Cancelled after %lld epoch(s): ", s.epochs);
+    else if (s.converged) printf("Converged after %lld epoch(s): ", s.epochs);
+    else if (s.best > 0 && s.best < s.epochs) printf("Early stop after %lld epoch(s), kept epoch %lld: ", s.epochs, s.best);
+    else printf("Finished %lld epoch(s): ", s.epochs);
+    printf("loss %.6g, ", s.loss);
+    cli_print_acc(s.acc);
+    printf(" on the training set, %.1fs (on %s)\n", cli_now() - s.t0, cli_remote_where(st));
+    if (!isnan(s.vloss)) printf("  validation: loss %.6g\n", s.vloss);
+    if (s.peak > 0) printf("  GPU memory: %.*f MiB at most (on the server)\n", s.peak < 10 ? 1 : 0, s.peak);
+    if (s.out[0] && strcmp(s.out, st->remote.model)) {
+        printf("  (save=client: the trained model is %s; the stored %s is unchanged. `save FILE` keeps it)\n", s.out,
+               st->remote.model);
+        snprintf(st->remote.model, sizeof st->remote.model, "%s", s.out);
     }
-    return rc;
+    st->remote.fetched = 0;
+    return 0;
 }
 
 /* ------------------------------------------------ test, predict, generate */
@@ -808,10 +847,9 @@ static int r_train(cli_state *st, int argc, char **argv) {
 static int r_test(cli_state *st, int argc, char **argv) {
     const char *spec = NULL;
     long limit = 0;
-    int i, header = -1, status, seq;
+    int i, header = -1, seq;
     char ds[96];
-    nmzp_buf body;
-    nmzp_jw w;
+    req r;
     reply info, rp;
     if (!need_model(st) || model_info(st, &info)) return 1;
     seq = is_sequence(&info);
@@ -824,47 +862,44 @@ static int r_test(cli_state *st, int argc, char **argv) {
     }
     if (!spec) return cli_fail("usage: test DATA [--limit N]%s", NULL);
     if (remote_data(st, spec, 1, seq, ds, sizeof ds)) return 1;
-    nmzp_buf_init(&body);
-    nmzp_jw_init(&w, &body);
-    nmzp_jw_obj(&w);
-    nmzp_jw_kstr(&w, "dataset", ds);
-    if (limit > 0) nmzp_jw_kint(&w, "limit", limit);
-    if (header >= 0) nmzp_jw_kbool(&w, "header", header);
-    device_body(st, &w);
-    nmzp_jw_end_obj(&w);
-    status = call(st, "POST", mpath(st, "/test"), NULL, body.data, body.len, &rp);
-    nmzp_buf_free(&body);
-    if (status != 200) {
-        int r = status < 0 ? 1 : server_error(st, &rp);
+    begin(&r, "models.test");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    nmzp_mw_kstr(&r.w, "dataset", ds);
+    if (limit > 0) nmzp_mw_kint(&r.w, "limit", limit);
+    if (header >= 0) nmzp_mw_kbool(&r.w, "header", header);
+    device_arg(st, &r.w);
+    if (call(st, &r, &rp) != 0) {
+        int rc = server_error(st, &rp);
         reply_free(&rp);
-        return r;
+        return rc;
     }
     {
-        double n = 0, loss = NAN, acc = NAN, ppl = NAN;
-        const nmzp_json *cm = nmzp_json_get(rp.j, "confusion"), *cls = nmzp_json_get(rp.j, "classes");
-        const char *dev = nmzp_http_header(&rp.r.head, "X-NeuroMZ-Device");
-        nmzp_json_get_num(rp.j, "samples", &n);
-        nmzp_json_get_num(rp.j, "loss", &loss);
-        nmzp_json_get_num(rp.j, "accuracy", &acc);
-        printf("Tested on %s: %.0f samples (on %s, device %s)\n  loss %.6g   ", spec, n, cli_remote_where(st),
+        long long n = 0;
+        double loss = NAN, acc = NAN, ppl = NAN;
+        const nmzp_val *cm = nmzp_get(rp.v, "confusion"), *cls = nmzp_get(rp.v, "classes");
+        const char *dev = nmzp_get_str(rp.v, "device");
+        nmzp_get_int(rp.v, "samples", &n);
+        nmzp_get_num(rp.v, "loss", &loss);
+        nmzp_get_num(rp.v, "accuracy", &acc);
+        printf("Tested on %s: %lld samples (on %s, device %s)\n  loss %.6g   ", spec, n, cli_remote_where(st),
                dev ? dev : "?", loss);
-        if (nmzp_json_get_num(rp.j, "perplexity", &ppl)) printf("perplexity %.3f (per character)   ", ppl);
+        if (nmzp_get_num(rp.v, "perplexity", &ppl)) printf("perplexity %.3f (per character)   ", ppl);
         cli_print_acc(acc);
         printf("\n");
-        if (cm && cm->type == NMZP_JSON_ARRAY && cm->n > 1) {
-            size_t r, c, k = cm->n;
-            int named = cls && cls->type == NMZP_JSON_ARRAY && cls->n == k;
+        if (cm && cm->type == NMZP_ARRAY && cm->n > 1) {
+            size_t ri, c, k = cm->n;
+            int named = cls && cls->type == NMZP_ARRAY && cls->n == k;
             printf("  confusion matrix (rows = true class, columns = predicted)\n  %14s", "");
-            for (c = 0; c < k; c++) printf(" %*.10s", k > 8 ? 6 : 10, named ? nmzp_json_str(cls->items[c]) : "");
+            for (c = 0; c < k; c++) printf(" %*.10s", k > 8 ? 6 : 10, named ? nmzp_str(cls->items[c]) : "");
             printf("\n");
-            for (r = 0; r < k; r++) {
+            for (ri = 0; ri < k; ri++) {
                 char lbl[32];
-                snprintf(lbl, sizeof lbl, "%lu", (unsigned long)r + 1);
-                printf("  %14.14s", named ? nmzp_json_str(cls->items[r]) : lbl);
+                snprintf(lbl, sizeof lbl, "%lu", (unsigned long)ri + 1);
+                printf("  %14.14s", named ? nmzp_str(cls->items[ri]) : lbl);
                 for (c = 0; c < k; c++) {
-                    double v = 0;
-                    nmzp_json_num(nmzp_json_at(nmzp_json_at(cm, r), c), &v);
-                    printf(" %*.0f", k > 8 ? 6 : 10, v);
+                    long long v = 0;
+                    nmzp_int(nmzp_at(nmzp_at(cm, ri), c), &v);
+                    printf(" %*lld", k > 8 ? 6 : 10, v);
                 }
                 printf("\n");
             }
@@ -875,87 +910,83 @@ static int r_test(cli_state *st, int argc, char **argv) {
 }
 
 static int r_predict(cli_state *st, int argc, char **argv) {
-    nmzp_buf body;
-    nmzp_jw w;
+    req r;
     reply info, rp;
     const char *data = NULL;
     long sample = 0;
-    int i, status, seq, ce;
+    int i, seq, ce;
     if (!need_model(st) || model_info(st, &info)) return 1;
     seq = is_sequence(&info);
-    ce = nmzp_json_get_str(info.j, "loss") && strstr(nmzp_json_get_str(info.j, "loss"), "cross");
+    ce = cross_entropy(&info);
     reply_free(&info);
     if (seq) return cli_fail("predict takes numbers; for a text model use `generate` (or `trace --text`)%s", NULL);
-    nmzp_buf_init(&body);
-    nmzp_jw_init(&w, &body);
-    nmzp_jw_obj(&w);
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--sample") && i + 1 < argc) sample = atol(argv[++i]);
         else if (!strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
     }
+    begin(&r, "models.predict");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
     if (sample > 0) {
         char ds[96];
         if (remote_data(st, data ? data : "mnist:test", 1, 0, ds, sizeof ds)) {
-            nmzp_buf_free(&body);
+            nmzp_buf_free(&r.b);
             return 1;
         }
-        nmzp_jw_kstr(&w, "dataset", ds);
-        nmzp_jw_kint(&w, "sample", sample - 1); /* the program counts from 1, the protocol from 0 */
+        nmzp_mw_kstr(&r.w, "dataset", ds);
+        nmzp_mw_kint(&r.w, "sample", sample - 1); /* the program counts from 1, the protocol from 0 */
     } else {
-        nmzp_jw_key(&w, "inputs");
-        nmzp_jw_arr(&w);
+        nmzp_mw_key(&r.w, "inputs");
+        nmzp_mw_arr(&r.w);
         for (i = 1; i < argc; i++) {
             double d;
             if (!cli_parse_double(argv[i], &d)) {
-                nmzp_buf_free(&body);
+                nmzp_buf_free(&r.b);
                 return cli_fail("predict X1 ... Xn: '%s' is not a number (or --sample N [--data SPEC])", argv[i]);
             }
-            nmzp_jw_num(&w, d);
+            nmzp_mw_float(&r.w, d);
         }
-        nmzp_jw_end_arr(&w);
+        nmzp_mw_end_arr(&r.w);
     }
-    device_body(st, &w);
-    nmzp_jw_end_obj(&w);
-    status = call(st, "POST", mpath(st, "/predict"), NULL, body.data, body.len, &rp);
-    nmzp_buf_free(&body);
-    if (status != 200) {
-        int r = status < 0 ? 1 : server_error(st, &rp);
+    device_arg(st, &r.w);
+    if (call(st, &r, &rp) != 0) {
+        int rc = server_error(st, &rp);
         reply_free(&rp);
-        return r;
+        return rc;
     }
-    {
-        const nmzp_json *out = nmzp_json_at(nmzp_json_get(rp.j, "outputs"), 0), *cls = nmzp_json_get(rp.j, "classes");
-        const nmzp_json *tg = nmzp_json_at(nmzp_json_get(rp.j, "targets"), 0);
-        size_t k, n = out ? out->n : 0, best = 0;
-        int named = cls && cls->type == NMZP_JSON_ARRAY && cls->n == n;
+    { /* outputs and targets: float32 (PROTOCOL §4.4) */
+        size_t on = 0, tn = 0, k, n, best = 0;
+        const unsigned char *ob = nmzp_bin(nmzp_get(rp.v, "outputs"), &on), *tb = nmzp_bin(nmzp_get(rp.v, "targets"), &tn);
+        const nmzp_val *cls = nmzp_get(rp.v, "classes");
+        long long width = 0;
+        float *y = NULL, *t = NULL;
+        int named;
+        nmzp_int(nmzp_at(nmzp_get(rp.v, "shape"), 1), &width);
+        n = width > 0 && ob && on >= (size_t)width * 4 ? (size_t)width : 0; /* the first sample */
+        if (n && (y = malloc(n * sizeof *y)) != NULL) nmzp_f32_read(ob, n, y);
+        if (n && tb && tn >= n * 4 && (t = malloc(n * sizeof *t)) != NULL) nmzp_f32_read(tb, n, t);
+        if (!y) n = 0;
+        named = cls && cls->type == NMZP_ARRAY && cls->n == n;
         printf("output:");
         for (k = 0; k < n; k++) {
-            double v = 0, bv = 0;
-            nmzp_json_num(out->items[k], &v);
-            nmzp_json_num(out->items[best], &bv);
-            if (v > bv) best = k;
-            if (named) printf("  %s %.4f", nmzp_json_str(cls->items[k]), v);
-            else printf("  %.6g", v);
+            if (y[k] > y[best]) best = k;
+            if (named) printf("  %s %.4f", nmzp_str(cls->items[k]), y[k]);
+            else printf("  %.6g", y[k]);
         }
         printf("\n");
         if (n > 1 && ce) {
-            double bv = 0;
-            nmzp_json_num(out->items[best], &bv);
-            if (named) printf("predicted class: %s (%.1f%%)", nmzp_json_str(cls->items[best]), 100.0 * bv);
-            else printf("predicted class: %lu (%.1f%%)", (unsigned long)best + 1, 100.0 * bv);
-            if (tg && tg->n == n && named) {
-                size_t t = 0;
-                for (k = 1; k < n; k++) {
-                    double a = 0, b = 0;
-                    nmzp_json_num(tg->items[k], &a);
-                    nmzp_json_num(tg->items[t], &b);
-                    if (a > b) t = k;
-                }
-                printf("   true class: %s", nmzp_json_str(cls->items[t]));
+            if (named) printf("predicted class: %s (%.1f%%)", nmzp_str(cls->items[best]), 100.0 * y[best]);
+            else printf("predicted class: %lu (%.1f%%)", (unsigned long)best + 1, 100.0 * y[best]);
+            if (t && named) {
+                size_t tc = 0;
+                for (k = 1; k < n; k++)
+                    if (t[k] > t[tc]) tc = k;
+                printf("   true class: %s", nmzp_str(cls->items[tc]));
             }
             printf("\n");
         }
         printf("(computed on %s)\n", cli_remote_where(st));
+        free(y);
+        free(t);
     }
     reply_free(&rp);
     return 0;
@@ -964,83 +995,76 @@ static int r_predict(cli_state *st, int argc, char **argv) {
 static int r_generate(cli_state *st, int argc, char **argv) {
     static const struct {
         const char *flag, *key;
-        int kind; /* 0 string, 1 number, 2 flag */
-    } map[] = {{"--prime", "prime", 0},  {"--length", "length", 1},   {"--temperature", "temperature", 1},
+        int kind; /* 0 string, 1 number (int), 2 flag, 3 number (float) */
+    } map[] = {{"--prime", "prime", 0},  {"--length", "length", 1},   {"--temperature", "temperature", 3},
                {"--top-k", "top_k", 1},  {"--seed", "seed", 1},       {"--count", "count", 1},
                {"--context", "context", 1}, {"--new-only", "new_only", 2}, {"--no-cache", "no_cache", 2},
                {NULL, NULL, 0}};
-    nmzp_buf body;
-    nmzp_jw w;
+    req r;
     reply rp;
-    const char *prime = "";
-    int i, k, status;
+    int i, k;
     if (!need_model(st)) return 1;
-    nmzp_buf_init(&body);
-    nmzp_jw_init(&w, &body);
-    nmzp_jw_obj(&w);
+    begin(&r, "models.generate");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
     for (i = 1; i < argc; i++) {
         for (k = 0; map[k].flag && strcmp(map[k].flag, argv[i]); k++) {
         }
         if (!strcmp(argv[i], "--data") && i + 1 < argc) {
             char ds[96];
             if (remote_data(st, argv[++i], 0, 1, ds, sizeof ds)) {
-                nmzp_buf_free(&body);
+                nmzp_buf_free(&r.b);
                 return 1;
             }
-            nmzp_jw_kstr(&w, "dataset", ds);
+            nmzp_mw_kstr(&r.w, "dataset", ds);
             continue;
         }
         if (!map[k].flag) {
-            nmzp_buf_free(&body);
+            nmzp_buf_free(&r.b);
             return cli_fail("unknown option '%s' for generate (see `help generate`)", argv[i]);
         }
         if (map[k].kind == 2) {
-            nmzp_jw_kbool(&w, map[k].key, 1);
+            nmzp_mw_kbool(&r.w, map[k].key, 1);
             continue;
         }
         if (i + 1 >= argc) {
-            nmzp_buf_free(&body);
+            nmzp_buf_free(&r.b);
             return cli_fail("option %s needs a value", argv[i]);
         }
         i++;
         if (map[k].kind == 0) {
-            nmzp_jw_kstr(&w, map[k].key, argv[i]);
-            prime = argv[i];
+            nmzp_mw_kstr(&r.w, map[k].key, argv[i]);
         } else {
             double d;
             if (!cli_parse_double(argv[i], &d)) {
-                nmzp_buf_free(&body);
+                nmzp_buf_free(&r.b);
                 return cli_fail("'%s' is not a number", argv[i]);
             }
-            nmzp_jw_knum(&w, map[k].key, d);
+            if (map[k].kind == 1 && d == (double)(long long)d) nmzp_mw_kint(&r.w, map[k].key, (long long)d);
+            else nmzp_mw_kfloat(&r.w, map[k].key, d);
         }
     }
-    device_body(st, &w);
-    nmzp_jw_end_obj(&w);
-    status = call(st, "POST", mpath(st, "/generate"), NULL, body.data, body.len, &rp);
-    nmzp_buf_free(&body);
-    if (status != 200) {
-        int r = status < 0 ? 1 : server_error(st, &rp);
+    device_arg(st, &r.w);
+    if (call(st, &r, &rp) != 0) {
+        int rc = server_error(st, &rp);
         reply_free(&rp);
-        return r;
+        return rc;
     }
-    (void)prime;
     {
-        const char *kind = nmzp_json_get_str(rp.j, "kind");
+        const char *kind = nmzp_get_str(rp.v, "kind");
         size_t n;
         if (kind && !strcmp(kind, "items")) {
-            const nmzp_json *it = nmzp_json_get(rp.j, "items");
+            const nmzp_val *it = nmzp_get(rp.v, "items");
             for (n = 0; it && n < it->n; n++) {
                 int known = 0;
-                nmzp_json_get_bool(it->items[n], "known", &known);
-                printf("  %2lu. %s%s\n", (unsigned long)n + 1, nmzp_json_get_str(it->items[n], "text"),
+                nmzp_get_bool(it->items[n], "known", &known);
+                printf("  %2lu. %s%s\n", (unsigned long)n + 1, nmzp_get_str(it->items[n], "text"),
                        known ? "   (in the training data)" : "");
             }
         } else {
-            const nmzp_json *tx = nmzp_json_get(rp.j, "texts");
+            const nmzp_val *tx = nmzp_get(rp.v, "texts");
             for (n = 0; tx && n < tx->n; n++) {
                 if (tx->n > 1) printf("--- text %lu\n", (unsigned long)n + 1);
-                printf("%s\n", nmzp_json_str(tx->items[n]) ? nmzp_json_str(tx->items[n]) : "");
+                printf("%s\n", nmzp_str(tx->items[n]) ? nmzp_str(tx->items[n]) : "");
             }
         }
         printf("(generated on %s)\n", cli_remote_where(st));
@@ -1102,19 +1126,18 @@ static int record_line(nmz_trace_recorder *rec, const char *line, size_t n) {
 }
 
 static int r_trace(cli_state *st, int argc, char **argv) {
-    nmzp_buf body;
-    nmzp_jw w;
+    req r;
     reply rp;
+    nmzp_buf lines;
     const char *text = NULL, *data = NULL, *json = NULL;
     long sample = 0;
-    int i, status, rc = 1, full = 0, targets = 0, seq;
+    int i, rc = 1, full = 0, targets = 0, seq;
     nmz_trace_recorder *rec = NULL;
     print_opts po;
     if (!need_model(st) || fetch(st)) return 1; /* the model is needed here to print (vocabulary, layers) */
     seq = nmz_net_is_sequence(st->net);
-    nmzp_buf_init(&body);
-    nmzp_jw_init(&w, &body);
-    nmzp_jw_obj(&w);
+    begin(&r, "models.trace");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--text") && i + 1 < argc) text = argv[++i];
@@ -1127,68 +1150,70 @@ static int r_trace(cli_state *st, int argc, char **argv) {
     }
     if (seq) {
         if (!text) {
-            nmzp_buf_free(&body);
+            nmzp_buf_free(&r.b);
             return cli_fail("a text model: trace --text \"some text\" (in remote mode)%s", NULL);
         }
-        nmzp_jw_kstr(&w, "text", text);
+        nmzp_mw_kstr(&r.w, "text", text);
     } else if (sample > 0) {
         char ds[96];
         if (remote_data(st, data ? data : "mnist:test", 1, 0, ds, sizeof ds)) {
-            nmzp_buf_free(&body);
+            nmzp_buf_free(&r.b);
             return 1;
         }
-        nmzp_jw_kstr(&w, "dataset", ds);
-        nmzp_jw_kint(&w, "sample", sample - 1);
+        nmzp_mw_kstr(&r.w, "dataset", ds);
+        nmzp_mw_kint(&r.w, "sample", sample - 1);
     } else {
         int stop = targets ? targets : argc;
-        nmzp_jw_key(&w, "inputs");
-        nmzp_jw_arr(&w);
+        nmzp_mw_key(&r.w, "inputs");
+        nmzp_mw_arr(&r.w);
         for (i = 1; i < stop; i++) {
             double d;
             if (cli_is_option(argv[i])) break;
             if (!cli_parse_double(argv[i], &d)) {
-                nmzp_buf_free(&body);
+                nmzp_buf_free(&r.b);
                 return cli_fail("trace X1 ... Xn --target T ...: '%s' is not a number", argv[i]);
             }
-            nmzp_jw_num(&w, d);
+            nmzp_mw_float(&r.w, d);
         }
-        nmzp_jw_end_arr(&w);
-        nmzp_jw_key(&w, "target");
-        nmzp_jw_arr(&w);
+        nmzp_mw_end_arr(&r.w);
+        nmzp_mw_key(&r.w, "target");
+        nmzp_mw_arr(&r.w);
         for (i = targets + 1; targets && i < argc && !cli_is_option(argv[i]); i++) {
             double d;
-            if (cli_parse_double(argv[i], &d)) nmzp_jw_num(&w, d);
+            if (cli_parse_double(argv[i], &d)) nmzp_mw_float(&r.w, d);
             else if (nmz_net_class_count(st->net) > 0) { /* a class name: one-hot */
                 int c, n = nmz_net_output_size(st->net);
-                for (c = 0; c < n; c++) nmzp_jw_num(&w, nmz_net_class_name(st->net, c) && !strcmp(nmz_net_class_name(st->net, c), argv[i]));
+                for (c = 0; c < n; c++)
+                    nmzp_mw_float(&r.w, nmz_net_class_name(st->net, c) && !strcmp(nmz_net_class_name(st->net, c), argv[i]));
             }
         }
-        nmzp_jw_end_arr(&w);
+        nmzp_mw_end_arr(&r.w);
     }
-    device_body(st, &w);
-    nmzp_jw_end_obj(&w);
-    status = call(st, "POST", mpath(st, "/trace"), NULL, body.data, body.len, &rp);
-    nmzp_buf_free(&body);
-    if (status != 200) {
-        rc = status < 0 ? 1 : server_error(st, &rp);
+    device_arg(st, &r.w);
+    nmzp_buf_init(&lines);
+    if (download(st, &r, &lines, &rp) != 0) { /* the library's JSON lines, carried as bytes */
+        rc = server_error(st, &rp);
         reply_free(&rp);
+        nmzp_buf_free(&lines);
         return rc;
     }
     if (json) {
         FILE *f = cli_fopen(json, "wb");
-        if (!f || fwrite(rp.r.body.data, 1, rp.r.body.len, f) != rp.r.body.len) {
+        if (!f || fwrite(lines.data ? lines.data : "", 1, lines.len, f) != lines.len) {
             if (f) fclose(f);
             reply_free(&rp);
+            nmzp_buf_free(&lines);
             return cli_fail("cannot write %s", json);
         }
         fclose(f);
     }
     if (nmz_trace_recorder_create(&rec) != NMZ_OK) {
         reply_free(&rp);
+        nmzp_buf_free(&lines);
         return cli_lib_fail("trace");
     }
     {
-        const char *p = rp.r.body.data;
+        const char *p = lines.data;
         while (p && *p) {
             const char *nl = strchr(p, '\n');
             size_t len = nl ? (size_t)(nl - p) : strlen(p);
@@ -1204,10 +1229,12 @@ static int r_trace(cli_state *st, int argc, char **argv) {
     po.max_rows = full ? 0 : 12;
     po.max_terms = full ? 0 : 6;
     {
-        const char *dev = nmzp_http_header(&rp.r.head, "X-NeuroMZ-Device"), *trunc = nmzp_http_header(&rp.r.head, "X-Trace-Truncated");
+        const char *dev = nmzp_get_str(rp.v, "device");
+        int trunc = 0;
+        nmzp_get_bool(rp.v, "truncated", &trunc);
         printf("TRACE computed on %s (device %s), printed here: every value of the forward and backward pass\n",
                cli_remote_where(st), dev ? dev : "?");
-        if (trunc && atoi(trunc)) printf("(the server cut the trace at its [trace] max_events)\n");
+        if (trunc) printf("(the server cut the trace at its [trace] max_events)\n");
     }
     if (seq && net_has_attention(st->net)) print_attn_trace(rec, nmz_net_vocab(st->net), &po, -1, 1, -1, NULL, st->net);
     else if (seq) print_seq_trace(rec, nmz_net_vocab(st->net), &po, 0, -1, -1, NULL);
@@ -1216,51 +1243,51 @@ static int r_trace(cli_state *st, int argc, char **argv) {
 out:
     nmz_trace_recorder_free(rec);
     reply_free(&rp);
+    nmzp_buf_free(&lines);
     return rc;
 }
 
 /* --------------------------------------------------------------- show */
 
 static int show_device_remote(cli_state *st) {
+    req r;
     reply rp;
-    const nmzp_json *b;
+    const nmzp_val *b;
     size_t i;
-    int status = call(st, "GET", "/v1/capabilities", NULL, NULL, 0, &rp);
-    if (status != 200) {
-        int r = status < 0 ? 1 : server_error(st, &rp);
+    begin(&r, "server.capabilities");
+    if (call(st, &r, &rp) != 0) {
+        int rc = server_error(st, &rp);
         reply_free(&rp);
-        return r;
+        return rc;
     }
     printf("Device on %s: %s (the server's default; --device or `set --device` asks for another)\n",
-           cli_remote_where(st), nmzp_json_get_str(rp.j, "default_device"));
-    b = nmzp_json_get(rp.j, "backends");
+           cli_remote_where(st), nmzp_get_str(rp.v, "default_device"));
+    b = nmzp_get(rp.v, "backends");
     for (i = 0; b && i < b->n; i++) {
-        const nmzp_json *x = b->items[i];
+        const nmzp_val *x = b->items[i];
         int av = 0;
         double tot = 0, fr = 0, used = 0, lim = 0;
-        nmzp_json_get_bool(x, "available", &av);
+        nmzp_get_bool(x, "available", &av);
         if (!av) {
-            printf("  %-6s not usable: %s\n", nmzp_json_get_str(x, "name"), nmzp_json_get_str(x, "reason"));
-        } else if (nmzp_json_get_num(x, "memory_total_mb", &tot)) {
-            nmzp_json_get_num(x, "memory_free_mb", &fr);
-            nmzp_json_get_num(x, "memory_used_mb", &used);
-            nmzp_json_get_num(x, "memory_limit_mb", &lim);
+            printf("  %-6s not usable: %s\n", nmzp_get_str(x, "name"), nmzp_get_str(x, "reason"));
+        } else if (nmzp_get_num(x, "memory_total_mb", &tot)) {
+            nmzp_get_num(x, "memory_free_mb", &fr);
+            nmzp_get_num(x, "memory_used_mb", &used);
+            nmzp_get_num(x, "memory_limit_mb", &lim);
             printf("  %-6s ready: %s, compute capability %s, %.0f MiB (%.0f free; jobs hold %.1f MiB, may hold %.0f)\n",
-                   nmzp_json_get_str(x, "name"), nmzp_json_get_str(x, "device"),
-                   nmzp_json_get_str(x, "compute_capability") ? nmzp_json_get_str(x, "compute_capability") : "?", tot, fr,
-                   used, lim);
+                   nmzp_get_str(x, "name"), nmzp_get_str(x, "device"),
+                   nmzp_get_str(x, "compute_capability") ? nmzp_get_str(x, "compute_capability") : "?", tot, fr, used,
+                   lim);
         } else {
-            printf("  %-6s ready: %s\n", nmzp_json_get_str(x, "name"), nmzp_json_get_str(x, "device"));
+            printf("  %-6s ready: %s\n", nmzp_get_str(x, "name"), nmzp_get_str(x, "device"));
         }
     }
-    {
-        reply sv;
-        if (call(st, "GET", "/v1/server", NULL, NULL, 0, &sv) == 200)
-            printf("Server: %s %s, protocol %s, library %s; you are %s\n", nmzp_json_get_str(sv.j, "name"),
-                   nmzp_json_get_str(sv.j, "version"), nmzp_json_get_str(sv.j, "protocol"),
-                   nmzp_json_get_str(sv.j, "library"), nmzp_json_get_str(nmzp_json_get(sv.j, "user"), "name"));
-        reply_free(&sv);
-    }
+    reply_free(&rp);
+    begin(&r, "server.info");
+    if (call(st, &r, &rp) == 0)
+        printf("Server: %s %s, protocol %s, library %s; you are %s (session %s)\n", nmzp_get_str(rp.v, "name"),
+               nmzp_get_str(rp.v, "version"), nmzp_get_str(rp.v, "protocol"), nmzp_get_str(rp.v, "library"),
+               nmzp_get_str(nmzp_get(rp.v, "user"), "name"), nmzp_get_str(rp.v, "session"));
     reply_free(&rp);
     return 0;
 }

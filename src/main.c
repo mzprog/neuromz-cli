@@ -5,6 +5,7 @@
  *
  * Operating-system calls live in platform.c; the library stays plain C11. */
 #include "cli.h"
+#include "nmzp.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -12,7 +13,7 @@
 static int repl(cli_state *st) {
     int errors = 0;
     if (st->interactive) {
-        printf("NeuroMZ %s — type `help`, or start with `new 2 4 1`. Ctrl-D to quit.\n", NMZ_VERSION_STRING);
+        printf("NeuroMZ %s — type `help`, or start with `new 2 4 1`. Ctrl-D to quit.\n", NMZ_CLI_VERSION);
     }
     while (!st->quit) {
         char *line, **tok = NULL;
@@ -97,7 +98,7 @@ int main(int argc, char **argv) {
             free(rest);
             return 0;
         } else if (n_rest == 0 && (!strcmp(a, "-v") || !strcmp(a, "--version"))) {
-            printf("neuromz %s\n", NMZ_VERSION_STRING);
+            printf("neuromz %s (library %s, remote protocol %s)\n", NMZ_CLI_VERSION, NMZ_VERSION_STRING, NMZP_PROTOCOL);
             free(rest);
             return 0;
         } else {
