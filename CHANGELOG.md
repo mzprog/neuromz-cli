@@ -4,6 +4,13 @@ All notable changes to the `neuromz` program. Versions follow the library
 ([neuromz](https://github.com/mzprog/neuromz)): CLI vX.Y.Z builds against
 library vX.Y.Z. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.0.1] — 2026-11-27
+
+### Fixed
+- Pins library v2.0.1, whose Windows data scripts work in Windows
+  PowerShell 5.1 (in 2.0.0, `--target data-text` stopped with a checksum
+  error there; the CLI's data targets run the library's scripts).
+
 ## [2.0.0] — 2026-11-27
 
 First release as its own repository. The program was developed in the
@@ -63,4 +70,5 @@ library's repository through phases 1–5; that history is kept here
   scripts: shell on Unix-like systems, PowerShell on Windows, the same
   checksums).
 
+[2.0.1]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.0.1
 [2.0.0]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.0.0

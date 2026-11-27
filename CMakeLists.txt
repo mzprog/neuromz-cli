@@ -14,9 +14,9 @@
 #   -DNMZ_LOCAL_PATH=../neuromz  a local checkout (for working on both at once)
 #   -DNMZ_USE_INSTALLED=ON     an installed package: find_package(neuromz)
 cmake_minimum_required(VERSION 3.21)
-project(neuromz_cli VERSION 2.0.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
+project(neuromz_cli VERSION 2.0.1 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
 
-set(NMZ_LIBRARY_TAG "v2.0.0" CACHE STRING "Release tag of the NeuroMZ library fetched from GitHub")
+set(NMZ_LIBRARY_TAG "v2.0.1" CACHE STRING "Release tag of the NeuroMZ library fetched from GitHub")
 set(NMZ_LIBRARY_REPO "https://github.com/mzprog/neuromz.git" CACHE STRING "Git URL of the NeuroMZ library")
 set(NMZ_LOCAL_PATH "" CACHE PATH "Use a local checkout of the library instead of fetching it (e.g. ../neuromz)")
 option(NMZ_USE_INSTALLED "Use an installed NeuroMZ (find_package) instead of fetching it" OFF)

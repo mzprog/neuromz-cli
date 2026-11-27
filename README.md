@@ -23,14 +23,14 @@ The library — the C API, its design, its tests — is
 [mzprog/neuromz](https://github.com/mzprog/neuromz) ([design and decisions](https://github.com/mzprog/neuromz/blob/master/docs/DESIGN.md));
 this repository is the program, its smoke test, the small example datasets
 and the benchmarks behind the results below. Same version numbers: CLI
-v2.0.0 builds against library v2.0.0.
+v2.0.1 builds against library v2.0.1.
 
 ---
 
 ## Build
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # fetches the library at its release tag v2.0.0
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # fetches the library at its release tag v2.0.1
 cmake --build build                              # build/neuromz (Windows: build\Release\neuromz.exe)
 cmake --build build --target test                # the CLI smoke test (~220 checks)
 cmake --build build --target examples            # trains XOR, XOR+AND and Iris
@@ -44,7 +44,7 @@ Where the library comes from:
 
 | | |
 |---|---|
-| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the tag `NMZ_LIBRARY_TAG` (`v2.0.0`) |
+| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the tag `NMZ_LIBRARY_TAG` (`v2.0.1`) |
 | `-DNMZ_LOCAL_PATH=../neuromz` | a local checkout, for working on both at once |
 | `-DNMZ_USE_INSTALLED=ON` | an installed library (`cmake --install` in neuromz): `find_package(neuromz)` |
 
