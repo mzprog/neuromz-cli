@@ -159,7 +159,7 @@ static const preset k_presets[] = {
      NMZ_SCHED_CONSTANT, "constant: early stopping decides when to stop", 0.0,
      "0 = no loss target; the validation loss decides", "data/alice.txt", 0, 64, 1, 3, 0.1f, 5.0f,
      "64 steps of backpropagation through time per update; h and c are carried across batches"},
-    {"arabic-text", "two stacked LSTMs for Arabic prose (Kalila wa-Dimna, `make data-text`)", "text",
+    {"arabic-text", "two stacked LSTMs for Arabic prose (Kalila wa-Dimna, `cmake --build build --target data-text`)", "text",
      "characters (Unicode code points) of an Arabic text: letters, hamza forms, the few vowel marks, punctuation",
      {{"embed:32", "each character (letter, mark, punctuation) gets a learned 32-number vector"},
       {"lstm:96", "first LSTM: 96 cells read the characters (spelling, word pieces)"},
@@ -209,7 +209,7 @@ static const preset k_presets[] = {
      NMZ_SCHED_WARMUP_COSINE, "warm-up (5% of the updates), then a cosine down to a tenth of the rate, per batch", 0.0,
      "0 = no loss target; the validation loss decides", "data/alice.txt", 0, 128, 0, 3, 0.1f, 1.0f,
      "128 characters = the context window: every position of a window is one prediction"},
-    {"arabic-gpt", "Transformer for Arabic prose (Kalila wa-Dimna, `make data-text`): 3 blocks of 64", "text",
+    {"arabic-gpt", "Transformer for Arabic prose (Kalila wa-Dimna, `cmake --build build --target data-text`): 3 blocks of 64", "text",
      "characters (Unicode code points) of an Arabic text: letters, hamza forms, the few vowel marks, punctuation",
      {{"embed:64", "each character gets a learned 64-number vector (also the output matrix: vocab:tied)"},
       {"pos:learned:128", "context 128 characters (~25 Arabic words)"},
@@ -717,7 +717,7 @@ int cmd_new(cli_state *st, int argc, char **argv) {
         }
         if (text_vocab(data, items, tnorm, &vocab, &items_used, &n_chars, &n_bad, &n_removed)) {
             if (pre && data == pre->data && !strncmp(data, "data/", 5))
-                fprintf(stderr, "       (the %s preset uses %s: run `make data-text`, or pass --data FILE)\n", pre->name,
+                fprintf(stderr, "       (the %s preset uses %s: run `cmake --build build --target data-text`, or pass --data FILE)\n", pre->name,
                         data);
             goto out;
         }

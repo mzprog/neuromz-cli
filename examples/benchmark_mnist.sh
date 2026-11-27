@@ -1,12 +1,12 @@
 #!/bin/sh
 # benchmark_mnist.sh — train both MNIST presets on all 60 000 training images
-# and test on the 10 000 test images. Needs `make data`. Slow: a few minutes.
+# and test on the 10 000 test images. Needs `cmake --build build --target data`. Slow: a few minutes.
 # Usage: sh examples/benchmark_mnist.sh [path/to/neuromz]
 set -e
 B=${1:-./build/neuromz}
 OUT=build/bench
 mkdir -p "$OUT"
-[ -f data/train-images-idx3-ubyte ] || { echo "MNIST missing: run make data" >&2; exit 1; }
+[ -f data/train-images-idx3-ubyte ] || { echo "MNIST missing: run: cmake --build build --target data" >&2; exit 1; }
 
 for p in mnist-cnn mnist-mlp; do
     echo "== $p"
@@ -18,5 +18,5 @@ for p in mnist-cnn mnist-mlp; do
     echo "   wall time for training: $((end - start)) s"
 done
 
-echo "== conv implementation: naive loops vs im2col (10 000 images, 1 epoch)"
-./build/bench_conv 10000
+# the naive-vs-im2col convolution timing is a library benchmark:
+# `cmake --build build --target bench` in the neuromz repository

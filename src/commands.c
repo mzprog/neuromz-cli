@@ -1436,7 +1436,7 @@ static const cmd k_cmds[] = {
      "           --weight-decay X --decay-all --warmup N (batches)\n"
      "           --schedule constant|step|cosine|warmup-cosine --step-size N --gamma X --min-lr X\n"
      "           --batch N --epochs N --target-loss X --no-shuffle"},
-    {"show", cmd_show, "show [weights | filters | vocab | params | gates (--text T | --data FILE) | attention (--text T | --data FILE) | sample N [--data SPEC]]",
+    {"show", cmd_show, "show [weights | filters | vocab | params | gates [--text T | --data FILE] | attention [--text T | --data FILE] | sample N [--data SPEC]]",
      "Describe the network; `weights` prints every parameter, `filters` draws the conv kernels as\n"
      "  ASCII heatmaps, `sample N` draws sample N (default from mnist:test) with the prediction,\n"
      "  `vocab` lists a text model's characters. `gates` runs a text (--text, or --data FILE with\n"
@@ -1445,10 +1445,12 @@ static const cmd k_cmds[] = {
      "  `attention` (Transformers): a heatmap of query x key positions for --layer N --head H (1-based,\n"
      "  default 1 1; --full: all positions), and for every head what it mostly attends to (previous\n"
      "  character, itself, start of the word, ...) - measured over the text (default 4000 characters of\n"
-     "  --data), in windows of the context length. `params`: parameters per layer and per component."},
+     "  --data), in windows of the context length. Without --text/--data, gates and attention use the\n"
+     "  first 2000 characters of the file the model was trained on. `params`: parameters per layer and\n"
+     "  per component."},
     {"train", cmd_train, "train DATA [options]",
      "Train. DATA is a CSV file (first INPUTS columns are inputs, the rest targets; a text label column\n"
-     "  is one-hot encoded), `mnist` (the training set, after `make data`) or an IDX images file.\n"
+     "  is one-hot encoded), `mnist` (the training set, after `cmake --build build --target data`) or an IDX images file.\n"
      "  Options override the stored config for this run only (use `set` to change it):\n"
      "  --limit N (first N samples) --epochs N --batch N --lr X --optimizer sgd|adam --schedule ...\n"
      "  --every N --quiet --header/--no-header. A live progress line is shown on terminals.\n"
@@ -1481,8 +1483,9 @@ static const cmd k_cmds[] = {
     {"generate", cmd_generate,
      "generate [--prime TEXT] [--length N] [--temperature X] [--top-k K] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache]",
      "Sample text from a character model. Line-per-item models (names) print --count distinct items\n"
-     "  (default 10), each ended by the end-of-item token; with --data FILE items that occur in that\n"
-     "  file are marked, --new-only skips them. Running-text models print --length characters (300).\n"
+     "  (default 10), each ended by the end-of-item token; items that occur in the training data are\n"
+     "  marked and --new-only skips them (the model stores its training file's path and a hash of each\n"
+     "  item; --data FILE checks another list). Running-text models print --length characters (300).\n"
      "  --temperature < 1 is safer/more repetitive, > 1 wilder; --top-k K samples among the K most\n"
      "  likely characters only; the same --seed gives the same text.\n"
      "  Transformers use a KV cache (one new position per step); past the context window the newest half\n"

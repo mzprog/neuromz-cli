@@ -2,7 +2,7 @@
 # cli_smoke.sh — drive the neuromz CLI through normal use and abuse.
 # Usage: sh tests/cli_smoke.sh path/to/neuromz
 # Every command must exit with the expected status (0 ok, 1 handled error),
-# never crash, and (under `make sanitize`) never trigger ASan/UBSan.
+# never crash, and (under `--target sanitize`) never trigger ASan/UBSan.
 B=${1:-./build/neuromz}
 T=$(mktemp -d "${TMPDIR:-/tmp}/nmz_smoke.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
@@ -103,7 +103,7 @@ check 1 "larger than" "$B" new 1x4x4 conv:2:7 2
 check 1 "pad=same needs" "$B" new 1x4x4 conv:2:2:pad=same 2
 check 1 "--at needs" "$B" -m "$T/img.nmz" trace --sample 1 --data "$T/img.csv" --at 0,1
 check 1 "out of range" "$B" -m "$T/img.nmz" trace --sample 99 --data "$T/img.csv"
-check 1 "make data" env NEUROMZ_DATA="$T/none" "$B" -m "$T/img.nmz" test mnist
+check 1 "target data" env NEUROMZ_DATA="$T/none" "$B" -m "$T/img.nmz" test mnist
 check 1 "unknown optimizer" "$B" new 2 4 1 --optimizer rmsprop
 check 1 "unknown normalization" "$B" new 2 4 1 --normalize max
 
@@ -231,7 +231,7 @@ if [ -f data/alice.txt ]; then
     check 0 "gpt x" "$B" compare "$T/cl.nmz" "$T/cg.nmz" --data data/alice.txt --from 1000
     check 0 "" "$B" -m "$T/cg.nmz" generate --length 300 --prime "Alice" --seed 4
 else
-    echo "skip char-rnn checks (run make data-text)"
+    echo "skip char-rnn checks (run: cmake --build build --target data-text)"
 fi
 if [ -f data/kalila.txt ]; then
     check 0 "\[preset\]" "$B" new --preset arabic-text --epochs 1 --strip-diacritics -o "$T/k.nmz"
@@ -242,10 +242,10 @@ if [ -f data/kalila.txt ]; then
     check 0 "WHAT EACH HEAD" "$B" -m "$T/kg.nmz" show attention --data data/kalila.txt --chars 500
     check 0 "ATTENTION AT ONE POSITION" "$B" -m "$T/kg.nmz" trace --text "قال دمنة"
 else
-    echo "skip Arabic text checks (run make data-text)"
+    echo "skip Arabic text checks (run: cmake --build build --target data-text)"
 fi
 
-# --- MNIST (only when `make data` has been run)
+# --- MNIST (only when `cmake --build build --target data` has been run)
 if [ -f data/train-images-idx3-ubyte ] && [ -f data/t10k-labels-idx1-ubyte ]; then
     check 0 "\[preset\]" "$B" new --preset mnist-cnn --epochs 1 -o "$T/m.nmz"
     check 0 "200 samples" "$B" -m "$T/m.nmz" train mnist --limit 200 -o "$T/m.nmz"
@@ -253,7 +253,7 @@ if [ -f data/train-images-idx3-ubyte ] && [ -f data/t10k-labels-idx1-ubyte ]; th
     check 0 "prediction" "$B" -m "$T/m.nmz" show sample 3
     check 0 "where this filter responds most" "$B" -m "$T/m.nmz" trace --sample 1
 else
-    echo "skip MNIST checks (run make data)"
+    echo "skip MNIST checks (run: cmake --build build --target data)"
 fi
 
 # --- bad input never crashes

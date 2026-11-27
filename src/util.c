@@ -282,7 +282,7 @@ int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int
         snprintf(img, sizeof img, "%s/%s-images-idx3-ubyte", dir, test ? "t10k" : "train");
         snprintf(lab, sizeof lab, "%s/%s-labels-idx1-ubyte", dir, test ? "t10k" : "train");
         if (!file_exists(img) || !file_exists(lab)) {
-            fprintf(stderr, "error: MNIST not found in %s/ — run `make data` (downloads ~11 MB, verifies checksums)\n", dir);
+            fprintf(stderr, "error: MNIST not found in %s/ — run `cmake --build build --target data` (downloads ~11 MB, verifies checksums)\n", dir);
             return 1;
         }
         s = nmz_dataset_load_idx(out, img, lab, limit);

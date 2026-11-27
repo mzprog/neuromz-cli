@@ -4,7 +4,7 @@
 # example texts: validation loss, perplexity, training time, samples, and the
 # gradient-survival comparison of the trained models. Learning rates are the
 # best of a small sweep per architecture (README, DESIGN decision 86). The
-# books need `make data-text`. Slow: about an hour on a laptop CPU.
+# books need `cmake --build build --target data-text`. Slow: about an hour on a laptop CPU.
 # Usage: sh examples/benchmark_gated.sh [neuromz] [names] [alice] [kalila]
 set -e
 B=${1:-./build/neuromz}
@@ -52,7 +52,7 @@ for w in $WHICH; do
             --text "${NL}Maximilian${NL}Christopher"
         ;;
     alice)
-        if [ ! -f data/alice.txt ]; then echo "== alice: skipped (run make data-text)"; continue; fi
+        if [ ! -f data/alice.txt ]; then echo "== alice: skipped (run: cmake --build build --target data-text)"; continue; fi
         run alice-rnn data/alice.txt --preset char-rnn -- --length 300 --prime Alice --temperature 0.7 --seed 1
         run alice-lstm data/alice.txt --preset char-lstm -- --length 300 --prime Alice --temperature 0.7 --seed 1
         run alice-gru data/alice.txt text embed:32 gru:75 vocab --lr 0.01 --batch 16 --epochs 30 \
@@ -63,7 +63,7 @@ for w in $WHICH; do
         "$B" -m "$OUT/alice-lstm.nmz" show gates --data data/alice.txt --from 130000 --chars 14000
         ;;
     kalila)
-        if [ ! -f data/kalila.txt ]; then echo "== kalila: skipped (run make data-text)"; continue; fi
+        if [ ! -f data/kalila.txt ]; then echo "== kalila: skipped (run: cmake --build build --target data-text)"; continue; fi
         G="--length 300 --prime قال --temperature 0.7 --seed 1"
         # shellcheck disable=SC2086
         run kalila-rnn data/kalila.txt text embed:32 rnn:128 vocab --lr 0.004 --batch 16 --epochs 30 -- $G

@@ -3,16 +3,17 @@
 # the LSTM and the GRU of phase 4 with about the same number of weights
 # (char-gpt 32 043 / lstm:64 32 107 / gru:75 32 400 on Alice), on Alice and on
 # Kalila wa-Dimna; then the best Transformer that trains in about 20 minutes
-# on one laptop core; the matrix-product speedups; the KV cache; the
+# on one laptop core; the KV cache; the
 # attention patterns of the trained models; the gradient-survival comparison.
-# The books need `make data-text`. Slow: about two hours on a laptop CPU.
-# Usage: sh examples/benchmark_transformer.sh [neuromz] [matmul] [names] [alice] [kalila] [big]
+# The books need `cmake --build build --target data-text`. Slow: about two hours on a laptop CPU.
+# Usage: sh examples/benchmark_transformer.sh [neuromz] [names] [alice] [kalila] [big]
+# (the matrix-product timing is a library benchmark: `--target bench` in neuromz)
 set -e
 B=${1:-./build/neuromz}
 [ $# -gt 0 ] && shift
 OUT=build/bench
 mkdir -p "$OUT"
-WHICH=${*:-matmul names alice kalila big}
+WHICH=${*:-names alice kalila big}
 GPT="text embed:32 pos:learned:128 block:heads=4 block:heads=4 ln vocab:tied"
 
 # run NAME DATA NEW-ARGS... -- GEN-ARGS...   (create, train, report, sample)
@@ -39,14 +40,6 @@ run() {
 
 for w in $WHICH; do
     case $w in
-    matmul)
-        echo "== matrix product: blocked vs naive (bit-identical results)"
-        make -s build/bench_matmul && ./build/bench_matmul 5
-        if make -s OMP=1 build/omp/bench_matmul 2>/dev/null; then
-            echo "== the same with OpenMP, 2 threads (make OMP=1)"
-            OMP_NUM_THREADS=2 ./build/omp/bench_matmul 5
-        fi
-        ;;
     names)
         d=examples/names_en.txt
         run names_en-lstm5 "$d" --preset names-lstm -- --count 10 --seed 1 --data "$d"
@@ -55,7 +48,7 @@ for w in $WHICH; do
         run names_ar-gpt "$d" --preset names-gpt -- --count 10 --seed 1 --data "$d"
         ;;
     alice)
-        if [ ! -f data/alice.txt ]; then echo "== alice: skipped (run make data-text)"; continue; fi
+        if [ ! -f data/alice.txt ]; then echo "== alice: skipped (run: cmake --build build --target data-text)"; continue; fi
         G="--length 300 --prime Alice --temperature 0.7 --seed 1"
         # shellcheck disable=SC2086
         run alice-lstm5 data/alice.txt --preset char-lstm -- $G
@@ -78,7 +71,7 @@ for w in $WHICH; do
         "$B" -m "$OUT/alice-gpt.nmz" show attention --data data/alice.txt --from 130000 --chars 8000 --layer 1 --head 1
         ;;
     kalila)
-        if [ ! -f data/kalila.txt ]; then echo "== kalila: skipped (run make data-text)"; continue; fi
+        if [ ! -f data/kalila.txt ]; then echo "== kalila: skipped (run: cmake --build build --target data-text)"; continue; fi
         G="--length 300 --prime قال --temperature 0.7 --seed 1"
         # shellcheck disable=SC2086
         run kalila-lstm5 data/kalila.txt --preset char-lstm -- $G
@@ -95,7 +88,7 @@ for w in $WHICH; do
         "$B" -m "$OUT/kalila-arabic-gpt.nmz" show attention --data data/kalila.txt --from 225000 --chars 8000
         ;;
     big)
-        if [ ! -f data/alice.txt ]; then echo "== big: skipped (run make data-text)"; continue; fi
+        if [ ! -f data/alice.txt ]; then echo "== big: skipped (run: cmake --build build --target data-text)"; continue; fi
         # the best of three larger configurations tried within ~30 min of one core (README): D = 64,
         # 4 blocks, dropout 0.2 (213 k weights); D = 96 with dropout 0.1 / 0.3 overfitted or lagged
         BB="block:heads=4:dropout=0.2"
