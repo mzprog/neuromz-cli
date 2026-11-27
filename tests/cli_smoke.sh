@@ -6,6 +6,9 @@
 B=${1:-./build/neuromz}
 T=$(mktemp -d "${TMPDIR:-/tmp}/nmz_smoke.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
+# Git for Windows' bash: a Windows program cannot open /tmp/...; C:/.../Temp
+# works for both bash and the program (also inside script files)
+if command -v cygpath >/dev/null 2>&1; then T=$(cygpath -m "$T"); fi
 export ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}exitcode=99"
 export UBSAN_OPTIONS="${UBSAN_OPTIONS:+$UBSAN_OPTIONS:}exitcode=99"
 fails=0
@@ -147,6 +150,9 @@ check 0 "PASS" "$B" -m "$T/nl.nmz" gradcheck --text "Eve"
 check 0 "Weights updated" "$B" -m "$T/nl.nmz" step --text "Bob"
 check 0 "mean forget gate f per cell" "$B" -m "$T/nl.nmz" show gates --data examples/names_en.txt --chars 500
 check 0 "longest memory" "$B" -m "$T/nl.nmz" show gates --text "AnnaMaria"
+# a file with Windows line endings (CRLF) reads like the LF original
+sed 's/$/\r/' examples/names_en.txt >"$T/names_crlf.txt"
+check 0 "mean forget gate f per cell" "$B" -m "$T/nl.nmz" show gates --data "$T/names_crlf.txt" --chars 500
 # v2.0.0: the model remembers its training data (decision 111)
 check 0 "of the training data" "$B" -m "$T/nl.nmz" show gates
 check 0 " 3\. " "$B" -m "$T/nl.nmz" generate --count 3 --new-only

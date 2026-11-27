@@ -47,6 +47,19 @@ static int *encode(const nmz_vocab *v, const char *text, size_t len, int *n, con
         cli_lib_fail("text");
         return NULL;
     }
+    { /* line endings and BOM as the library's text loader reads them:
+       * CRLF and a lone CR become LF (files checked out on Windows) */
+        size_t i, j = 0;
+        for (i = 0; i < m; i++) {
+            if (cp[i] == 0xFEFF && j == 0) continue;
+            if (cp[i] == '\r') {
+                if (i + 1 < m && cp[i + 1] == '\n') continue;
+                cp[i] = '\n';
+            }
+            cp[j++] = cp[i];
+        }
+        m = j;
+    }
     m = nmz_text_normalize(cp, m, v->normalize);
     ids = malloc((m ? m : 1) * sizeof *ids);
     if (!ids) {
