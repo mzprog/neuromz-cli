@@ -1,0 +1,66 @@
+# Changelog
+
+All notable changes to the `neuromz` program. Versions follow the library
+([neuromz](https://github.com/mzprog/neuromz)): CLI vX.Y.Z builds against
+library vX.Y.Z. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [2.0.0] — 2026-11-27
+
+First release as its own repository. The program was developed in the
+library's repository through phases 1–5; that history is kept here
+(`git log`), with `cli/` renamed to `src/`.
+
+### The program (phases 1–5)
+- `new` with a beginner path (layer sizes; every default explained) and an
+  advanced path (one argument per layer, every training option); presets
+  `mnist-cnn`, `mnist-mlp`, `names`, `char-rnn`, `names-lstm`, `char-lstm`,
+  `arabic-text`, `names-gpt`, `char-gpt`, `arabic-gpt`.
+- `train`, `test`, `predict`, `generate` (temperature, top-k, seeds, distinct
+  items, KV cache), `save` / `load` / `set` / `reinit`, an interactive shell.
+- `trace` / `step` / `gradcheck`: every number of a forward and backward pass
+  with its formula — dense layers, convolutions and pooling, RNN unrolled
+  in time, LSTM/GRU gates, attention (scores, mask, softmax bars, heatmaps,
+  head patterns, residual stream).
+- `compare` (gradient survival N steps back: RNN, LSTM along h and c, GRU,
+  Transformer), `show gates`, `show attention`, `show params`, `show filters`,
+  `show sample`, `show vocab`.
+- English and Arabic text: UTF-8 everywhere, right-to-left labels kept
+  aligned, `--ascii` fallback, Arabic normalisation options.
+
+### Added in 2.0.0
+- Builds with CMake on Linux, macOS and natively on Windows (MSVC); the
+  library is fetched at its release tag, or taken from `NMZ_LOCAL_PATH` or
+  an installed package.
+- `src/platform.c`: terminal detection and width, UTF-8 console output and
+  UTF-8 arguments on Windows, UTF-8 file names, absolute paths, a monotonic
+  clock.
+- A trained model remembers its training file (path, and a hash of every
+  item of one-item-per-line data): `generate --new-only` and the "(in the
+  training data)" note work without `--data`; `show gates` and `show
+  attention` without a text use an excerpt of that file.
+- CI on GitHub Actions: GCC, Clang (also ASan + UBSan), MSVC, Apple Clang.
+
+### Fixed in 2.0.0
+- The training header printed SGD's settings after Adam's ("…eps 1e-08)sgd
+  lr 0.001, momentum 0.9"); it now prints only the active optimizer.
+- The epoch lines did not say which set their accuracy was measured on (the
+  validation set when there is one) while the final line reported the
+  training set; both are labelled now, and the final line says when it was
+  re-evaluated with the weights kept by early stopping.
+- The live progress bar could be wider than the terminal and was erased
+  with a fixed 79 spaces, leaving fragments like "0.0s        .0s".
+- With `--prime`, `generate` compared items without their prime against
+  the training data, so primed names were never marked as known.
+- `--optimizer adamw` chosen by hand kept SGD's learning rate (0.5) and no
+  weight decay; it now gets 0.001 and 0.01.
+
+### Changed in 2.0.0
+- Weight-update tables in `trace` / `step` show a summary line per matrix
+  (count, mean |Δ|, max |Δ|) and the 8 largest updates; `--full` shows all.
+- Preset descriptions quote measured epoch times (the MNIST CNN preset still
+  said "about a minute each (naive convolution)"; it is ~30 s with im2col).
+- Data downloads are `--target data` / `--target data-text` (the library's
+  scripts: shell on Unix-like systems, PowerShell on Windows, the same
+  checksums).
+
+[2.0.0]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.0.0
