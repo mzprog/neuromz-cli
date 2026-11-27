@@ -7,6 +7,20 @@
 
 #include "neuromz.h"
 
+/* remote mode (remote.c): a neuromz-server, from a profile of client.conf
+ * or --host; the current model is a model on that server */
+typedef struct cli_remote {
+    int active;
+    char profile[64];  /* "" = from --host */
+    char host[256];
+    int port;
+    char token[512];
+    char save[8];      /* server | client */
+    char model[80];    /* the current model on the server, "" = none */
+    long fetched;      /* version of the copy in st->net (display commands), 0 = none */
+    void *client;      /* nmzp_client */
+} cli_remote;
+
 typedef struct cli_state {
     nmz_net *net;
     char *path;      /* file the net was loaded from / saved to (or NULL) */
@@ -18,6 +32,7 @@ typedef struct cli_state {
     char device[8];     /* requested: "auto" (the default), "cpu", "cuda" */
     int device_set;     /* given with --device / set --device             */
     int device_ready;   /* the library has selected it                    */
+    cli_remote remote;  /* remote mode (remote.c)                          */
 } cli_state;
 
 /* line.c — no fixed-size buffers anywhere */
@@ -26,22 +41,23 @@ int cli_tokenize(const char *line, char ***out, const char **err); /* count or -
 void cli_free_tokens(char **tok, int n);
 
 /* util.c */
-#define CLI_SET_LR 1u
-#define CLI_SET_MOMENTUM 2u
-#define CLI_SET_BATCH 4u
-#define CLI_SET_EPOCHS 8u
-#define CLI_SET_TARGET 16u
-#define CLI_SET_SHUFFLE 32u
-#define CLI_SET_OPTIMIZER 64u
-#define CLI_SET_BETAS 128u
-#define CLI_SET_SCHEDULE 256u
-#define CLI_SET_VAL 512u
-#define CLI_SET_CLIP 1024u
-#define CLI_SET_CARRY 2048u
-#define CLI_SET_PATIENCE 4096u
-#define CLI_SET_SEQLEN 8192u
-#define CLI_SET_DECAY 16384u  /* --weight-decay, --decay-all */
-#define CLI_SET_WARMUP 32768u
+/* which training options were given: the library's flags (nmz_train_option) */
+#define CLI_SET_LR NMZ_SET_LR
+#define CLI_SET_MOMENTUM NMZ_SET_MOMENTUM
+#define CLI_SET_BATCH NMZ_SET_BATCH
+#define CLI_SET_EPOCHS NMZ_SET_EPOCHS
+#define CLI_SET_TARGET NMZ_SET_TARGET
+#define CLI_SET_SHUFFLE NMZ_SET_SHUFFLE
+#define CLI_SET_OPTIMIZER NMZ_SET_OPTIMIZER
+#define CLI_SET_BETAS NMZ_SET_BETAS
+#define CLI_SET_SCHEDULE NMZ_SET_SCHEDULE
+#define CLI_SET_VAL NMZ_SET_VAL
+#define CLI_SET_CLIP NMZ_SET_CLIP
+#define CLI_SET_CARRY NMZ_SET_CARRY
+#define CLI_SET_PATIENCE NMZ_SET_PATIENCE
+#define CLI_SET_SEQLEN NMZ_SET_SEQLEN
+#define CLI_SET_DECAY NMZ_SET_DECAY
+#define CLI_SET_WARMUP NMZ_SET_WARMUP
 int cli_fail(const char *fmt, const char *arg); /* prints "error: ...", returns 1 */
 int cli_lib_fail(const char *what);               /* adds nmz_last_error()          */
 int cli_need_net(cli_state *st);
@@ -61,8 +77,6 @@ int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int
 /* print one code point readably ("a", "⏎" for newline, "␣" for space; ASCII
  * mode: \n, ' ', U+0645) into buf */
 const char *cli_char_label(uint32_t cp, char *buf, size_t n);
-const char *cli_act_reason(nmz_act a);
-const char *cli_init_reason(int init);
 
 /* platform.c — the only file that talks to the operating system */
 double cli_now(void);       /* seconds, monotonic where available */
@@ -84,6 +98,17 @@ int cli_device_apply(cli_state *st);
 void cli_device_describe(const cli_state *st, char *value, size_t nv, const char **tag, char *why, size_t nw);
 void cli_device_memory_report(void); /* on a GPU: "GPU memory: ... at most" */
 int cli_show_device(cli_state *st);
+
+/* remote.c: the same commands against a neuromz-server */
+/* choose local or remote from client.conf, --profile, --host, --token; 0 = ok */
+int cli_remote_setup(cli_state *st, const char *profile, const char *host, const char *token);
+/* run argv in remote mode: *handled = 0 leaves it to the local command (show, help...) */
+int cli_remote_run(cli_state *st, int argc, char **argv, int *handled);
+void cli_remote_free(cli_state *st);
+const char *cli_remote_where(const cli_state *st); /* "server HOST:PORT (profile P)" */
+/* commands.c: the epoch line of train (shared with remote training) */
+void cli_print_epoch(const nmz_epoch_info *info, int ce, int has_val, double t0);
+void cli_print_acc(double acc);
 
 /* cmd_new.c */
 int cmd_new(cli_state *st, int argc, char **argv);

@@ -325,6 +325,65 @@ else
     check 0 "not usable\|not built in" "$B" show device
 fi
 
+# --- remote mode: the same commands against a neuromz-server (NMZ_SERVER =
+# its program; skipped without one). One-shot commands name the server
+# model with -m NAME; a shell session keeps it.
+if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
+    S="$T/srv"
+    mkdir -p "$S"
+    TOK=smoke-admin-token-0123456789abcdef
+    printf 'admin admin %s\n' "$TOK" >"$S/tokens.conf"
+    "$NMZ_SERVER" --port 0 --port-file "$S/port" --models-dir "$S/models" --datasets-dir "$S/datasets" \
+        --tokens-file "$S/tokens.conf" --log-file "$S/server.log" >"$S/out" 2>&1 &
+    SRV_PID=$!
+    i=0
+    while [ ! -s "$S/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    PORT=$(tr -d '\r\n' <"$S/port")
+    echo "     (a neuromz-server on port $PORT: the remote checks run)"
+    printf 'default = local\n[srv]\nhost = 127.0.0.1:%s\ntoken = %s\nsave = server\n[local]\nmode = local\n' \
+        "$PORT" "$TOK" >"$T/client.conf"
+    printf 'default = srv\n[srv]\nhost = 127.0.0.1\nport = %s\ntoken = %s\n' "$PORT" "$TOK" >"$T/client2.conf"
+    NEUROMZ_CLIENT_CONFIG="$T/client.conf"
+    export NEUROMZ_CLIENT_CONFIG
+    check 0 "Device on server 127.0.0.1" "$B" --profile srv show device
+    check 0 "cpu    ready" "$B" --profile srv show device
+    check 0 "Created a network with 17 parameters" "$B" --profile srv new 2 4 1 --name sm-xor
+    check 0 "built on server 127.0.0.1" "$B" --profile srv new 2 4 1 --name sm-xor2
+    check 1 "conflict" "$B" --profile srv new 2 4 1 --name sm-xor
+    check 1 "layer spec" "$B" --profile srv new 2 x 1 --name sm-bad
+    check 0 "uploaded" "$B" --profile srv -m sm-xor train examples/xor.csv
+    check 0 "Converged" "$B" --profile srv -m sm-xor train examples/xor.csv --lr 0.5
+    check 0 "running on device cpu" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 3 --device cpu
+    check 1 "--lr needs a positive number" "$B" --profile srv -m sm-xor train examples/xor.csv --lr -1
+    check 0 "accuracy 100.0%" "$B" --profile srv -m sm-xor test examples/xor.csv
+    check 0 "computed on server" "$B" --profile srv -m sm-xor predict 1 0
+    check 0 "Saved model sm-xor" "$B" --profile srv -m sm-xor save "$T/sm.nmz"
+    check 0 "accuracy 100.0%" "$B" --profile local -m "$T/sm.nmz" test examples/xor.csv   # the server's file, here
+    check 0 "Uploaded" "$B" --profile srv load "$T/sm.nmz"
+    check 0 "Using model sm" "$B" --profile srv load sm
+    check 0 "TRACE computed on server" "$B" --profile srv -m sm-xor trace 1 1 --target 0 --json "$T/remote.jsonl"
+    check 0 '"phase":"backward"' cat "$T/remote.jsonl"
+    check 0 "dense 2->4" "$B" --profile srv -m sm-xor show
+    check 0 "built on server" "$B" --profile srv new --preset names --data examples/names_en.txt --name sm-names
+    check 0 "epoch(s)" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1
+    check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4
+    check 0 "TRACE computed on server" "$B" --profile srv -m sm-names trace --text "Anna"
+    check 1 "runs locally only" "$B" --profile srv -m sm-xor step 1 1 --target 0
+    check 1 "no model selected" "$B" --profile srv test examples/xor.csv
+    check 1 "unauthorized" "$B" --host "127.0.0.1:$PORT" --token wrong-token-0123456789abcdef show device
+    check 1 "cannot connect" "$B" --host 127.0.0.1:1 show device
+    check 2 "no \[nope\]" "$B" --profile nope show device
+    check 0 "output" "$B" --profile local -m "$T/sm.nmz" predict 1 0   # local mode is unchanged
+    printf 'new 2 3 1 --name sm-shell\ntrain examples/xor.csv --epochs 20\nshow device\nsave %s/shell.nmz\n' "$T" >"$T/rs1"
+    check 0 "Saved model sm-shell" sh -c "NEUROMZ_CLIENT_CONFIG='$T/client2.conf' '$B' < '$T/rs1'"
+    check 0 "event=job" cat "$S/server.log"
+    kill "$SRV_PID" 2>/dev/null
+    wait "$SRV_PID" 2>/dev/null
+    unset NEUROMZ_CLIENT_CONFIG
+else
+    echo "     (no NMZ_SERVER: the remote checks are skipped)"
+fi
+
 # --- the interactive shell, fed from stdin
 printf 'help\nnew 2 3 1\nshow\nsave %s/s.nmz\nclear\nload %s/s.nmz\npredict 1 1\nquit\n' "$T" "$T" >"$T/s1"
 stdin_check 0 "Loaded" "$T/s1"
