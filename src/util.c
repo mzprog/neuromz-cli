@@ -92,154 +92,17 @@ void cli_replace_net(cli_state *st, nmz_net *net, const char *path) {
 }
 
 void cli_print_train_config(const nmz_train_opts *o) {
-    if (o->optimizer == NMZ_OPT_ADAM || o->optimizer == NMZ_OPT_ADAMW)
-        printf("%s lr %g (beta1 %g, beta2 %g, eps %g)", nmz_optimizer_name(o->optimizer), (double)o->learning_rate,
-               (double)o->beta1, (double)o->beta2, (double)o->epsilon);
-    else /* SGD: momentum is the only optimizer setting that applies */
-        printf("sgd lr %g, momentum %g", (double)o->learning_rate, (double)o->momentum);
-    if (o->optimizer == NMZ_OPT_ADAMW)
-        printf(", weight decay %g (%s)", (double)o->weight_decay, o->decay_all ? "all parameters" : "weight matrices");
-    if (o->schedule == NMZ_SCHED_STEP)
-        printf(", step schedule (x%g every %d epochs)", (double)o->gamma, o->step_size);
-    else if (o->schedule == NMZ_SCHED_COSINE)
-        printf(", cosine schedule to %g", (double)o->min_lr);
-    else if (o->schedule == NMZ_SCHED_WARMUP_COSINE)
-        printf(", warm-up %d batches then cosine to %g (per batch)", o->warmup_steps, (double)o->min_lr);
-    printf(", batch %d, max epochs %d, target loss %g, shuffle %s", o->batch_size, o->max_epochs, o->target_loss,
-           o->shuffle ? "on" : "off");
-    if (o->val_fraction > 0) printf(", validation %g%%", 100.0 * o->val_fraction);
-    if (o->patience > 0) printf(", patience %d", o->patience);
-    if (o->clip_norm > 0) printf(", clip %g", (double)o->clip_norm);
-    if (o->seq_len > 0) printf(", seq len %d%s", o->seq_len, o->carry_state ? " (state carried)" : "");
-    printf("\n");
+    char line[600];
+    nmz_train_describe(o, line, sizeof line); /* the library's wording (2.2.0) */
+    printf("%s\n", line);
 }
 
-/* returns 1 if consumed, 0 if not a training option, -1 on a bad value */
+/* returns 1 if consumed, 0 if not a training option, -1 on a bad value
+ * (the parser is the library's, shared with neuromz-server) */
 int cli_train_option(int argc, char **argv, int *i, nmz_train_opts *o, unsigned *mask) {
-    const char *a = argv[*i], *v;
-    double d;
-    long n;
-    static const char *const valued[] = {"--lr",    "--momentum",  "--batch", "--epochs", "--target-loss",
-                                         "--optimizer", "--beta1", "--beta2", "--eps",    "--schedule",
-                                         "--step-size", "--gamma", "--min-lr", NULL};
-    int k;
-    if (!strcmp(a, "--shuffle") || !strcmp(a, "--no-shuffle")) {
-        o->shuffle = !strcmp(a, "--shuffle");
-        *mask |= CLI_SET_SHUFFLE;
-        return 1;
-    }
-    if (!strcmp(a, "--decay-all")) {
-        o->decay_all = 1;
-        *mask |= CLI_SET_DECAY;
-        return 1;
-    }
-    if (!strcmp(a, "--weight-decay") || !strcmp(a, "--warmup")) {
-        if (!(v = cli_opt_value(argc, argv, i))) return -1;
-        if (!strcmp(a, "--weight-decay")) {
-            if (!cli_parse_double(v, &d) || d < 0 || d >= 10)
-                return -cli_fail("--weight-decay needs a number in [0, 10) (AdamW's lambda), got '%s'", v);
-            o->weight_decay = (float)d;
-            *mask |= CLI_SET_DECAY;
-        } else {
-            if (!cli_parse_int(v, 0, 100000000L, &n)) return -cli_fail("--warmup needs a number of batches >= 0, got '%s'", v);
-            o->warmup_steps = (int)n;
-            *mask |= CLI_SET_WARMUP;
-        }
-        return 1;
-    }
-    if (!strcmp(a, "--carry") || !strcmp(a, "--no-carry")) {
-        o->carry_state = !strcmp(a, "--carry");
-        *mask |= CLI_SET_CARRY;
-        return 1;
-    }
-    if (!strcmp(a, "--val") || !strcmp(a, "--clip") || !strcmp(a, "--patience") || !strcmp(a, "--seq-len")) {
-        if (!(v = cli_opt_value(argc, argv, i))) return -1;
-        if (!strcmp(a, "--val")) {
-            if (!cli_parse_double(v, &d) || d < 0 || d >= 1) return -cli_fail("--val is a fraction in [0, 1), got '%s'", v);
-            o->val_fraction = (float)d;
-            *mask |= CLI_SET_VAL;
-        } else if (!strcmp(a, "--clip")) {
-            if (!cli_parse_double(v, &d) || d < 0) return -cli_fail("--clip needs a norm >= 0 (0 = off), got '%s'", v);
-            o->clip_norm = (float)d;
-            *mask |= CLI_SET_CLIP;
-        } else if (!strcmp(a, "--patience")) {
-            if (!cli_parse_int(v, 0, 100000, &n)) return -cli_fail("--patience needs an integer >= 0, got '%s'", v);
-            o->patience = (int)n;
-            *mask |= CLI_SET_PATIENCE;
-        } else {
-            if (!cli_parse_int(v, 1, 100000, &n)) return -cli_fail("--seq-len needs a positive integer, got '%s'", v);
-            o->seq_len = (int)n;
-            *mask |= CLI_SET_SEQLEN;
-        }
-        return 1;
-    }
-    for (k = 0; valued[k] && strcmp(a, valued[k]); k++) {
-    }
-    if (!valued[k]) return 0;
-    if (!(v = cli_opt_value(argc, argv, i))) return -1;
-    switch (k) {
-    case 0:
-        if (!cli_parse_double(v, &d) || d <= 0) return -cli_fail("--lr needs a positive number, got '%s'", v);
-        o->learning_rate = (float)d;
-        *mask |= CLI_SET_LR;
-        break;
-    case 1:
-        if (!cli_parse_double(v, &d) || d < 0 || d >= 1) return -cli_fail("--momentum must be in [0, 1), got '%s'", v);
-        o->momentum = (float)d;
-        *mask |= CLI_SET_MOMENTUM;
-        break;
-    case 2:
-        if (!cli_parse_int(v, 1, 1000000000L, &n)) return -cli_fail("--batch needs a positive integer, got '%s'", v);
-        o->batch_size = (int)n;
-        *mask |= CLI_SET_BATCH;
-        break;
-    case 3:
-        if (!cli_parse_int(v, 1, 1000000000L, &n)) return -cli_fail("--epochs needs a positive integer, got '%s'", v);
-        o->max_epochs = (int)n;
-        *mask |= CLI_SET_EPOCHS;
-        break;
-    case 4:
-        if (!cli_parse_double(v, &d) || d < 0) return -cli_fail("--target-loss needs a number >= 0, got '%s'", v);
-        o->target_loss = d;
-        *mask |= CLI_SET_TARGET;
-        break;
-    case 5:
-        if (nmz_optimizer_parse(v, &o->optimizer) != NMZ_OK) return -cli_lib_fail("--optimizer");
-        *mask |= CLI_SET_OPTIMIZER;
-        break;
-    case 6:
-    case 7:
-        if (!cli_parse_double(v, &d) || d < 0 || d >= 1) return -cli_fail("Adam betas must be in [0, 1), got '%s'", v);
-        if (k == 6) o->beta1 = (float)d;
-        else o->beta2 = (float)d;
-        *mask |= CLI_SET_BETAS;
-        break;
-    case 8:
-        if (!cli_parse_double(v, &d) || d <= 0) return -cli_fail("--eps needs a positive number, got '%s'", v);
-        o->epsilon = (float)d;
-        *mask |= CLI_SET_BETAS;
-        break;
-    case 9:
-        if (nmz_schedule_parse(v, &o->schedule) != NMZ_OK) return -cli_lib_fail("--schedule");
-        *mask |= CLI_SET_SCHEDULE;
-        break;
-    case 10:
-        if (!cli_parse_int(v, 1, 1000000000L, &n)) return -cli_fail("--step-size needs a positive integer, got '%s'", v);
-        o->step_size = (int)n;
-        *mask |= CLI_SET_SCHEDULE;
-        break;
-    case 11:
-        if (!cli_parse_double(v, &d) || d <= 0 || d > 1) return -cli_fail("--gamma must be in (0, 1], got '%s'", v);
-        o->gamma = (float)d;
-        *mask |= CLI_SET_SCHEDULE;
-        break;
-    default:
-        if (!cli_parse_double(v, &d) || d < 0) return -cli_fail("--min-lr needs a number >= 0, got '%s'", v);
-        o->min_lr = (float)d;
-        *mask |= CLI_SET_SCHEDULE;
-        break;
-    }
-    return 1;
+    int r = nmz_train_option(argc, argv, i, o, mask);
+    if (r < 0) fprintf(stderr, "error: %s\n", nmz_last_error());
+    return r;
 }
 
 /* ------------------------------------------------------------------ data */
@@ -318,20 +181,6 @@ int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int
     return 0;
 }
 
-const char *cli_act_reason(nmz_act a) {
-    switch (a) {
-    case NMZ_ACT_LINEAR: return "no squashing: outputs any real number (regression)";
-    case NMZ_ACT_SIGMOID: return "squashes into (0,1)";
-    case NMZ_ACT_TANH: return "squashes into (-1,1), zero-centred";
-    case NMZ_ACT_RELU: return "max(0,z): cheap and does not saturate for z > 0 (units can die)";
-    case NMZ_ACT_LEAKY_RELU: return "like relu with a small slope for z < 0, so units cannot die";
-    case NMZ_ACT_SOFTMAX: return "probabilities over classes that sum to 1";
-    case NMZ_ACT_GELU: return "x*Phi(x): a smooth relu (lets small negative values through), used in Transformers";
-    case NMZ_ACT_COUNT: break;
-    }
-    return "";
-}
-
 const char *cli_char_label(uint32_t cp, char *buf, size_t n) {
     if (cp == '\n')
         snprintf(buf, n, "%s", print_is_ascii() ? "\\n" : "⏎");
@@ -349,12 +198,4 @@ const char *cli_char_label(uint32_t cp, char *buf, size_t n) {
         snprintf(buf, n, "%s", u);
     }
     return buf;
-}
-
-const char *cli_init_reason(int init) {
-    if (init == NMZ_INIT_HE) return "He: Var(W) = 2/fan_in, makes up for relu zeroing half of the signal";
-    if (init == NMZ_INIT_ORTHOGONAL)
-        return "recurrent W_h orthogonal (all singular values 1: repeated steps neither shrink nor blow up h), "
-               "input W_x Glorot";
-    return "Glorot/Xavier: Var(W) = 2/(fan_in+fan_out), keeps tanh/sigmoid layers in their useful range";
 }
