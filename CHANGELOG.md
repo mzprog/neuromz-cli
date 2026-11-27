@@ -1,8 +1,33 @@
 # Changelog
 
-All notable changes to the `neuromz` program. Versions follow the library
-([neuromz](https://github.com/mzprog/neuromz)): CLI vX.Y.Z builds against
-library vX.Y.Z. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+All notable changes to the `neuromz` program. Up to 2.2 the versions
+followed the library ([neuromz](https://github.com/mzprog/neuromz)): CLI
+vX.Y.Z built against library vX.Y.Z. From 2.3 the program moves on its own
+when only it changes; `neuromz --version` names both. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [2.3.0] — 2026-11-27
+
+Builds against library v2.2.0 (unchanged) and protocol v2.0.0.
+
+### Changed
+- **The remote mode speaks the NeuroMZ protocol 2** (neuromz-protocol
+  2.0.0, neuromz-server 0.2.0): one TCP connection, frames and MessagePack
+  payloads, the token proved by an HMAC-SHA256 challenge in the handshake
+  (it never crosses the network) and the server's proof checked; uploads
+  and downloads in chunks with their SHA-256; the training progress pushed
+  by the server on the same connection. **HTTP is gone**: a server of
+  protocol 1 (neuromz-server 0.1) is not understood any more, and the
+  program says so. The same `client.conf` profiles and the same flags;
+  `host` is `HOST[:PORT]`, not a URL.
+- A program that holds a token refuses a server that offers no
+  authentication (an attacker on the path could pose as the server).
+- `neuromz --version` names the program, the library and the protocol:
+  `neuromz 2.3.0 (library 2.2.0, remote protocol 2.0)`.
+- Local mode is unchanged: the same output and the same model files as
+  2.2.0.
+- The smoke test's remote section runs against neuromz-server 0.2.0 (the
+  same 31 checks).
 
 ## [2.2.0] — 2026-11-27
 
@@ -133,6 +158,7 @@ library's repository through phases 1–5; that history is kept here
   scripts: shell on Unix-like systems, PowerShell on Windows, the same
   checksums).
 
+[2.3.0]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.3.0
 [2.2.0]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.2.0
 [2.1.0]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.1.0
 [2.0.1]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.0.1
