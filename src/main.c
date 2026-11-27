@@ -19,7 +19,11 @@ static int repl(cli_state *st) {
         const char *err = NULL;
         int n;
         if (st->interactive) {
-            printf("neuromz%s%s%s> ", st->path ? "[" : "", st->path ? st->path : "", st->path ? "]" : "");
+            if (st->remote.active) /* the server and the current model on it */
+                printf("neuromz@%s:%d%s%s%s> ", st->remote.host, st->remote.port, st->remote.model[0] ? "[" : "",
+                       st->remote.model, st->remote.model[0] ? "]" : "");
+            else
+                printf("neuromz%s%s%s> ", st->path ? "[" : "", st->path ? st->path : "", st->path ? "]" : "");
             fflush(stdout);
         }
         line = cli_read_line(stdin);
@@ -49,6 +53,7 @@ int main(int argc, char **argv) {
     cli_state st;
     const char *model = NULL;
     char **rest;
+    const char *profile = NULL, *host = NULL, *token = NULL;
     int n_rest = 0, i, rc;
     memset(&st, 0, sizeof st);
     cli_console_init(&argc, &argv);
@@ -64,6 +69,15 @@ int main(int argc, char **argv) {
             }
             if (a[1] == 'm' || a[2] == 'm') model = argv[++i];
             else st.output = argv[++i];
+        } else if ((!strcmp(a, "--profile") || !strcmp(a, "--host") || !strcmp(a, "--token")) && n_rest == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: %s needs a value\n", a);
+                free(rest);
+                return 2;
+            }
+            if (a[2] == 'p') profile = argv[++i];
+            else if (a[2] == 'h') host = argv[++i];
+            else token = argv[++i];
         } else if (!strcmp(a, "--ascii")) {
             print_set_ascii(1);
         } else if ((!strcmp(a, "--device") || !strncmp(a, "--device=", 9)) &&
@@ -91,6 +105,13 @@ int main(int argc, char **argv) {
         }
     }
     st.oneshot = n_rest > 0;
+    /* local, or a server: client.conf's default profile, --profile, --host, --token */
+    if (cli_remote_setup(&st, profile, host, token)) {
+        free(rest);
+        return 2;
+    }
+    if (st.remote.active && st.interactive == 0 && n_rest == 0 && cli_stdin_is_tty())
+        printf("Remote mode: %s\n", cli_remote_where(&st));
     if (model) {
         char *load_argv[2];
         load_argv[0] = "load";
@@ -114,6 +135,7 @@ int main(int argc, char **argv) {
             rc = cli_run(&st, 2, save_argv);
         }
     }
+    cli_remote_free(&st);
     cli_state_free(&st);
     free(rest);
     return rc;

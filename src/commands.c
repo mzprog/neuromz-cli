@@ -555,11 +555,28 @@ typedef struct progress {
     double t0, last_draw;
 } progress;
 
-static void print_acc(double acc) {
+void cli_print_acc(double acc) {
     if (isnan(acc))
         printf("accuracy n/a");
     else
         printf("accuracy %5.1f%%", 100.0 * acc);
+}
+#define print_acc cli_print_acc
+
+/* one epoch line (local training, and remote training from the server's events) */
+void cli_print_epoch(const nmz_epoch_info *info, int ce, int has_val, double t0) {
+    printf("  epoch %6d   loss %-10.5g", info->epoch, info->loss);
+    if (ce) printf(" (ppl %6.2f)", exp(info->loss));
+    if (has_val) {
+        printf("  val %-9.5g", info->val_loss);
+        if (ce) printf(" (ppl %6.2f)", exp(info->val_loss));
+        printf(info->improved ? " *" : "  ");
+    }
+    printf("  %s ", has_val ? "val" : "train");
+    cli_print_acc(has_val ? info->val_accuracy : info->accuracy);
+    if (info->clipped_batches) printf("  clipped %d", info->clipped_batches);
+    printf("   lr %-8.3g %6.1fs\n", (double)info->learning_rate, cli_now() - t0);
+    fflush(stdout);
 }
 
 /* Erase the live line: overwrite exactly what was drawn, then return to
@@ -600,20 +617,8 @@ static int on_epoch(const nmz_epoch_info *info, void *user) {
     progress *p = user;
     if (p->quiet) return 0;
     clear_line(p);
-    if (info->epoch == 1 || info->epoch % p->every == 0 || info->epoch == p->max_epochs || p->has_val) {
-        printf("  epoch %6d   loss %-10.5g", info->epoch, info->loss);
-        if (p->ce) printf(" (ppl %6.2f)", exp(info->loss));
-        if (p->has_val) {
-            printf("  val %-9.5g", info->val_loss);
-            if (p->ce) printf(" (ppl %6.2f)", exp(info->val_loss));
-            printf(info->improved ? " *" : "  ");
-        }
-        printf("  %s ", p->has_val ? "val" : "train");
-        print_acc(p->has_val ? info->val_accuracy : info->accuracy);
-        if (info->clipped_batches) printf("  clipped %d", info->clipped_batches);
-        printf("   lr %-8.3g %6.1fs\n", (double)info->learning_rate, cli_now() - p->t0);
-        fflush(stdout);
-    }
+    if (info->epoch == 1 || info->epoch % p->every == 0 || info->epoch == p->max_epochs || p->has_val)
+        cli_print_epoch(info, p->ce, p->has_val, p->t0);
     return 0;
 }
 
@@ -1624,6 +1629,10 @@ void cli_print_help(const char *topic) {
            "  --ascii  plain ASCII formulas (no Greek letters)\n"
            "  --device auto|cpu|cuda  where networks compute (auto: the GPU when this build has CUDA and one\n"
            "           is usable, else the CPU; `show device` says which and why)\n"
+           "  --profile NAME  use a profile of client.conf (a neuromz-server, or mode = local)\n"
+           "  --host HOST[:PORT] --token TOKEN   a neuromz-server without a profile (plain HTTP)\n"
+           "  Remote mode: new, load FILE (upload), save FILE (download), train, test, predict, generate,\n"
+           "  trace and show run against the server; local data files are uploaded when needed.\n"
            "Without a command, neuromz starts an interactive shell. `help COMMAND` for details.\n");
 }
 
@@ -1647,9 +1656,13 @@ static int computes(const char *name) {
 int cli_run(cli_state *st, int argc, char **argv) {
     size_t i;
     if (argc < 1) return 0;
+    if (st->remote.active) { /* the same commands on the server (remote.c) */
+        int handled = 0, r = cli_remote_run(st, argc, argv, &handled);
+        if (handled) return r;
+    }
     for (i = 0; i < sizeof k_cmds / sizeof k_cmds[0]; i++)
         if (!strcmp(k_cmds[i].name, argv[0])) {
-            if (computes(argv[0]) && cli_device_apply(st)) return 1;
+            if (!st->remote.active && computes(argv[0]) && cli_device_apply(st)) return 1;
             return k_cmds[i].fn(st, argc, argv);
         }
     fprintf(stderr, "error: unknown command '%s' (type `help`)\n", argv[0]);
