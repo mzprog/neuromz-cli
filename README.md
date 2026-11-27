@@ -20,21 +20,28 @@ LSTM and GRU gates, and attention.
   kept aligned), with an ASCII fallback (`--ascii`)
 * training on an NVIDIA GPU (`-DNMZ_CUDA=ON`, `--device auto|cpu|cuda`,
   `show device`): every model type and every view — traces included
+* a remote mode: the same commands against a
+  [neuromz-server](https://github.com/mzprog/neuromz-server) (profiles in
+  `client.conf`, `--profile`, live training progress) — train on a GPU
+  machine from a laptop
 
 The library — the C API, its design, its tests — is
 [mzprog/neuromz](https://github.com/mzprog/neuromz) ([design and decisions](https://github.com/mzprog/neuromz/blob/master/docs/DESIGN.md));
 this repository is the program, its smoke test, the small example datasets
 and the benchmarks behind the results below. Same version numbers: CLI
-v2.1.0 builds against library v2.1.0.
+v2.2.0 builds against library v2.2.0. The other repositories:
+[neuromz-server](https://github.com/mzprog/neuromz-server) (hosts models
+and runs jobs) and [neuromz-protocol](https://github.com/mzprog/neuromz-protocol)
+(the network API that the remote mode and the planned neuromz-web speak).
 
 ---
 
 ## Build
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # fetches the library at its release tag v2.1.0
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # fetches the library (v2.2.0) and the protocol (v1.0.0)
 cmake --build build                              # build/neuromz (Windows: build\Release\neuromz.exe)
-cmake --build build --target test                # the CLI smoke test (~220 checks)
+cmake --build build --target test                # the CLI smoke test (~215 checks; ~245 with -DNMZ_SERVER=...)
 cmake --build build --target examples            # trains XOR, XOR+AND and Iris
 cmake --build build --target data                # MNIST (~11 MB) into data/, checksums verified
 cmake --build build --target data-text           # Alice in Wonderland and Kalila wa-Dimna into data/
@@ -46,9 +53,15 @@ Where the library comes from:
 
 | | |
 |---|---|
-| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the tag `NMZ_LIBRARY_TAG` (`v2.1.0`) |
+| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the tag `NMZ_LIBRARY_TAG` (`v2.2.0`) |
 | `-DNMZ_LOCAL_PATH=../neuromz` | a local checkout, for working on both at once |
 | `-DNMZ_USE_INSTALLED=ON` | an installed library (`cmake --install` in neuromz): `find_package(neuromz)` |
+
+The remote mode's wire format comes from
+[neuromz-protocol](https://github.com/mzprog/neuromz-protocol) at `NMZP_TAG`
+(`v1.0.0`), or a checkout with `-DNMZP_LOCAL_PATH=../neuromz-protocol`;
+`-DNMZ_SERVER=PATH/neuromz-server` lets the smoke test start that server
+and run its remote section.
 
 `-DNMZ_OPENMP=ON` builds the library multi-threaded (same results);
 `-DNMZ_CUDA=ON` adds the GPU ([below](#on-the-gpu)). Requirements: CMake ≥ 3.21 and a C11 compiler — GCC, Clang or MSVC (Visual
@@ -100,6 +113,88 @@ README has the [CPU / OpenMP / GPU table](https://github.com/mzprog/neuromz#on-t
 (10× for the MNIST CNN to ≈ 240× for a 25 M-weight Transformer). Tiny nets
 are the exception: XOR or Iris train faster on the CPU (each GPU operation
 costs a launch that their arithmetic does not repay), and `train` says so.
+
+## Remote mode
+
+The same commands, computed by a
+[neuromz-server](https://github.com/mzprog/neuromz-server) — say a desktop
+with a GPU — while you type on a laptop. The program talks to it over the
+[NeuroMZ protocol](https://github.com/mzprog/neuromz-protocol) (HTTP +
+JSON; plain HTTP in this version, so use it on a trusted network or
+through an SSH tunnel). Without a remote profile nothing changes: local
+mode is exactly what it was.
+
+Servers are profiles in `client.conf` — `~/.config/neuromz/client.conf` on
+Linux and macOS, `%APPDATA%\NeuroMZ\client.conf` on Windows, or the file
+named by `NEUROMZ_CLIENT_CONFIG`:
+
+```ini
+default = gpu              ; the profile used when no --profile is given (else: local)
+
+[gpu]
+host = 192.168.1.20        ; or host = 192.168.1.20:8470
+port = 8470
+token = nmz_3f6c...        ; from the server's admin: neuromz-server --new-token NAME train
+save = server              ; where trained models go: server (its store) or client (download them)
+
+[local]
+mode = local
+```
+
+`--profile NAME` picks a profile, `--host HOST[:PORT]` and `--token TOKEN`
+override it or stand alone (all three before the command). Every command
+says where it ran:
+
+```
+$ neuromz --profile gpu show device
+Device on server 192.168.1.20:8470 (profile gpu): cuda (the server's default; --device or `set --device` asks for another)
+  cpu    ready: host CPU (1 thread)
+  cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6143 MiB (5132 free; jobs hold 0.0 MiB, may hold 5132)
+Server: neuromz-server 0.1.0, protocol 1.0.0, library 2.2.0; you are alice
+
+$ neuromz --profile gpu new --preset mnist-cnn --name digits
+Preset mnist-cnn: small convolutional network for MNIST digits
+  ...                                        (the same explanation as a local `new`)
+Created a network with 27562 parameters.
+(built on server 192.168.1.20:8470 (profile gpu) as model digits, kept in the server's model store)
+
+$ neuromz --profile gpu -m digits train mnist --epochs 1
+Using model digits on server 192.168.1.20:8470 (profile gpu) (27562 parameters, version 1).
+(uploaded data/train-labels-idx1-ubyte, 58.6 KiB, to server 192.168.1.20:8470 (profile gpu) as dataset train-labels-idx1-ubyte-65a50cbbf4)
+(uploaded data/train-images-idx3-ubyte, 45937.5 KiB, to server 192.168.1.20:8470 (profile gpu) as dataset train-images-idx3-ubyte-ba891046e6)
+Training model digits on server 192.168.1.20:8470 (profile gpu): job j1, dataset train-images-idx3-ubyte-ba891046e6, device cuda
+  running on device cuda: adam lr 0.001 (beta1 0.9, beta2 0.999, eps 1e-08), cosine schedule to 0, batch 32, max epochs 1, target loss 0, shuffle on
+  epoch      1   loss 0.061828   (ppl   1.06)  train accuracy  98.1%   lr 0.001       2.9s
+Finished 1 epoch(s): loss 0.0618284, accuracy  98.1% on the training set, 3.0s (on server 192.168.1.20:8470 (profile gpu))
+  GPU memory: 192 MiB at most (on the server)
+
+$ neuromz --profile gpu -m digits test mnist:test
+Tested on mnist:test: 10000 samples (on server 192.168.1.20:8470 (profile gpu), device cuda)
+  loss 0.0666078   accuracy  97.8%
+  ...
+$ neuromz --profile gpu -m digits save digits.nmz       # download: the same file on every device
+$ neuromz -m digits.nmz trace --sample 1                     # ... and look inside it locally
+```
+
+What works remotely:
+
+| command | remotely |
+|---|---|
+| `new ... --name NAME` | builds the model on the server (with the explanation); `--name` names it there |
+| `-m NAME` / `load NAME` | uses a model on the server; `load FILE` uploads a file |
+| `save FILE` | downloads the current model |
+| `train`, `test`, `predict`, `generate` | run on the server, with every option; `train` shows the epochs live (Server-Sent Events) |
+| `trace` | the server traces, the program prints (the same views as locally) |
+| `show`, `show params`, … | download the model and show it locally |
+| `show device` | the server's devices, memory and version |
+| `step`, `gradcheck`, `compare`, `reinit`, `set` | local only: they say so (`save FILE`, then use the file locally) |
+
+Data files named on the command line are uploaded when a command needs
+them — once: datasets are named after the file and its SHA-256, so a file
+the server already has is not sent again. `--device` asks the server for a
+device; `save = client` in the profile keeps trained models out of the
+server's store (download them with `save FILE`). In the shell the prompt
+names the server and the model (`neuromz@192.168.1.20:8470[digits]>`).
 
 ## The beginner path
 
@@ -1413,7 +1508,7 @@ MSE, 0.07 for cross-entropy) before 5000 epochs.
 
 ## Tests
 
-`cmake --build build --target test` runs `tests/cli_smoke.sh` (about 220
+`cmake --build build --target test` runs `tests/cli_smoke.sh` (about 215
 CLI cases): image layers on a generated dataset, English and Arabic name
 models, generation determinism, traces in UTF-8 and ASCII, invalid UTF-8,
 LSTM/GRU traces, `show gates`, `compare`, stacked models, Arabic
@@ -1425,7 +1520,11 @@ input, model files written by earlier phases, devices (`--device`, `set
 --device`, `show device`; with a usable GPU also GPU training, a GPU file
 on the CPU, gradient checks and traces on the GPU, running out of GPU
 memory; without one, `--device cuda` failing cleanly), and MNIST, Alice
-and Kalila wa-Dimna when they have been downloaded. In a CUDA build with a
+and Kalila wa-Dimna when they have been downloaded. With `-DNMZ_SERVER=PATH`
+it also starts that neuromz-server on a free port and runs the remote flows
+against it (31 checks: profiles, `--host`/`--token`, new, train with
+progress, test, predict, save and load, trace, generate, show, show device,
+local-only commands, a wrong token, no server). In a CUDA build with a
 GPU the whole script runs on the GPU (`auto`). Every command must exit with the
 expected status and never crash; `--target sanitize` runs it under ASan +
 UBSan with leak detection. The library's own tests (gradient checks,
@@ -1435,13 +1534,16 @@ hand-computed values, file formats, ~106 000 checks) are in
 CI (GitHub Actions) builds and runs the smoke test with GCC and Clang on
 Linux (also under ASan + UBSan), MSVC on Windows and Apple Clang on macOS,
 against the pinned library release, and builds with CUDA on Linux (no GPU
-there: the smoke test checks that the CUDA build falls back to the CPU). Benchmarks and dataset downloads are
+there: the smoke test checks that the CUDA build falls back to the CPU).
+The Linux and Windows jobs also build neuromz-server at its release tag and
+run the remote section against it. Benchmarks and dataset downloads are
 not part of CI.
 
 ## Layout
 
 ```
-src/            the neuromz program (C11; src/platform.c is the only OS-specific file)
+src/            the neuromz program (C11; src/platform.c is the only OS-specific file;
+                src/remote.c is the remote mode, on the protocol's nmzp library)
 tests/          cli_smoke.sh and model files written by earlier phases (fixtures)
 examples/       XOR, XOR+AND, Iris, English and Arabic names; run_examples.sh; the benchmarks
 data/           MNIST, Alice, Kalila (downloaded by --target data / data-text, gitignored)
