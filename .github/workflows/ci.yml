@@ -3,7 +3,9 @@
 # (GCC, Clang, ASan + UBSan), Windows (MSVC; the smoke test in Git's bash)
 # and macOS, and with the library's CUDA backend on Linux. One job builds
 # against the library's master branch, so a library change that breaks the
-# program shows up before a release.
+# program shows up before a release. The Linux and Windows jobs also build
+# neuromz-server at NMZ_SERVER_REF, so the smoke test's remote section runs
+# against a live server.
 # No dataset downloads and no benchmarks: those checks are skipped.
 name: CI
 on:
@@ -16,6 +18,9 @@ on:
 permissions:
   contents: read
 
+env:
+  NMZ_SERVER_REF: v0.1.0
+
 jobs:
   linux:
     name: Linux ${{ matrix.cc }}
@@ -26,7 +31,16 @@ jobs:
         cc: [gcc, clang]
     steps:
       - uses: actions/checkout@v5
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }}
+      - uses: actions/checkout@v5
+        with:
+          repository: mzprog/neuromz-server
+          ref: ${{ env.NMZ_SERVER_REF }}
+          path: server-src
+      - name: neuromz-server, for the remote section
+        run: |
+          cmake -S server-src -B server-build -DCMAKE_BUILD_TYPE=Release -DNMZS_BUILD_TESTS=OFF -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          cmake --build server-build -j 4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }} -DNMZ_SERVER="$PWD/server-build/neuromz-server"
       - run: cmake --build build -j 4
       - run: ctest --test-dir build --output-on-failure
 
@@ -57,7 +71,19 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - run: cmake -S . -B build # the newest Visual Studio, x64
+      - uses: actions/checkout@v5
+        with:
+          repository: mzprog/neuromz-server
+          ref: ${{ env.NMZ_SERVER_REF }}
+          path: server-src
+      - name: neuromz-server, for the remote section
+        run: |
+          cmake -S server-src -B server-build -DNMZS_BUILD_TESTS=OFF
+          cmake --build server-build --config Release -j 4
+      - name: Configure (the newest Visual Studio, x64)
+        run: |
+          $server = ($env:GITHUB_WORKSPACE -replace '\\', '/') + "/server-build/Release/neuromz-server.exe"
+          cmake -S . -B build "-DNMZ_SERVER=$server"
       - run: cmake --build build --config Release -j 4
       - run: ctest --test-dir build -C Release --output-on-failure
 
