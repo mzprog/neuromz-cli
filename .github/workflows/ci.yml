@@ -5,7 +5,8 @@
 # against the library's master branch, so a library change that breaks the
 # program shows up before a release. The Linux and Windows jobs also build
 # neuromz-server at NMZ_SERVER_REF, so the smoke test's remote section runs
-# against a live server.
+# against a live server. A manual run may name other refs of the protocol
+# and the server (to try them before their release).
 # No dataset downloads and no benchmarks: those checks are skipped.
 name: CI
 on:
@@ -14,12 +15,23 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      protocol_ref:
+        description: "A ref of neuromz-protocol to build against instead of the pinned tag (empty: the tag)"
+        required: false
+        default: ""
+      server_ref:
+        description: "A ref of neuromz-server for the remote section (empty: NMZ_SERVER_REF)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 env:
-  NMZ_SERVER_REF: v0.1.0
+  NMZ_SERVER_REF: ${{ inputs.server_ref != '' && inputs.server_ref || 'v0.1.0' }}
+  # with protocol_ref: the protocol from a checkout, for the program and the server alike
+  NMZP_ARG: ${{ inputs.protocol_ref != '' && format('-DNMZP_LOCAL_PATH={0}/protocol', github.workspace) || '' }}
 
 jobs:
   linux:
@@ -32,15 +44,21 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions/checkout@v5
+        if: inputs.protocol_ref != ''
+        with:
+          repository: mzprog/neuromz-protocol
+          ref: ${{ inputs.protocol_ref }}
+          path: protocol
+      - uses: actions/checkout@v5
         with:
           repository: mzprog/neuromz-server
           ref: ${{ env.NMZ_SERVER_REF }}
           path: server-src
       - name: neuromz-server, for the remote section
         run: |
-          cmake -S server-src -B server-build -DCMAKE_BUILD_TYPE=Release -DNMZS_BUILD_TESTS=OFF -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          cmake -S server-src -B server-build -DCMAKE_BUILD_TYPE=Release -DNMZS_BUILD_TESTS=OFF -DCMAKE_C_COMPILER=${{ matrix.cc }} $NMZP_ARG
           cmake --build server-build -j 4
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }} -DNMZ_SERVER="$PWD/server-build/neuromz-server"
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }} -DNMZ_SERVER="$PWD/server-build/neuromz-server" $NMZP_ARG
       - run: cmake --build build -j 4
       - run: ctest --test-dir build --output-on-failure
 
@@ -53,7 +71,13 @@ jobs:
         cc: [gcc, clang]
     steps:
       - uses: actions/checkout@v5
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DNMZ_SANITIZE=ON -DCMAKE_C_COMPILER=${{ matrix.cc }}
+      - uses: actions/checkout@v5
+        if: inputs.protocol_ref != ''
+        with:
+          repository: mzprog/neuromz-protocol
+          ref: ${{ inputs.protocol_ref }}
+          path: protocol
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DNMZ_SANITIZE=ON -DCMAKE_C_COMPILER=${{ matrix.cc }} $NMZP_ARG
       - run: cmake --build build -j 4
       - run: ctest --test-dir build --output-on-failure
 
@@ -62,15 +86,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNMZ_LIBRARY_TAG=master
+      - uses: actions/checkout@v5
+        if: inputs.protocol_ref != ''
+        with:
+          repository: mzprog/neuromz-protocol
+          ref: ${{ inputs.protocol_ref }}
+          path: protocol
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNMZ_LIBRARY_TAG=master $NMZP_ARG
       - run: cmake --build build -j 4
       - run: ctest --test-dir build --output-on-failure
 
   windows:
     name: Windows MSVC
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        if: inputs.protocol_ref != ''
+        with:
+          repository: mzprog/neuromz-protocol
+          ref: ${{ inputs.protocol_ref }}
+          path: protocol
       - uses: actions/checkout@v5
         with:
           repository: mzprog/neuromz-server
@@ -78,12 +117,10 @@ jobs:
           path: server-src
       - name: neuromz-server, for the remote section
         run: |
-          cmake -S server-src -B server-build -DNMZS_BUILD_TESTS=OFF
+          cmake -S server-src -B server-build -DNMZS_BUILD_TESTS=OFF $NMZP_ARG
           cmake --build server-build --config Release -j 4
       - name: Configure (the newest Visual Studio, x64)
-        run: |
-          $server = ($env:GITHUB_WORKSPACE -replace '\\', '/') + "/server-build/Release/neuromz-server.exe"
-          cmake -S . -B build "-DNMZ_SERVER=$server"
+        run: cmake -S . -B build -DNMZ_SERVER="$(cygpath -m "$PWD")/server-build/Release/neuromz-server.exe" $NMZP_ARG
       - run: cmake --build build --config Release -j 4
       - run: ctest --test-dir build -C Release --output-on-failure
 
@@ -95,6 +132,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        if: inputs.protocol_ref != ''
+        with:
+          repository: mzprog/neuromz-protocol
+          ref: ${{ inputs.protocol_ref }}
+          path: protocol
       - name: CUDA 13.5.0 (nvcc, nvvm, runtime, headers)
         run: |
           set -euo pipefail
@@ -109,7 +152,7 @@ jobs:
           # the archives install into lib/; nvcc.profile links from lib64/
           [ -e "$HOME/cuda/lib64" ] || ln -s lib "$HOME/cuda/lib64"
           echo "CUDA=$HOME/cuda" >> "$GITHUB_ENV"
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNMZ_CUDA=ON -DCMAKE_CUDA_COMPILER="$CUDA/bin/nvcc" -DCUDAToolkit_ROOT="$CUDA"
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNMZ_CUDA=ON -DCMAKE_CUDA_COMPILER="$CUDA/bin/nvcc" -DCUDAToolkit_ROOT="$CUDA" $NMZP_ARG
       - run: cmake --build build -j 4
       - run: ctest --test-dir build --output-on-failure
 
@@ -118,6 +161,12 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - uses: actions/checkout@v5
+        if: inputs.protocol_ref != ''
+        with:
+          repository: mzprog/neuromz-protocol
+          ref: ${{ inputs.protocol_ref }}
+          path: protocol
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release $NMZP_ARG
       - run: cmake --build build -j 3
       - run: ctest --test-dir build --output-on-failure
