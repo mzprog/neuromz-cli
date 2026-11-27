@@ -18,19 +18,21 @@ LSTM and GRU gates, and attention.
   `show gates`, `show attention`, `show params`, `generate` with a KV cache
 * English and Arabic text in the terminal (multi-byte, right-to-left labels
   kept aligned), with an ASCII fallback (`--ascii`)
+* training on an NVIDIA GPU (`-DNMZ_CUDA=ON`, `--device auto|cpu|cuda`,
+  `show device`): every model type and every view — traces included
 
 The library — the C API, its design, its tests — is
 [mzprog/neuromz](https://github.com/mzprog/neuromz) ([design and decisions](https://github.com/mzprog/neuromz/blob/master/docs/DESIGN.md));
 this repository is the program, its smoke test, the small example datasets
 and the benchmarks behind the results below. Same version numbers: CLI
-v2.0.1 builds against library v2.0.1.
+v2.1.0 builds against library v2.1.0.
 
 ---
 
 ## Build
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # fetches the library at its release tag v2.0.1
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # fetches the library at its release tag v2.1.0
 cmake --build build                              # build/neuromz (Windows: build\Release\neuromz.exe)
 cmake --build build --target test                # the CLI smoke test (~220 checks)
 cmake --build build --target examples            # trains XOR, XOR+AND and Iris
@@ -44,12 +46,12 @@ Where the library comes from:
 
 | | |
 |---|---|
-| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the tag `NMZ_LIBRARY_TAG` (`v2.0.1`) |
+| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the tag `NMZ_LIBRARY_TAG` (`v2.1.0`) |
 | `-DNMZ_LOCAL_PATH=../neuromz` | a local checkout, for working on both at once |
 | `-DNMZ_USE_INSTALLED=ON` | an installed library (`cmake --install` in neuromz): `find_package(neuromz)` |
 
-`-DNMZ_OPENMP=ON` builds the library multi-threaded (same results).
-Requirements: CMake ≥ 3.21 and a C11 compiler — GCC, Clang or MSVC (Visual
+`-DNMZ_OPENMP=ON` builds the library multi-threaded (same results);
+`-DNMZ_CUDA=ON` adds the GPU ([below](#on-the-gpu)). Requirements: CMake ≥ 3.21 and a C11 compiler — GCC, Clang or MSVC (Visual
 Studio 2019 16.8 or newer); git for the default fetch. Windows is supported
 natively: the program switches the console to UTF-8 and reads its
 arguments as UTF-8, so Arabic works in Windows Terminal (the classic console
@@ -57,6 +59,47 @@ needs a font with Arabic glyphs); the data targets use PowerShell scripts
 with the same checksums; the smoke test needs a POSIX shell (Git for
 Windows' bash is found automatically). The examples below write
 `./build/neuromz`.
+
+### On the GPU
+
+```bash
+cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release -DNMZ_CUDA=ON   # needs the CUDA Toolkit (nvcc)
+./build-cuda/neuromz show device
+```
+
+```
+Device: cuda [auto] NVIDIA GeForce GTX 1660 Ti, 6144 MiB: a usable GPU was found (--device cpu for the CPU)
+  compute capability 7.5; memory 6144 MiB, 5122 MiB free
+  held by this program: 0.0 MiB now, 0.0 MiB at most; it may hold 5122 MiB (NMZ_CUDA_MEMORY)
+  requested: auto (the default); how it was chosen: auto: CUDA device found (NVIDIA GeForce GTX 1660 Ti)
+Devices:
+  cpu    ready: host CPU (1 thread)
+  cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6144 MiB
+```
+
+`--device auto` (the default) trains on the GPU when the build has CUDA and
+a usable GPU, otherwise on the CPU — `new` and `train` say which and why:
+
+```
+  device                   cuda            [auto]    NVIDIA GeForce GTX 1660 Ti, 6144 MiB: a usable GPU was found (--device cpu for the CPU)
+```
+
+`--device cpu|cuda` chooses (`neuromz --device cpu train ...`, or when
+starting the shell); in the shell `set --device cuda` switches, `train ...
+--device cpu` uses another device for one run, and `show device` shows the
+GPU's memory. Without a GPU, a CUDA build behaves like the plain one
+(`device cpu [auto] no usable CUDA device (no NVIDIA driver is installed),
+using the CPU`); `--device cuda` then fails with that reason. Model files
+are the same on both: train on the GPU, `trace` it on a laptop. After a GPU
+run, `train` reports the memory it took; out of GPU memory is an error that
+suggests a smaller `--batch`, never a crash.
+
+The character Transformer preset, 2 epochs on Alice: **1.1 s on a GTX 1660
+Ti, 16.5 s on one CPU core**, the same losses to six digits. The library's
+README has the [CPU / OpenMP / GPU table](https://github.com/mzprog/neuromz#on-the-gpu)
+(10× for the MNIST CNN to ≈ 240× for a 25 M-weight Transformer). Tiny nets
+are the exception: XOR or Iris train faster on the CPU (each GPU operation
+costs a launch that their arithmetic does not repay), and `train` says so.
 
 ## The beginner path
 
@@ -1025,7 +1068,8 @@ is marked `[yours]`; the rest is still explained.
   `test DATA`, `predict X... | --sample N`, `reinit [SEED]`,
   `save [FILE] [--no-optimizer]`, `load FILE`, `clear`, `help [COMMAND]`.
 * One-shot use composes in shell scripts: `-m FILE` loads a model before the
-  command, `-o FILE` saves it afterwards. `--ascii` replaces Greek letters.
+  command, `-o FILE` saves it afterwards. `--ascii` replaces Greek letters,
+  `--device auto|cpu|cuda` chooses where it computes (`show device`).
 
 Each epoch shuffles the data (seeded), runs every mini-batch — forward, then
 **all** gradients, then the optimizer step — and finally measures the loss
@@ -1377,8 +1421,12 @@ normalisation, Transformer specs and presets, attention traces in UTF-8 and
 ASCII (Arabic included), `show attention`, `show params`, KV-cache and
 no-cache generation, models that remember their training data,
 no-network commands, malformed input, a 300 KB line and random binary
-input, model files written by earlier phases, and MNIST, Alice and Kalila
-wa-Dimna when they have been downloaded. Every command must exit with the
+input, model files written by earlier phases, devices (`--device`, `set
+--device`, `show device`; with a usable GPU also GPU training, a GPU file
+on the CPU, gradient checks and traces on the GPU, running out of GPU
+memory; without one, `--device cuda` failing cleanly), and MNIST, Alice
+and Kalila wa-Dimna when they have been downloaded. In a CUDA build with a
+GPU the whole script runs on the GPU (`auto`). Every command must exit with the
 expected status and never crash; `--target sanitize` runs it under ASan +
 UBSan with leak detection. The library's own tests (gradient checks,
 hand-computed values, file formats, ~106 000 checks) are in
@@ -1386,7 +1434,8 @@ hand-computed values, file formats, ~106 000 checks) are in
 
 CI (GitHub Actions) builds and runs the smoke test with GCC and Clang on
 Linux (also under ASan + UBSan), MSVC on Windows and Apple Clang on macOS,
-against the pinned library release. Benchmarks and dataset downloads are
+against the pinned library release, and builds with CUDA on Linux (no GPU
+there: the smoke test checks that the CUDA build falls back to the CPU). Benchmarks and dataset downloads are
 not part of CI.
 
 ## Layout
