@@ -4,6 +4,48 @@ All notable changes to the `neuromz` program. Versions follow the library
 ([neuromz](https://github.com/mzprog/neuromz)): CLI vX.Y.Z builds against
 library vX.Y.Z. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.2.0] — 2026-11-27
+
+### Added
+- **Remote mode**: the same commands against a
+  [neuromz-server](https://github.com/mzprog/neuromz-server) over the
+  [NeuroMZ protocol](https://github.com/mzprog/neuromz-protocol) 1.0.0.
+  - Profiles in `client.conf` (Linux `~/.config/neuromz/`, Windows
+    `%APPDATA%\NeuroMZ\`, or `$NEUROMZ_CLIENT_CONFIG`): `mode = local`,
+    or `host`, `port`, `token`, `save`; `default = NAME` picks one.
+  - `--profile NAME`, `--host HOST[:PORT]` and `--token TOKEN` choose or
+    override a profile.
+  - Commands that run on the server: `new` (on the server, with
+    `--name`), `load FILE` (upload) and `load NAME`, `save FILE`
+    (download), `train` (live progress from Server-Sent Events), `test`,
+    `predict`, `generate` and `trace`.
+  - `show` and its views download the model and show it locally;
+    `show device` describes the server's devices.
+  - Local data files are uploaded once, named by their SHA-256.
+  - Every command says where it ran, and the shell's prompt names the
+    server and the model.
+  - `step`, `gradcheck`, `compare`, `reinit` and `set` stay local and say
+    so.
+- The smoke test gains a remote section: with `-DNMZ_SERVER=PATH` it
+  starts that server on a free port and runs the remote flows (31 checks).
+  Without a server, the section is skipped.
+- CI builds neuromz-server at its release tag and runs the remote section
+  on Linux and Windows.
+
+### Changed
+- `new` builds through the library's `nmz_model_new`: the layer grammar,
+  the presets and the explanations moved into the library, so a server
+  builds the same models. The output is byte for byte what it was (43
+  cases compared).
+- Training options are parsed by the library's `nmz_train_option`, and
+  the configuration line comes from its `nmz_train_describe`.
+- Pins library v2.2.0 and fetches neuromz-protocol v1.0.0 (`NMZP_TAG`,
+  `NMZP_LOCAL_PATH`).
+
+### Unchanged
+- Local mode: every command, message and file (the smoke test's local
+  checks pass as before).
+
 ## [2.1.0] — 2026-11-27
 
 ### Added
@@ -91,6 +133,7 @@ library's repository through phases 1–5; that history is kept here
   scripts: shell on Unix-like systems, PowerShell on Windows, the same
   checksums).
 
+[2.2.0]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.2.0
 [2.1.0]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.1.0
 [2.0.1]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.0.1
 [2.0.0]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.0.0
