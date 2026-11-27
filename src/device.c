@@ -1,0 +1,100 @@
+/* device.c — where the program's networks compute: --device auto|cpu|cuda,
+ * `set --device`, `show device` and the device line of `new` and `train`.
+ *
+ * The library selects one backend for the whole process (its DESIGN,
+ * decision 132). The program asks for the selected one only when a command
+ * is about to compute, so `help`, `load` or `show params` never start a GPU,
+ * and an "auto" that finds none falls back to the CPU and says why. */
+#include "cli.h"
+
+#include <string.h>
+
+static const char *requested(const cli_state *st) { return st->device[0] ? st->device : "auto"; }
+
+int cli_device_set(cli_state *st, const char *name, int by_user) {
+    if (!name || (strcmp(name, "auto") && strcmp(name, "cpu") && strcmp(name, "cuda")))
+        return cli_fail("--device takes auto, cpu or cuda, got '%s'", name);
+    snprintf(st->device, sizeof st->device, "%s", name);
+    st->device_set = by_user;
+    st->device_ready = 0;
+    return 0;
+}
+
+int cli_device_apply(cli_state *st) {
+    if (st->device_ready) return 0;
+    if (nmz_backend_select(requested(st)) != NMZ_OK) {
+        fprintf(stderr, "error: --device %s: %s\n  (--device auto takes the GPU when there is a usable one, else the CPU)\n",
+                requested(st), nmz_last_error());
+        return 1;
+    }
+    st->device_ready = 1;
+    return 0;
+}
+
+static double mib(size_t bytes) { return (double)bytes / 1048576.0; }
+
+void cli_device_describe(const cli_state *st, char *value, size_t nv, const char **tag, char *why, size_t nw) {
+    nmz_device_info di;
+    memset(&di, 0, sizeof di);
+    nmz_backend_info(&di);
+    snprintf(value, nv, "%s", di.backend);
+    *tag = st->device_set ? "[yours]" : "[auto]";
+    if (di.mem_total) /* a device */
+        snprintf(why, nw, "%s, %.0f MiB%s", di.device, mib(di.mem_total),
+                 st->device_set ? "" : ": a usable GPU was found (--device cpu for the CPU)");
+    else if (st->device_set)
+        snprintf(why, nw, "%s", di.device);
+    else /* auto fell back: the library's note says why ("auto: no usable CUDA device (…), using the CPU") */
+        snprintf(why, nw, "%s", strncmp(di.note, "auto: ", 6) ? di.note : di.note + 6);
+}
+
+void cli_device_memory_report(void) {
+    nmz_device_info di;
+    memset(&di, 0, sizeof di);
+    if (nmz_backend_info(&di) != NMZ_OK || !di.mem_total) return;
+    printf("  GPU memory: %.*f MiB at most so far (of %.0f MiB; the library may use %.0f MiB)\n",
+           mib(di.mem_peak) < 10 ? 1 : 0, mib(di.mem_peak), mib(di.mem_total), mib(di.mem_limit));
+}
+
+static void backend_line(const char *name) {
+    nmz_device_info di;
+    memset(&di, 0, sizeof di);
+    if (nmz_backend_query(name, &di) != NMZ_OK) {
+        printf("  %-6s not usable: %s\n", name, di.note);
+        return;
+    }
+    if (di.mem_total)
+        printf("  %-6s ready: %s, compute capability %d.%d, %.0f MiB\n", name, di.device, di.cc_major, di.cc_minor,
+               mib(di.mem_total));
+    else
+        printf("  %-6s ready: %s\n", name, di.device);
+}
+
+int cli_show_device(cli_state *st) {
+    nmz_device_info di;
+    char value[16], why[320];
+    const char *tag;
+    if (cli_device_apply(st)) {
+        printf("Requested device %s: not usable (above); the commands that compute will fail until it is changed\n",
+               requested(st));
+    } else {
+        cli_device_describe(st, value, sizeof value, &tag, why, sizeof why);
+        printf("Device: %s %s %s\n", value, tag, why);
+        memset(&di, 0, sizeof di);
+        nmz_backend_info(&di);
+        if (di.mem_total) {
+            printf("  compute capability %d.%d; memory %.0f MiB, %.0f MiB free\n", di.cc_major, di.cc_minor,
+                   mib(di.mem_total), mib(di.mem_free));
+            printf("  held by this program: %.1f MiB now, %.1f MiB at most; it may hold %.0f MiB (NMZ_CUDA_MEMORY)\n",
+                   mib(di.mem_used), mib(di.mem_peak), mib(di.mem_limit));
+        }
+        printf("  requested: %s%s; how it was chosen: %s\n", requested(st), st->device_set ? "" : " (the default)",
+               di.note);
+    }
+    printf("Devices:\n");
+    backend_line("cpu");
+    backend_line("cuda");
+    printf("Change it with --device auto|cpu|cuda (for one command, or when starting the shell) or `set --device D`.\n"
+           "Model files are the same on every device: train on one, load on the other.\n");
+    return 0;
+}

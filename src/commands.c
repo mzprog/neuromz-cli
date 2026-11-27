@@ -177,6 +177,13 @@ static int cmd_show(cli_state *st, int argc, char **argv) {
     const char *data = "mnist:test";
     char desc[160];
     nmz_norm norm;
+    if (argc > 1 && !strcmp(argv[1], "device")) {
+        if (argc > 2) return fail("show device takes no options, got '%s'", argv[2]);
+        return cli_show_device(st);
+    }
+    if (argc > 1 && (!strcmp(argv[1], "gates") || !strcmp(argv[1], "attention") || !strcmp(argv[1], "sample")) &&
+        cli_device_apply(st))
+        return 1;
     if (argc > 1 && !strcmp(argv[1], "gates")) return show_gates(st, argc, argv);
     if (argc > 1 && !strcmp(argv[1], "attention")) return show_attention(st, argc, argv);
     if (argc > 1 && !strcmp(argv[1], "params")) {
@@ -198,7 +205,7 @@ static int cmd_show(cli_state *st, int argc, char **argv) {
             if (!(data = cli_opt_value(argc, argv, &i))) return 1;
         } else if (parse_header_opt(argv[i], &header)) {
         } else
-            return fail("show takes `weights`, `filters`, `vocab`, `params`, `gates [--text T | --data FILE]`, "
+            return fail("show takes `weights`, `filters`, `vocab`, `params`, `device`, `gates [--text T | --data FILE]`, "
                         "`attention [--text T | --data FILE]` or `sample N [--data SPEC]`, got '%s'", argv[i]);
     }
     if (sample) return show_sample(st, sample, data, header);
@@ -610,7 +617,49 @@ static int on_epoch(const nmz_epoch_info *info, void *user) {
     return 0;
 }
 
+/* --device D (or --device=D) at argv[*i]: 1 = handled (D in *out), -1 = error, 0 = not --device */
+static int device_option(int argc, char **argv, int *i, const char **out) {
+    if (!strncmp(argv[*i], "--device=", 9)) {
+        *out = argv[*i] + 9;
+        return 1;
+    }
+    if (strcmp(argv[*i], "--device")) return 0;
+    return (*out = cli_opt_value(argc, argv, i)) ? 1 : -1;
+}
+
+static int train_body(cli_state *st, int argc, char **argv);
+
+/* train ... --device D: D for this run only, then the session's device again */
 static int cmd_train(cli_state *st, int argc, char **argv) {
+    char **av, old[sizeof st->device];
+    const char *device = NULL;
+    int i, n = 0, rc, old_set = st->device_set;
+    if (!need_net(st)) return 1;
+    if (!(av = calloc((size_t)argc + 1, sizeof *av))) return fail("out of memory%s", NULL);
+    for (i = 0; i < argc; i++) {
+        int r = i ? device_option(argc, argv, &i, &device) : 0;
+        if (r < 0) {
+            free(av);
+            return 1;
+        }
+        if (r == 0) av[n++] = argv[i];
+    }
+    snprintf(old, sizeof old, "%s", st->device);
+    if (device && cli_device_set(st, device, 1)) {
+        free(av);
+        return 1;
+    }
+    rc = cli_device_apply(st) ? 1 : train_body(st, n, av);
+    if (device) {
+        snprintf(st->device, sizeof st->device, "%s", old);
+        st->device_set = old_set;
+        st->device_ready = 0;
+    }
+    free(av);
+    return rc;
+}
+
+static int train_body(cli_state *st, int argc, char **argv) {
     nmz_train_opts o;
     nmz_train_result res;
     nmz_dataset *ds = NULL, *vds = NULL;
@@ -670,6 +719,15 @@ static int cmd_train(cli_state *st, int argc, char **argv) {
            limit ? " (--limit)" : "", ds->n_inputs, ds->n_outputs);
     if (vds)
         printf("Validating on %s: %d samples (all of %s is used for training)\n", val_file, vds->n_samples, spec);
+    {
+        char value[16], why[320];
+        const char *tag;
+        cli_device_describe(st, value, sizeof value, &tag, why, sizeof why);
+        printf("  device: %s %s %s\n", value, tag, why);
+        if (strcmp(value, "cpu") && nmz_net_param_count(st->net) < 5000)
+            printf("  (a network this small usually trains faster on the CPU: every GPU operation costs a launch "
+                   "that its arithmetic does not repay; --device cpu)\n");
+    }
     printf("  ");
     cli_print_train_config(&o);
     if (o.batch_size > ds->n_samples)
@@ -715,6 +773,7 @@ static int cmd_train(cli_state *st, int argc, char **argv) {
     if (!res.converged && o.target_loss > 0)
         printf("  hint: try more epochs (--epochs), another learning rate (--lr), more hidden units, or a looser "
                "--target-loss\n");
+    cli_device_memory_report();
     nmz_dataset_free(ds);
     nmz_dataset_free(vds);
     return 0;
@@ -1353,15 +1412,42 @@ static int cmd_clear(cli_state *st, int argc, char **argv) {
     return 0;
 }
 
+/* set --device D: the session's device, checked now (no network needed) */
+static int set_device(cli_state *st, const char *d) {
+    char old[sizeof st->device], value[16], why[320];
+    const char *tag;
+    int old_set = st->device_set;
+    snprintf(old, sizeof old, "%s", st->device);
+    if (cli_device_set(st, d, 1)) return 1;
+    if (cli_device_apply(st)) { /* keep the device that worked */
+        snprintf(st->device, sizeof st->device, "%s", old);
+        st->device_set = old_set;
+        st->device_ready = 0;
+        return 1;
+    }
+    cli_device_describe(st, value, sizeof value, &tag, why, sizeof why);
+    printf("Device: %s %s %s\n", value, tag, why);
+    return 0;
+}
+
 static int cmd_set(cli_state *st, int argc, char **argv) {
     nmz_train_opts o;
     unsigned mask = 0;
-    int i;
+    int i, others = 0;
+    if (argc < 2) return fail("usage: set OPTION VALUE ... (see `help set`)%s", NULL);
+    for (i = 1; i < argc; i++) { /* the device first: it needs no network */
+        const char *d = NULL;
+        int r = device_option(argc, argv, &i, &d);
+        if (r < 0 || (r > 0 && set_device(st, d))) return 1;
+        if (r == 0) others = 1;
+    }
+    if (!others) return 0;
     if (!need_net(st)) return 1;
     o = *nmz_net_train_config(st->net);
-    if (argc < 2) return fail("usage: set OPTION VALUE ... (see `help set`)%s", NULL);
     for (i = 1; i < argc; i++) {
         int r;
+        const char *d;
+        if (device_option(argc, argv, &i, &d)) continue;
         if (!strcmp(argv[i], "--normalize")) {
             nmz_norm n;
             const char *v = cli_opt_value(argc, argv, &i);
@@ -1435,8 +1521,8 @@ static const cmd k_cmds[] = {
      "           --optimizer sgd|adam|adamw --lr X --momentum X --beta1 X --beta2 X --eps X\n"
      "           --weight-decay X --decay-all --warmup N (batches)\n"
      "           --schedule constant|step|cosine|warmup-cosine --step-size N --gamma X --min-lr X\n"
-     "           --batch N --epochs N --target-loss X --no-shuffle"},
-    {"show", cmd_show, "show [weights | filters | vocab | params | gates [--text T | --data FILE] | attention [--text T | --data FILE] | sample N [--data SPEC]]",
+     "           --batch N --epochs N --target-loss X --no-shuffle --device auto|cpu|cuda"},
+    {"show", cmd_show, "show [weights | filters | vocab | params | device | gates [--text T | --data FILE] | attention [--text T | --data FILE] | sample N [--data SPEC]]",
      "Describe the network; `weights` prints every parameter, `filters` draws the conv kernels as\n"
      "  ASCII heatmaps, `sample N` draws sample N (default from mnist:test) with the prediction,\n"
      "  `vocab` lists a text model's characters. `gates` runs a text (--text, or --data FILE with\n"
@@ -1447,7 +1533,8 @@ static const cmd k_cmds[] = {
      "  character, itself, start of the word, ...) - measured over the text (default 4000 characters of\n"
      "  --data), in windows of the context length. Without --text/--data, gates and attention use the\n"
      "  first 2000 characters of the file the model was trained on. `params`: parameters per layer and\n"
-     "  per component."},
+     "  per component. `device`: where networks compute (CPU or GPU), why, the GPU's memory, and which\n"
+     "  devices this build can use (no network needed)."},
     {"train", cmd_train, "train DATA [options]",
      "Train. DATA is a CSV file (first INPUTS columns are inputs, the rest targets; a text label column\n"
      "  is one-hot encoded), `mnist` (the training set, after `cmake --build build --target data`) or an IDX images file.\n"
@@ -1456,7 +1543,9 @@ static const cmd k_cmds[] = {
      "  --every N --quiet --header/--no-header. A live progress line is shown on terminals.\n"
      "  Validation: --val F (the last fraction F of DATA) or --val-file FILE (a separate set; then all\n"
      "  of DATA trains). Text models: --seq-len N --carry/--no-carry --clip X --patience N.\n"
-     "  AdamW: --weight-decay X --decay-all; per-batch schedule: --schedule warmup-cosine --warmup N."},
+     "  AdamW: --weight-decay X --decay-all; per-batch schedule: --schedule warmup-cosine --warmup N.\n"
+     "  --device auto|cpu|cuda: where this run computes (default: the session's, see `show device`); on a\n"
+     "  GPU the line after training reports the GPU memory used. Out of GPU memory: try a smaller --batch."},
     {"test", cmd_test, "test DATA [--limit N]",
      "Loss and accuracy on a dataset (`mnist` = the 10 000 test images), with a confusion matrix."},
     {"predict", cmd_predict, "predict X1 ... Xn  |  predict --sample N [--data SPEC]",
@@ -1505,7 +1594,9 @@ static const cmd k_cmds[] = {
     {"load", cmd_load, "load FILE", "Load a .nmz model (format 2 or 3)."},
     {"set", cmd_set, "set OPTION VALUE ...",
      "Change the stored training configuration (--lr, --optimizer, --schedule, --batch, --epochs, ...)\n"
-     "  or the input normalization (--normalize none|minmax|zscore; refitted at the next train)."},
+     "  or the input normalization (--normalize none|minmax|zscore; refitted at the next train).\n"
+     "  set --device auto|cpu|cuda: where this session's networks compute from now on (no network needed;\n"
+     "  not stored in the model: model files are the same on every device)."},
     {"reinit", cmd_reinit, "reinit [SEED]", "Start over with new random weights (default seed 42)."},
     {"clear", cmd_clear, "clear", "Unload the current network."},
     {"help", cmd_help, "help [COMMAND]", "Show help."},
@@ -1531,6 +1622,8 @@ void cli_print_help(const char *topic) {
     printf("\nOne-shot use from the shell:  neuromz [-m MODEL] COMMAND ARGS... [-o MODEL]\n"
            "  -m FILE  load a model before the command     -o FILE  save the model after it\n"
            "  --ascii  plain ASCII formulas (no Greek letters)\n"
+           "  --device auto|cpu|cuda  where networks compute (auto: the GPU when this build has CUDA and one\n"
+           "           is usable, else the CPU; `show device` says which and why)\n"
            "Without a command, neuromz starts an interactive shell. `help COMMAND` for details.\n");
 }
 
@@ -1541,11 +1634,24 @@ static int cmd_help(cli_state *st, int argc, char **argv) {
     return 0;
 }
 
+/* commands that compute select the device first (new and train do it
+ * themselves, after their own --device; show for the views that compute) */
+static int computes(const char *name) {
+    static const char *const k[] = {"test", "predict", "trace", "step", "gradcheck", "generate", "compare"};
+    size_t i;
+    for (i = 0; i < sizeof k / sizeof k[0]; i++)
+        if (!strcmp(k[i], name)) return 1;
+    return 0;
+}
+
 int cli_run(cli_state *st, int argc, char **argv) {
     size_t i;
     if (argc < 1) return 0;
     for (i = 0; i < sizeof k_cmds / sizeof k_cmds[0]; i++)
-        if (!strcmp(k_cmds[i].name, argv[0])) return k_cmds[i].fn(st, argc, argv);
+        if (!strcmp(k_cmds[i].name, argv[0])) {
+            if (computes(argv[0]) && cli_device_apply(st)) return 1;
+            return k_cmds[i].fn(st, argc, argv);
+        }
     fprintf(stderr, "error: unknown command '%s' (type `help`)\n", argv[0]);
     return 1;
 }

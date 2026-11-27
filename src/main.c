@@ -66,6 +66,18 @@ int main(int argc, char **argv) {
             else st.output = argv[++i];
         } else if (!strcmp(a, "--ascii")) {
             print_set_ascii(1);
+        } else if ((!strcmp(a, "--device") || !strncmp(a, "--device=", 9)) &&
+                   !(n_rest > 0 && !strcmp(rest[0], "set"))) { /* `set --device D` reports the device itself */
+            const char *d = a[8] == '=' ? a + 9 : i + 1 < argc ? argv[++i] : NULL;
+            if (!d) {
+                fprintf(stderr, "error: --device needs auto, cpu or cuda\n");
+                free(rest);
+                return 2;
+            }
+            if (cli_device_set(&st, d, 1)) {
+                free(rest);
+                return 2;
+            }
         } else if (n_rest == 0 && (!strcmp(a, "-h") || !strcmp(a, "--help"))) {
             cli_print_help(NULL);
             free(rest);

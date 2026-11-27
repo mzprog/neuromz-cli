@@ -23,6 +23,7 @@ option(NMZ_USE_INSTALLED "Use an installed NeuroMZ (find_package) instead of fet
 option(NMZ_CLI_WERROR "Treat compiler warnings in the CLI as errors" ON)
 option(NMZ_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(NMZ_OPENMP "Multi-threaded matrix products and attention heads in the library (OpenMP)" OFF)
+option(NMZ_CUDA "Build the library's CUDA backend: --device cuda trains on an NVIDIA GPU" OFF)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -48,6 +49,12 @@ if(NMZ_SANITIZE)
 endif()
 
 # ------------------------------------------------------------- the library
+# The library compiles its CUDA backend itself (NMZ_CUDA, NMZ_CUDA_ARCHITECTURES
+# reach it as cache variables); CUDA must be enabled in the top directory,
+# because the program links the CUDA runtime through the library.
+if(NMZ_CUDA AND NOT NMZ_USE_INSTALLED)
+  enable_language(CUDA)
+endif()
 if(NMZ_USE_INSTALLED)
   find_package(neuromz 2.0 REQUIRED)
   set(NMZ_LIB_SOURCE_DIR "")
@@ -69,7 +76,7 @@ endif()
 
 # ----------------------------------------------------------------- the CLI
 add_executable(neuromz_cli
-    src/main.c src/commands.c src/cmd_new.c src/cmd_seq.c src/util.c src/line.c src/platform.c
+    src/main.c src/commands.c src/cmd_new.c src/cmd_seq.c src/device.c src/util.c src/line.c src/platform.c
     src/print.c src/print_conv.c src/print_seq.c src/print_attn.c)
 set_target_properties(neuromz_cli PROPERTIES OUTPUT_NAME neuromz C_STANDARD 11 C_STANDARD_REQUIRED ON
                                              C_EXTENSIONS OFF)
