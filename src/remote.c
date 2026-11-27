@@ -290,10 +290,10 @@ static void name_from_file(const char *file, char *out, size_t n) {
     for (p = b; *p && w + 1 < n && w < 64; p++) {
         char c = *p;
         if (!strcmp(p, ".nmz")) break;
-        out[w++] = (char)((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
-                                  c == '_' || (c == '.' && w)
-                              ? c
-                              : '-');
+        int keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+                   (c == '.' && w > 0); /* a dot, but not first */
+        out[w] = keep ? c : '-';
+        w++;
     }
     while (w && out[w - 1] == '.') w--;
     out[w] = '\0';
