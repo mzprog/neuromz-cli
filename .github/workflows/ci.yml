@@ -1,0 +1,70 @@
+# CI for the neuromz program: builds against the pinned library release
+# (FetchContent, NMZ_LIBRARY_TAG) and runs the CLI smoke test on Linux
+# (GCC, Clang, ASan + UBSan), Windows (MSVC; the smoke test in Git's bash)
+# and macOS. One job builds against the library's master branch, so a
+# library change that breaks the program shows up before a release.
+# No dataset downloads and no benchmarks: those checks are skipped.
+name: CI
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.cc }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v5
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=${{ matrix.cc }}
+      - run: cmake --build build -j 4
+      - run: ctest --test-dir build --output-on-failure
+
+  sanitize:
+    name: Linux ${{ matrix.cc }} ASan + UBSan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v5
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DNMZ_SANITIZE=ON -DCMAKE_C_COMPILER=${{ matrix.cc }}
+      - run: cmake --build build -j 4
+      - run: ctest --test-dir build --output-on-failure
+
+  library-master:
+    name: Linux gcc, library master
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNMZ_LIBRARY_TAG=master
+      - run: cmake --build build -j 4
+      - run: ctest --test-dir build --output-on-failure
+
+  windows:
+    name: Windows MSVC
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: cmake -S . -B build # the newest Visual Studio, x64
+      - run: cmake --build build --config Release -j 4
+      - run: ctest --test-dir build -C Release --output-on-failure
+
+  macos:
+    name: macOS Apple Clang
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build -j 3
+      - run: ctest --test-dir build --output-on-failure

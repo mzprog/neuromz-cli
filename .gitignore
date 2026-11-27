@@ -1,0 +1,13 @@
+# build trees (cmake -B build, the sanitize target's build-san, ...)
+build/
+build-*/
+# models and traces written while trying things out (test fixtures are kept)
+*.nmz
+!tests/data/*.nmz
+trace*.jsonl
+# downloaded datasets (--target data / data-text)
+/data
+# editors
+.vscode/
+.idea/
+*.swp
