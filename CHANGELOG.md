@@ -4,6 +4,27 @@ All notable changes to the `neuromz` program. Versions follow the library
 ([neuromz](https://github.com/mzprog/neuromz)): CLI vX.Y.Z builds against
 library vX.Y.Z. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.1.0] — 2026-11-27
+
+### Added
+- Training on an NVIDIA GPU with library v2.1.0: `-DNMZ_CUDA=ON` builds
+  the library's CUDA backend; `--device auto|cpu|cuda` (one-shot or for the
+  shell; `auto`, the default, takes a usable GPU, else the CPU), `set
+  --device D` in the shell (no network needed), `train ... --device D` for
+  one run, and `show device` (the device, why it was chosen, its compute
+  capability and memory, what this build can use).
+- `new` lists the device with the other settings and `train` prints it
+  (`[auto]` with the reason, or `[yours]`); after a GPU run `train` reports
+  the GPU memory it used, and for networks under 5000 weights it notes that
+  the CPU is usually faster.
+- Smoke tests for devices that pass with and without CUDA; with a usable
+  GPU they train on it, load a GPU-trained file on the CPU, run gradient
+  checks and traces on the GPU and run out of GPU memory on purpose.
+- CI: a Linux build with CUDA (no GPU on the runner: the fallback to the CPU).
+
+### Changed
+- Pins library v2.1.0.
+
 ## [2.0.1] — 2026-11-27
 
 ### Fixed
@@ -70,5 +91,6 @@ library's repository through phases 1–5; that history is kept here
   scripts: shell on Unix-like systems, PowerShell on Windows, the same
   checksums).
 
+[2.1.0]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.1.0
 [2.0.1]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.0.1
 [2.0.0]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.0.0

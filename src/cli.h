@@ -15,6 +15,9 @@ typedef struct cli_state {
     int quit;
     int oneshot;        /* running a single command from the shell argv   */
     const char *output; /* -o FILE in one-shot mode (saved after success) */
+    char device[8];     /* requested: "auto" (the default), "cpu", "cuda" */
+    int device_set;     /* given with --device / set --device             */
+    int device_ready;   /* the library has selected it                    */
 } cli_state;
 
 /* line.c — no fixed-size buffers anywhere */
@@ -71,6 +74,16 @@ void cli_console_init(int *argc, char ***argv);
 FILE *cli_fopen(const char *path, const char *mode); /* UTF-8 file names everywhere */
 int cli_file_exists(const char *path);               /* a regular file */
 char *cli_abspath(const char *path);                 /* malloc'd; the path itself if unresolvable */
+
+/* device.c: where networks compute (--device auto|cpu|cuda) */
+int cli_device_set(cli_state *st, const char *name, int by_user); /* 0 ok, 1 bad name */
+/* select the requested backend if not done yet (before a command computes) */
+int cli_device_apply(cli_state *st);
+/* the selected device for a settings line: value "cuda", tag "[auto]" or
+ * "[yours]", and why (device name and memory, or why auto took the CPU) */
+void cli_device_describe(const cli_state *st, char *value, size_t nv, const char **tag, char *why, size_t nw);
+void cli_device_memory_report(void); /* on a GPU: "GPU memory: ... at most" */
+int cli_show_device(cli_state *st);
 
 /* cmd_new.c */
 int cmd_new(cli_state *st, int argc, char **argv);

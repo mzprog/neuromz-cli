@@ -291,6 +291,40 @@ check 2 "needs a file" "$B" show -m
 printf '1,2,3\n4,5\n' >"$T/ragged.csv"
 check 1 "expected 3 columns" "$B" -m "$T/xor.nmz" train "$T/ragged.csv"
 
+# --- devices: --device, set --device, show device; the same checks pass
+# with and without CUDA (built without it, or no usable GPU: auto = the CPU)
+check 0 "Devices:" "$B" show device
+check 0 "cpu    ready" "$B" --device cpu show device
+check 0 "\[yours\]" "$B" --device=cpu show device
+check 2 "takes auto, cpu or cuda" "$B" --device tpu show device
+check 2 "needs auto, cpu or cuda" "$B" --device
+check 2 "takes auto, cpu or cuda" "$B" new 2 4 1 --device gpu
+check 0 "device  " "$B" new 2 4 1
+check 0 "device: cpu \[yours\]" "$B" -m "$T/xor.nmz" train examples/xor.csv --device cpu --epochs 3
+check 0 "Device: cpu \[yours\]" "$B" set --device cpu
+check 1 "no network loaded" "$B" set --device cpu --lr 0.1
+printf 'set --device cpu\nshow device\nload %s/xor.nmz\ntrain examples/xor.csv --epochs 2 --device auto\nshow device\n' \
+    "$T" >"$T/dev1"
+stdin_check 0 "requested: cpu" "$T/dev1"   # train --device: that run only
+printf 'new 2 4 1 --device gpu\nset --device npu\n' >"$T/dev2"
+stdin_check 1 "takes auto, cpu or cuda" "$T/dev2"
+if "$B" show device 2>/dev/null | grep -q "^  cuda   ready"; then
+    echo "     (a usable GPU: the GPU checks run)"
+    check 0 "device: cuda \[auto\]" "$B" -m "$T/xor.nmz" train examples/xor.csv --epochs 3
+    check 0 "GPU memory" "$B" -m "$T/xor.nmz" train examples/xor.csv --device cuda --epochs 3 -o "$T/gpu.nmz"
+    check 0 "accuracy" "$B" --device cpu -m "$T/gpu.nmz" test examples/xor.csv   # a GPU file on the CPU
+    check 0 "PASS" "$B" --device cuda -m "$T/gpu.nmz" gradcheck 0.3 0.7 --target 1
+    check 0 "WEIGHT UPDATE" "$B" --device cuda -m "$T/gpu.nmz" trace 1 1 --target 0
+    check 0 "compute capability" "$B" --device cuda show device
+    check 1 "out of GPU memory" env NMZ_CUDA_MEMORY=0.0001 "$B" --device cuda -m "$T/xor.nmz" train examples/xor.csv
+else
+    echo "     (no usable GPU: auto is the CPU, --device cuda fails cleanly)"
+    check 0 "device: cpu \[auto\]" "$B" -m "$T/xor.nmz" train examples/xor.csv --epochs 3
+    check 1 "--device cuda" "$B" --device cuda new 2 4 1
+    check 1 "--device cuda" "$B" -m "$T/xor.nmz" train examples/xor.csv --device cuda
+    check 0 "not usable\|not built in" "$B" show device
+fi
+
 # --- the interactive shell, fed from stdin
 printf 'help\nnew 2 3 1\nshow\nsave %s/s.nmz\nclear\nload %s/s.nmz\npredict 1 1\nquit\n' "$T" "$T" >"$T/s1"
 stdin_check 0 "Loaded" "$T/s1"

@@ -669,6 +669,9 @@ int cmd_new(cli_state *st, int argc, char **argv) {
                     goto out;
                 }
                 norm_set = 1;
+            } else if (!strcmp(a, "--device") || !strncmp(a, "--device=", 9)) {
+                if (!(v = a[8] == '=' ? a + 9 : cli_opt_value(argc, argv, &i))) goto out;
+                if (cli_device_set(st, v, 1)) goto out; /* the session's device from now on */
             } else if (!strcmp(a, "--seed")) {
                 if (!(v = cli_opt_value(argc, argv, &i))) goto out;
                 if (!cli_parse_u64(v, &seed)) {
@@ -687,6 +690,7 @@ int cmd_new(cli_state *st, int argc, char **argv) {
             n_specs++;
         }
     }
+    if (cli_device_apply(st)) goto out; /* --device cuda without a usable GPU: say so before anything */
     if (pre) {
         if (input_text) {
             cli_fail("--preset defines the layers; do not also give sizes (got '%s')", input_text);
@@ -1202,6 +1206,12 @@ int cmd_new(cli_state *st, int argc, char **argv) {
     }
     snprintf(buf, sizeof buf, "%llu", (unsigned long long)seed);
     explain("seed", buf, tag_of(seed_set, 0), "same seed => same initial weights and same shuffling, every run");
+    {
+        char dv[16], dwhy[320];
+        const char *dtag;
+        cli_device_describe(st, dv, sizeof dv, &dtag, dwhy, sizeof dwhy);
+        explain("device", dv, dtag, dwhy);
+    }
     if (has_tf && !ctx_len)
         printf("note: no position encoding (pos:learned:N or pos:sin:N): attention cannot tell where a character is\n");
     if (has_tf) {

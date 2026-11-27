@@ -14,15 +14,16 @@
 #   -DNMZ_LOCAL_PATH=../neuromz  a local checkout (for working on both at once)
 #   -DNMZ_USE_INSTALLED=ON     an installed package: find_package(neuromz)
 cmake_minimum_required(VERSION 3.21)
-project(neuromz_cli VERSION 2.0.1 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
+project(neuromz_cli VERSION 2.1.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
 
-set(NMZ_LIBRARY_TAG "v2.0.1" CACHE STRING "Release tag of the NeuroMZ library fetched from GitHub")
+set(NMZ_LIBRARY_TAG "v2.1.0" CACHE STRING "Release tag of the NeuroMZ library fetched from GitHub")
 set(NMZ_LIBRARY_REPO "https://github.com/mzprog/neuromz.git" CACHE STRING "Git URL of the NeuroMZ library")
 set(NMZ_LOCAL_PATH "" CACHE PATH "Use a local checkout of the library instead of fetching it (e.g. ../neuromz)")
 option(NMZ_USE_INSTALLED "Use an installed NeuroMZ (find_package) instead of fetching it" OFF)
 option(NMZ_CLI_WERROR "Treat compiler warnings in the CLI as errors" ON)
 option(NMZ_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(NMZ_OPENMP "Multi-threaded matrix products and attention heads in the library (OpenMP)" OFF)
+option(NMZ_CUDA "Build the library's CUDA backend: --device cuda trains on an NVIDIA GPU" OFF)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -48,8 +49,14 @@ if(NMZ_SANITIZE)
 endif()
 
 # ------------------------------------------------------------- the library
+# The library compiles its CUDA backend itself (NMZ_CUDA, NMZ_CUDA_ARCHITECTURES
+# reach it as cache variables); CUDA must be enabled in the top directory,
+# because the program links the CUDA runtime through the library.
+if(NMZ_CUDA AND NOT NMZ_USE_INSTALLED)
+  enable_language(CUDA)
+endif()
 if(NMZ_USE_INSTALLED)
-  find_package(neuromz 2.0 REQUIRED)
+  find_package(neuromz 2.1 REQUIRED)
   set(NMZ_LIB_SOURCE_DIR "")
 elseif(NMZ_LOCAL_PATH)
   get_filename_component(NMZ_LOCAL_PATH_ABS "${NMZ_LOCAL_PATH}" ABSOLUTE BASE_DIR "${PROJECT_SOURCE_DIR}")
@@ -69,7 +76,7 @@ endif()
 
 # ----------------------------------------------------------------- the CLI
 add_executable(neuromz_cli
-    src/main.c src/commands.c src/cmd_new.c src/cmd_seq.c src/util.c src/line.c src/platform.c
+    src/main.c src/commands.c src/cmd_new.c src/cmd_seq.c src/device.c src/util.c src/line.c src/platform.c
     src/print.c src/print_conv.c src/print_seq.c src/print_attn.c)
 set_target_properties(neuromz_cli PROPERTIES OUTPUT_NAME neuromz C_STANDARD 11 C_STANDARD_REQUIRED ON
                                              C_EXTENSIONS OFF)
