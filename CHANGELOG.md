@@ -36,6 +36,15 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 - **No releases and no version tags** until the owner says the project is
   ready (C1–C4).
 
+### A guide for using NeuroMZ as a tool — 2026-11-28
+
+- `docs/USING-NEUROMZ.md`: building on Linux, client.conf profiles for a
+  remote GPU server, the data formats (CSV rules, IDX, named datasets, text),
+  creating and training models, what runs remotely, exit codes and the
+  stable result lines for scripts, and the limitations (recurrent layers
+  take token ids only; the windowed-CSV workaround for numeric sequences).
+- `chat` names an unknown option as such.
+
 ### Tokens, chat, GPT-2, CIFAR-10 — 2026-11-28
 
 - **BPE text models**: `new text … --bpe N` learns a byte-level tokenizer

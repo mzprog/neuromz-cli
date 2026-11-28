@@ -30,6 +30,10 @@ LSTM and GRU gates, and attention.
 NeuroMZ is in active development, with no releases yet (the version is
 `2.0.0-dev`; development happens on the `2.0.0-dev` branch).
 
+Using NeuroMZ from another project, a script or an AI agent (build, remote
+GPU profiles, data formats, the stable output lines, exit codes and the
+current limitations): [`docs/USING-NEUROMZ.md`](docs/USING-NEUROMZ.md).
+
 The library — the C API, its design, its tests — is
 [mzprog/neuromz](https://github.com/mzprog/neuromz) ([design and decisions](https://github.com/mzprog/neuromz/blob/2.0.0-dev/docs/DESIGN.md);
 the decisions every repository shares are also in [`docs/DESIGN.md`](docs/DESIGN.md));
