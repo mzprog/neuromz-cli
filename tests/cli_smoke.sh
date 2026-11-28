@@ -269,6 +269,8 @@ check 0 "byte-level BPE from" "$B" new text embed:16 pos:learned:32 block:heads=
 check 1 "not both" "$B" new text embed:16 block vocab:tied --data "$T/dlg.txt" --bpe 300 --tokenizer "$T/b.nmz"
 check 1 "257 .. 1000000" "$B" new text embed:16 block vocab:tied --data "$T/dlg.txt" --bpe 10
 check 1 "trains the tokenizer on --data" "$B" new text embed:16 block vocab:tied --bpe 300
+check 1 "usage: import-gpt2" "$B" import-gpt2
+check 1 "import-gpt2" "$B" import-gpt2 "$T/no-such-dir"
 
 # --- CIFAR-10 (only when `cmake --build build --target data-cifar10` has been run)
 check 0 "\[preset\]" "$B" new --preset cifar10-cnn --epochs 1 -o "$T/cf.nmz"
@@ -400,6 +402,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "TRACE computed on server" "$B" --profile srv -m sm-names trace --text "Anna"
     check 1 "runs locally only" "$B" --profile srv -m sm-xor step 1 1 --target 0
     check 1 "runs locally only" "$B" --profile srv chat --say "Hi"
+    check 1 "runs locally only" "$B" --profile srv import-gpt2 "$T"
     check 1 "no model selected" "$B" --profile srv test examples/xor.csv
     check 1 "unauthorized" "$B" --host "127.0.0.1:$PORT" --token wrong-token-0123456789abcdef show device
     check 1 "cannot connect" "$B" --host 127.0.0.1:1 show device

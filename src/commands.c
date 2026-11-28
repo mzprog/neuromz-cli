@@ -1431,6 +1431,22 @@ static int cmd_load(cli_state *st, int argc, char **argv) {
     return 0;
 }
 
+static void print_line(const char *line, void *user) {
+    (void)user;
+    printf("%s\n", line);
+}
+
+/* import-gpt2 DIR: a Hugging Face GPT-2 checkpoint as a NeuroMZ model (library decision 176) */
+static int cmd_import_gpt2(cli_state *st, int argc, char **argv) {
+    nmz_net *net = NULL;
+    if (argc != 2) return fail("usage: import-gpt2 DIR   (config.json, model.safetensors, vocab.json, merges.txt)%s", NULL);
+    if (nmz_import_gpt2(&net, argv[1], print_line, NULL) != NMZ_OK) return lib_fail("import-gpt2");
+    cli_replace_net(st, net, NULL);
+    printf("Imported %s: %zu parameters, context %d tokens%s\n", argv[1], nmz_net_param_count(net),
+           nmz_net_context_length(net), st->output ? "" : " (save it with `save FILE` or -o FILE)");
+    return 0;
+}
+
 static int cmd_clear(cli_state *st, int argc, char **argv) {
     (void)argv;
     if (argc != 1) return fail("clear takes no arguments%s", NULL);
@@ -1633,6 +1649,10 @@ static const cmd k_cmds[] = {
     {"save", cmd_save, "save [FILE] [--no-optimizer]",
      "Save (portable .nmz). Optimizer state is included so training can resume; --no-optimizer omits it."},
     {"load", cmd_load, "load FILE", "Load a .nmz model (format 2 or 3)."},
+    {"import-gpt2", cmd_import_gpt2, "import-gpt2 DIR",
+     "Import a Hugging Face GPT-2 checkpoint (e.g. openai-community/gpt2: config.json, model.safetensors,\n"
+     "  vocab.json, merges.txt in DIR) as a NeuroMZ model: embedding, learned positions, pre-LN blocks with\n"
+     "  gelu_tanh, the tied LM head without bias, GPT-2's BPE tokenizer. Then generate, chat, train, save."},
     {"set", cmd_set, "set OPTION VALUE ...",
      "Change the stored training configuration (--lr, --optimizer, --schedule, --batch, --epochs, ...)\n"
      "  or the input normalization (--normalize none|minmax|zscore; refitted at the next train).\n"
