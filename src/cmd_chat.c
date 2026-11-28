@@ -84,6 +84,11 @@ int cmd_chat(cli_state *st, int argc, char **argv) {
     if (!say) return cli_fail("out of memory%s", NULL);
     for (i = 1; i < argc; i++) {
         const char *a = argv[i], *val;
+        if (strcmp(a, "--say") && strcmp(a, "--length") && strcmp(a, "--temperature") && strcmp(a, "--top-k") &&
+            strcmp(a, "--seed")) { /* every option of chat takes a value: name an unknown one as such */
+            free(say);
+            return cli_fail("unknown option '%s' for chat (see `help chat`)", a);
+        }
         if (!(val = cli_opt_value(argc, argv, &i))) {
             free(say);
             return 1;
