@@ -251,6 +251,17 @@ else
     echo "skip Arabic text checks (run: cmake --build build --target data-text)"
 fi
 
+# --- CIFAR-10 (only when `cmake --build build --target data-cifar10` has been run)
+check 0 "\[preset\]" "$B" new --preset cifar10-cnn --epochs 1 -o "$T/cf.nmz"
+check 1 "CIFAR-10 not found" env NEUROMZ_DATA="$T" "$B" -m "$T/cf.nmz" train cifar10 --limit 10
+CF=${NEUROMZ_DATA:-data}/cifar-10-batches-bin
+if [ -f "$CF/data_batch_5.bin" ] && [ -f "$CF/test_batch.bin" ]; then
+    check 0 "200 samples" "$B" -m "$T/cf.nmz" train cifar10 --limit 200 -o "$T/cf.nmz"
+    check 0 "accuracy" "$B" -m "$T/cf.nmz" test cifar10 --limit 100
+else
+    echo "skip CIFAR-10 checks (run: cmake --build build --target data-cifar10)"
+fi
+
 # --- MNIST (only when `cmake --build build --target data` has been run)
 if [ -f data/train-images-idx3-ubyte ] && [ -f data/t10k-labels-idx1-ubyte ]; then
     check 0 "\[preset\]" "$B" new --preset mnist-cnn --epochs 1 -o "$T/m.nmz"

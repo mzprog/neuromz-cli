@@ -118,8 +118,8 @@ static int file_exists(const char *p) {
     return f != NULL;
 }
 
-/* "mnist", "mnist:train", "mnist:test", an IDX image file (labels found by
- * name), or a CSV file. */
+/* "mnist", "mnist:train", "mnist:test", "cifar10", "cifar10:train",
+ * "cifar10:test", an IDX image file (labels found by name), or a CSV file. */
 int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int header, int seq_len,
                   nmz_dataset **out) {
     nmz_status s;
@@ -149,6 +149,23 @@ int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int
             return 1;
         }
         s = nmz_dataset_load_idx(out, img, lab, limit);
+    } else if (!strcmp(spec, "cifar10") || !strcmp(spec, "cifar10:train") || !strcmp(spec, "cifar10:test")) {
+        const char *dir = getenv("NEUROMZ_DATA");
+        int test = !strcmp(spec, "cifar10:test") || (!strcmp(spec, "cifar10") && want_test), i, n = test ? 1 : 5;
+        char paths[5][1024];
+        const char *pp[5];
+        if (!dir || !*dir) dir = "data";
+        for (i = 0; i < n; i++) {
+            if (test) snprintf(paths[i], sizeof paths[i], "%s/cifar-10-batches-bin/test_batch.bin", dir);
+            else snprintf(paths[i], sizeof paths[i], "%s/cifar-10-batches-bin/data_batch_%d.bin", dir, i + 1);
+            pp[i] = paths[i];
+            if (!file_exists(paths[i])) {
+                fprintf(stderr, "error: CIFAR-10 not found in %s/cifar-10-batches-bin/ — run `cmake --build build --target "
+                                "data-cifar10` (downloads ~163 MB, verifies checksums)\n", dir);
+                return 1;
+            }
+        }
+        s = nmz_dataset_load_cifar10(out, pp, n, limit);
     } else if (ends_with(spec, "idx3-ubyte")) {
         char *lab = cli_strdup(spec), *p;
         if (!lab) return cli_fail("out of memory%s", NULL);

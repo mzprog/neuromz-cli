@@ -7,6 +7,7 @@
 #   cmake --build build --target examples   train the bundled XOR, XOR+AND and Iris examples
 #   cmake --build build --target data       MNIST into data/ (the library's checksum-verified script)
 #   cmake --build build --target data-text  Alice and Kalila wa-Dimna into data/
+#   cmake --build build --target data-cifar10  CIFAR-10 into data/cifar-10-batches-bin/
 #   cmake --build build --target bench      the slow CLI benchmarks (README "Results")
 #
 # The library comes from one of three places:
@@ -170,14 +171,18 @@ if(NMZ_LIB_SOURCE_DIR)
     set(NMZ_PS powershell -NoProfile -ExecutionPolicy Bypass -File)
     set(NMZ_DATA_MNIST ${NMZ_PS} ${NMZ_LIB_SOURCE_DIR}/scripts/get_mnist.ps1 data)
     set(NMZ_DATA_TEXT ${NMZ_PS} ${NMZ_LIB_SOURCE_DIR}/scripts/get_text.ps1 data)
+    set(NMZ_DATA_CIFAR10 ${NMZ_PS} ${NMZ_LIB_SOURCE_DIR}/scripts/get_cifar10.ps1 data)
   else()
     set(NMZ_DATA_MNIST sh ${NMZ_LIB_SOURCE_DIR}/scripts/get_mnist.sh data)
     set(NMZ_DATA_TEXT sh ${NMZ_LIB_SOURCE_DIR}/scripts/get_text.sh data)
+    set(NMZ_DATA_CIFAR10 sh ${NMZ_LIB_SOURCE_DIR}/scripts/get_cifar10.sh data)
   endif()
   add_custom_target(data COMMAND ${NMZ_DATA_MNIST} WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} USES_TERMINAL
                     COMMENT "Downloading MNIST into data/")
   add_custom_target(data-text COMMAND ${NMZ_DATA_TEXT} WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} USES_TERMINAL
                     COMMENT "Downloading the texts into data/")
+  add_custom_target(data-cifar10 COMMAND ${NMZ_DATA_CIFAR10} WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} USES_TERMINAL
+                    COMMENT "Downloading CIFAR-10 into data/cifar-10-batches-bin/")
 endif()
 if(NOT MSVC AND NOT NMZ_SANITIZE)
   add_custom_target(sanitize
