@@ -98,7 +98,8 @@ int main(int argc, char **argv) {
             free(rest);
             return 0;
         } else if (n_rest == 0 && (!strcmp(a, "-v") || !strcmp(a, "--version"))) {
-            printf("neuromz %s (library %s, remote protocol %s)\n", NMZ_CLI_VERSION, NMZ_VERSION_STRING, NMZP_PROTOCOL);
+            printf("neuromz-cli %s (library %s, wire protocol %d)\n", NMZ_CLI_VERSION, NMZ_VERSION_STRING,
+                   NMZP_PROTOCOL_MAJOR);
             free(rest);
             return 0;
         } else {

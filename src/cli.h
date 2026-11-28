@@ -7,6 +7,13 @@
 
 #include "neuromz.h"
 
+/* Any 2.x library will do, if it has what the program uses: with an
+ * installed library (NMZ_USE_INSTALLED) these say clearly what is missing
+ * (DESIGN C5). */
+#if !defined(NMZ_HAVE_BACKENDS) || !defined(NMZ_HAVE_THREADS) || !defined(NMZ_HAVE_MODEL_WORDS)
+#error "neuromz-cli needs a NeuroMZ library with device backends, threads and models described in words (NMZ_HAVE_BACKENDS, NMZ_HAVE_THREADS, NMZ_HAVE_MODEL_WORDS)"
+#endif
+
 /* remote mode (remote.c): a neuromz-server, from a profile of client.conf
  * or --host; the current model is a model on that server */
 typedef struct cli_remote {

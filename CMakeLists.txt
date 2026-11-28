@@ -10,13 +10,24 @@
 #   cmake --build build --target bench      the slow CLI benchmarks (README "Results")
 #
 # The library comes from one of three places:
-#   default                    FetchContent of the release tag NMZ_LIBRARY_TAG from GitHub
+#   default                    FetchContent from GitHub of the commit NMZ_LIBRARY_REF (a full SHA on
+#                              the library's 2.0.0-dev, DESIGN C4: update it with a change it needs)
 #   -DNMZ_LOCAL_PATH=../neuromz  a local checkout (for working on both at once)
 #   -DNMZ_USE_INSTALLED=ON     an installed package: find_package(neuromz)
+# The protocol (nmzp) likewise: NMZP_REF, or -DNMZP_LOCAL_PATH=../neuromz-protocol.
 cmake_minimum_required(VERSION 3.21)
-project(neuromz_cli VERSION 2.3.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
+project(neuromz_cli VERSION 2.0.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
 
-set(NMZ_LIBRARY_TAG "v2.2.0" CACHE STRING "Release tag of the NeuroMZ library fetched from GitHub")
+# The program's version string: CMake's VERSION holds numbers only, so the
+# whole string (2.0.0-dev until the first release, DESIGN C1-C2) is here; the
+# program gets it as NMZ_CLI_VERSION. MINOR and PATCH are the program's own.
+set(NMZ_CLI_VERSION_STRING "2.0.0-dev")
+if(NOT NMZ_CLI_VERSION_STRING MATCHES "^${PROJECT_VERSION}(-|$)")
+  message(FATAL_ERROR "NMZ_CLI_VERSION_STRING (${NMZ_CLI_VERSION_STRING}) does not match VERSION ${PROJECT_VERSION}")
+endif()
+
+set(NMZ_LIBRARY_REF "1eb116df27debea593f7cb74e59eb21d18451a18" CACHE STRING
+    "Commit of the NeuroMZ library fetched from GitHub (a full SHA on 2.0.0-dev; a branch or tag to try one)")
 set(NMZ_LIBRARY_REPO "https://github.com/mzprog/neuromz.git" CACHE STRING "Git URL of the NeuroMZ library")
 set(NMZ_LOCAL_PATH "" CACHE PATH "Use a local checkout of the library instead of fetching it (e.g. ../neuromz)")
 option(NMZ_USE_INSTALLED "Use an installed NeuroMZ (find_package) instead of fetching it" OFF)
@@ -24,7 +35,8 @@ option(NMZ_CLI_WERROR "Treat compiler warnings in the CLI as errors" ON)
 option(NMZ_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(NMZ_OPENMP "Multi-threaded matrix products and attention heads in the library (OpenMP)" OFF)
 option(NMZ_CUDA "Build the library's CUDA backend: --device cuda trains on an NVIDIA GPU" OFF)
-set(NMZP_TAG "v2.0.0" CACHE STRING "Release tag of neuromz-protocol (the remote mode's protocol 2)")
+set(NMZP_REF "ddd45387d4ae284274dd3be710c005c2addd45ee" CACHE STRING
+    "Commit of neuromz-protocol fetched from GitHub (a full SHA on 2.0.0-dev; a branch or tag to try one)")
 set(NMZP_REPO "https://github.com/mzprog/neuromz-protocol.git" CACHE STRING "Git URL of neuromz-protocol")
 set(NMZP_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-protocol instead (e.g. ../neuromz-protocol)")
 set(NMZ_SERVER "" CACHE FILEPATH "A neuromz-server program for the smoke test's remote section (else skipped)")
@@ -52,6 +64,16 @@ if(NMZ_SANITIZE)
   add_link_options(${NMZ_SAN_FLAGS})
 endif()
 
+# a commit SHA cannot be fetched shallowly (git clone --depth 1 takes a
+# branch or a tag), so the pinned commits are fetched with their history
+function(nmz_cli_shallow ref out)
+  if(ref MATCHES "^[0-9a-f]+$")
+    set(${out} FALSE PARENT_SCOPE)
+  else()
+    set(${out} TRUE PARENT_SCOPE)
+  endif()
+endfunction()
+
 # ------------------------------------------------------------- the library
 # The library compiles its CUDA backend itself (NMZ_CUDA, NMZ_CUDA_ARCHITECTURES
 # reach it as cache variables); CUDA must be enabled in the top directory,
@@ -60,7 +82,7 @@ if(NMZ_CUDA AND NOT NMZ_USE_INSTALLED)
   enable_language(CUDA)
 endif()
 if(NMZ_USE_INSTALLED)
-  find_package(neuromz 2.2 REQUIRED)
+  find_package(neuromz 2.0 REQUIRED) # any 2.x; src/cli.h checks the features it needs
   set(NMZ_LIB_SOURCE_DIR "")
 elseif(NMZ_LOCAL_PATH)
   get_filename_component(NMZ_LOCAL_PATH_ABS "${NMZ_LOCAL_PATH}" ABSOLUTE BASE_DIR "${PROJECT_SOURCE_DIR}")
@@ -72,8 +94,9 @@ elseif(NMZ_LOCAL_PATH)
   set(NMZ_LIB_SOURCE_DIR "${NMZ_LOCAL_PATH_ABS}")
 else()
   include(FetchContent)
-  message(STATUS "NeuroMZ library: ${NMZ_LIBRARY_REPO} at ${NMZ_LIBRARY_TAG}")
-  FetchContent_Declare(neuromz GIT_REPOSITORY "${NMZ_LIBRARY_REPO}" GIT_TAG "${NMZ_LIBRARY_TAG}" GIT_SHALLOW TRUE)
+  message(STATUS "NeuroMZ library: ${NMZ_LIBRARY_REPO} at ${NMZ_LIBRARY_REF}")
+  nmz_cli_shallow("${NMZ_LIBRARY_REF}" _shallow)
+  FetchContent_Declare(neuromz GIT_REPOSITORY "${NMZ_LIBRARY_REPO}" GIT_TAG "${NMZ_LIBRARY_REF}" GIT_SHALLOW ${_shallow})
   FetchContent_MakeAvailable(neuromz)
   set(NMZ_LIB_SOURCE_DIR "${neuromz_SOURCE_DIR}")
 endif()
@@ -85,8 +108,9 @@ if(NMZP_LOCAL_PATH)
   add_subdirectory("${_proto}" _deps/neuromz-protocol-local)
 else()
   include(FetchContent)
-  message(STATUS "NeuroMZ protocol: ${NMZP_REPO} at ${NMZP_TAG}")
-  FetchContent_Declare(neuromz_protocol GIT_REPOSITORY "${NMZP_REPO}" GIT_TAG "${NMZP_TAG}" GIT_SHALLOW TRUE)
+  message(STATUS "NeuroMZ protocol: ${NMZP_REPO} at ${NMZP_REF}")
+  nmz_cli_shallow("${NMZP_REF}" _shallow)
+  FetchContent_Declare(neuromz_protocol GIT_REPOSITORY "${NMZP_REPO}" GIT_TAG "${NMZP_REF}" GIT_SHALLOW ${_shallow})
   FetchContent_MakeAvailable(neuromz_protocol)
 endif()
 
@@ -97,8 +121,8 @@ add_executable(neuromz_cli
 set_target_properties(neuromz_cli PROPERTIES OUTPUT_NAME neuromz C_STANDARD 11 C_STANDARD_REQUIRED ON
                                              C_EXTENSIONS OFF)
 target_link_libraries(neuromz_cli PRIVATE neuromz::neuromz nmzp::nmzp cli_flags)
-# the program's own version (since 2.3 it is not always the library's)
-target_compile_definitions(neuromz_cli PRIVATE NMZ_CLI_VERSION="${PROJECT_VERSION}")
+# the program's version (`neuromz --version` adds the library's and the wire protocol's)
+target_compile_definitions(neuromz_cli PRIVATE NMZ_CLI_VERSION="${NMZ_CLI_VERSION_STRING}")
 if(WIN32)
   target_link_libraries(neuromz_cli PRIVATE shell32) # CommandLineToArgvW (UTF-8 argv)
 endif()
@@ -113,7 +137,8 @@ add_test(NAME build COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} "$<$<BO
          COMMAND_EXPAND_LISTS)
 set_tests_properties(build PROPERTIES FIXTURES_SETUP built)
 add_test(NAME version COMMAND neuromz_cli --version)
-set_tests_properties(version PROPERTIES FIXTURES_REQUIRED built PASS_REGULAR_EXPRESSION "neuromz 2\\.")
+set_tests_properties(version PROPERTIES FIXTURES_REQUIRED built PASS_REGULAR_EXPRESSION
+                     "^neuromz-cli 2\\.[0-9]+\\.[0-9]+[^ ]* \\(library 2\\.[^ ]+, wire protocol [0-9]+\\)")
 if(NMZ_SH)
   add_test(NAME cli_smoke COMMAND ${NMZ_SH} tests/cli_smoke.sh $<TARGET_FILE:neuromz_cli>
            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
@@ -158,7 +183,8 @@ if(NOT MSVC AND NOT NMZ_SANITIZE)
   add_custom_target(sanitize
       COMMAND ${CMAKE_COMMAND} -S ${PROJECT_SOURCE_DIR} -B ${PROJECT_SOURCE_DIR}/build-san -DCMAKE_BUILD_TYPE=Debug
               -DNMZ_SANITIZE=ON -DNMZ_OPENMP=${NMZ_OPENMP} -DNMZ_LOCAL_PATH=${NMZ_LOCAL_PATH}
-              -DNMZ_USE_INSTALLED=${NMZ_USE_INSTALLED} -DNMZ_LIBRARY_TAG=${NMZ_LIBRARY_TAG}
+              -DNMZ_USE_INSTALLED=${NMZ_USE_INSTALLED} -DNMZ_LIBRARY_REF=${NMZ_LIBRARY_REF}
+              -DNMZP_REF=${NMZP_REF} -DNMZP_LOCAL_PATH=${NMZP_LOCAL_PATH}
               -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
       COMMAND ${CMAKE_COMMAND} --build ${PROJECT_SOURCE_DIR}/build-san
       COMMAND ${CMAKE_CTEST_COMMAND} --test-dir ${PROJECT_SOURCE_DIR}/build-san --output-on-failure
