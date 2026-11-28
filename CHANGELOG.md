@@ -1,16 +1,46 @@
 # Changelog
 
-All notable changes to the `neuromz` program. Up to 2.2 the versions
-followed the library ([neuromz](https://github.com/mzprog/neuromz)): CLI
-vX.Y.Z built against library vX.Y.Z. From 2.3 the program moves on its own
-when only it changes; `neuromz --version` names both. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+All notable changes to the `neuromz` program. The library
+([neuromz](https://github.com/mzprog/neuromz)) has its own changelog;
+`neuromz --version` names the program, the library and the wire protocol.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [2.3.0] — 2026-11-27
+## Unreleased (2.0.0-dev)
+
+Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
+2.2.0, 2.3.0) were development snapshots: their tags and GitHub releases
+were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
+NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
+
+### Versions and branches — 2026-11-28
+
+- **Version `2.0.0-dev`** (CMake's `project(VERSION)` 2.0.0 with the full
+  string in `NMZ_CLI_VERSION_STRING`, passed to the program as
+  `NMZ_CLI_VERSION`). `neuromz --version` prints
+  `neuromz-cli 2.0.0-dev (library 2.0.0-dev, wire protocol 2)`.
+- **The library and the protocol are pinned by full commit SHA** on their
+  `2.0.0-dev` branches (`NMZ_LIBRARY_REF`, `NMZP_REF`; they were the tags
+  `NMZ_LIBRARY_TAG`, `NMZP_TAG`), fetched with history since a SHA cannot
+  be fetched shallowly. CI builds neuromz-server at a pinned commit for the
+  remote section, and its extra library job follows the library's
+  `2.0.0-dev` instead of `master`.
+- `-DNMZ_USE_INSTALLED=ON` accepts any 2.x library and checks the features
+  the program uses (`NMZ_HAVE_*`), with a clear message if one is missing
+  (C5).
+- **`docs/DESIGN.md`**: the decisions every NeuroMZ repository shares
+  (C1–C4), and C5.
+- `generate --new-only` on a model without its training items no longer
+  names a withdrawn version ("written by an older NeuroMZ").
+- **Development on the branch `2.0.0-dev`**, the default branch; CI runs on
+  pushes to it and to `master` and on pull requests.
+- **No releases and no version tags** until the owner says the project is
+  ready (C1–C4).
+
+### 2.3.0 — development snapshot, 2026-11-27 (withdrawn)
 
 Builds against library v2.2.0 (unchanged) and protocol v2.0.0.
 
-### Changed
+#### Changed
 - **The remote mode speaks the NeuroMZ protocol 2** (neuromz-protocol
   2.0.0, neuromz-server 0.2.0): one TCP connection, frames and MessagePack
   payloads, the token proved by an HMAC-SHA256 challenge in the handshake
@@ -29,9 +59,9 @@ Builds against library v2.2.0 (unchanged) and protocol v2.0.0.
 - The smoke test's remote section runs against neuromz-server 0.2.0 (the
   same 31 checks).
 
-## [2.2.0] — 2026-11-27
+### 2.2.0 — development snapshot, 2026-11-27 (withdrawn)
 
-### Added
+#### Added
 - **Remote mode**: the same commands against a
   [neuromz-server](https://github.com/mzprog/neuromz-server) over the
   [NeuroMZ protocol](https://github.com/mzprog/neuromz-protocol) 1.0.0.
@@ -57,7 +87,7 @@ Builds against library v2.2.0 (unchanged) and protocol v2.0.0.
 - CI builds neuromz-server at its release tag and runs the remote section
   on Linux and Windows.
 
-### Changed
+#### Changed
 - `new` builds through the library's `nmz_model_new`: the layer grammar,
   the presets and the explanations moved into the library, so a server
   builds the same models. The output is byte for byte what it was (43
@@ -67,13 +97,13 @@ Builds against library v2.2.0 (unchanged) and protocol v2.0.0.
 - Pins library v2.2.0 and fetches neuromz-protocol v1.0.0 (`NMZP_TAG`,
   `NMZP_LOCAL_PATH`).
 
-### Unchanged
+#### Unchanged
 - Local mode: every command, message and file (the smoke test's local
   checks pass as before).
 
-## [2.1.0] — 2026-11-27
+### 2.1.0 — development snapshot, 2026-11-27 (withdrawn)
 
-### Added
+#### Added
 - Training on an NVIDIA GPU with library v2.1.0: `-DNMZ_CUDA=ON` builds
   the library's CUDA backend; `--device auto|cpu|cuda` (one-shot or for the
   shell; `auto`, the default, takes a usable GPU, else the CPU), `set
@@ -89,23 +119,23 @@ Builds against library v2.2.0 (unchanged) and protocol v2.0.0.
   checks and traces on the GPU and run out of GPU memory on purpose.
 - CI: a Linux build with CUDA (no GPU on the runner: the fallback to the CPU).
 
-### Changed
+#### Changed
 - Pins library v2.1.0.
 
-## [2.0.1] — 2026-11-27
+### 2.0.1 — development snapshot, 2026-11-27 (withdrawn)
 
-### Fixed
+#### Fixed
 - Pins library v2.0.1, whose Windows data scripts work in Windows
   PowerShell 5.1 (in 2.0.0, `--target data-text` stopped with a checksum
   error there; the CLI's data targets run the library's scripts).
 
-## [2.0.0] — 2026-11-27
+### 2.0.0 — development snapshot, 2026-11-27 (withdrawn)
 
 First release as its own repository. The program was developed in the
 library's repository through phases 1–5; that history is kept here
 (`git log`), with `cli/` renamed to `src/`.
 
-### The program (phases 1–5)
+#### The program (phases 1–5)
 - `new` with a beginner path (layer sizes; every default explained) and an
   advanced path (one argument per layer, every training option); presets
   `mnist-cnn`, `mnist-mlp`, `names`, `char-rnn`, `names-lstm`, `char-lstm`,
@@ -122,7 +152,7 @@ library's repository through phases 1–5; that history is kept here
 - English and Arabic text: UTF-8 everywhere, right-to-left labels kept
   aligned, `--ascii` fallback, Arabic normalisation options.
 
-### Added in 2.0.0
+#### Added in 2.0.0
 - Builds with CMake on Linux, macOS and natively on Windows (MSVC); the
   library is fetched at its release tag, or taken from `NMZ_LOCAL_PATH` or
   an installed package.
@@ -135,7 +165,7 @@ library's repository through phases 1–5; that history is kept here
   attention` without a text use an excerpt of that file.
 - CI on GitHub Actions: GCC, Clang (also ASan + UBSan), MSVC, Apple Clang.
 
-### Fixed in 2.0.0
+#### Fixed in 2.0.0
 - The training header printed SGD's settings after Adam's ("…eps 1e-08)sgd
   lr 0.001, momentum 0.9"); it now prints only the active optimizer.
 - The epoch lines did not say which set their accuracy was measured on (the
@@ -149,7 +179,7 @@ library's repository through phases 1–5; that history is kept here
 - `--optimizer adamw` chosen by hand kept SGD's learning rate (0.5) and no
   weight decay; it now gets 0.001 and 0.01.
 
-### Changed in 2.0.0
+#### Changed in 2.0.0
 - Weight-update tables in `trace` / `step` show a summary line per matrix
   (count, mean |Δ|, max |Δ|) and the 8 largest updates; `--full` shows all.
 - Preset descriptions quote measured epoch times (the MNIST CNN preset still
@@ -157,9 +187,3 @@ library's repository through phases 1–5; that history is kept here
 - Data downloads are `--target data` / `--target data-text` (the library's
   scripts: shell on Unix-like systems, PowerShell on Windows, the same
   checksums).
-
-[2.3.0]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.3.0
-[2.2.0]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.2.0
-[2.1.0]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.1.0
-[2.0.1]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.0.1
-[2.0.0]: https://github.com/mzprog/neuromz-cli/releases/tag/v2.0.0

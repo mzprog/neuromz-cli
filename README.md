@@ -25,13 +25,15 @@ LSTM and GRU gates, and attention.
   NeuroMZ protocol 2 (profiles in `client.conf`, `--profile`, training
   progress pushed by the server) — train on a GPU machine from a laptop
 
+NeuroMZ is in active development, with no releases yet (the version is
+`2.0.0-dev`; development happens on the `2.0.0-dev` branch).
+
 The library — the C API, its design, its tests — is
-[mzprog/neuromz](https://github.com/mzprog/neuromz) ([design and decisions](https://github.com/mzprog/neuromz/blob/master/docs/DESIGN.md));
+[mzprog/neuromz](https://github.com/mzprog/neuromz) ([design and decisions](https://github.com/mzprog/neuromz/blob/2.0.0-dev/docs/DESIGN.md);
+the decisions every repository shares are also in [`docs/DESIGN.md`](docs/DESIGN.md));
 this repository is the program, its smoke test, the small example datasets
-and the benchmarks behind the results below. CLI v2.3.0 builds against
-library v2.2.0: until 2.2 the two shared their version numbers; 2.3 is the
-program's own step (its remote mode speaks protocol 2), and `neuromz
---version` names both. The other repositories:
+and the benchmarks behind the results below. `neuromz --version` names the
+program, the library and the wire protocol. The other repositories:
 [neuromz-server](https://github.com/mzprog/neuromz-server) (hosts models
 and runs jobs) and [neuromz-protocol](https://github.com/mzprog/neuromz-protocol)
 (protocol 2, which the remote mode speaks — a binary protocol over TCP,
@@ -42,7 +44,7 @@ no HTTP; the planned PHP client library `neuromz-php` will speak it too).
 ## Build
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # fetches the library (v2.2.0) and the protocol (v2.0.0)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # fetches the library and the protocol (pinned commits)
 cmake --build build                              # build/neuromz (Windows: build\Release\neuromz.exe)
 cmake --build build --target test                # the CLI smoke test (~215 checks; 244 with -DNMZ_SERVER=...)
 cmake --build build --target examples            # trains XOR, XOR+AND and Iris
@@ -56,13 +58,14 @@ Where the library comes from:
 
 | | |
 |---|---|
-| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the tag `NMZ_LIBRARY_TAG` (`v2.2.0`) |
+| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the commit `NMZ_LIBRARY_REF` (a full SHA on its `2.0.0-dev` branch, pinned in `CMakeLists.txt`) |
 | `-DNMZ_LOCAL_PATH=../neuromz` | a local checkout, for working on both at once |
 | `-DNMZ_USE_INSTALLED=ON` | an installed library (`cmake --install` in neuromz): `find_package(neuromz)` |
 
 The remote mode's protocol (`nmzp`) comes from
-[neuromz-protocol](https://github.com/mzprog/neuromz-protocol) at `NMZP_TAG`
-(`v2.0.0`), or a checkout with `-DNMZP_LOCAL_PATH=../neuromz-protocol`;
+[neuromz-protocol](https://github.com/mzprog/neuromz-protocol) at the commit
+`NMZP_REF` (pinned the same way), or a checkout with
+`-DNMZP_LOCAL_PATH=../neuromz-protocol`;
 `-DNMZ_SERVER=PATH/neuromz-server` lets the smoke test start that server
 and run its remote section.
 
@@ -127,8 +130,8 @@ connection per run, the token proved in the handshake (an HMAC-SHA256 over
 fresh nonces — it never crosses the network, and the server proves it
 holds the token's key too), files in chunks with their SHA-256, the
 training progress pushed by the server. There is no TLS yet: beyond a
-trusted network, use an SSH tunnel or a VPN. A server of protocol 1
-(neuromz-server 0.1) is not understood any more — the program says so.
+trusted network, use an SSH tunnel or a VPN. A server of protocol 1 (the
+HTTP server) is not understood any more — the program says so.
 Without a remote profile nothing changes: local mode is exactly what it
 was (same output, same model files).
 
@@ -160,7 +163,7 @@ $ neuromz --profile gpu show device
 Device on server 192.168.1.20:8470 (profile gpu): cuda (the server's default; --device or `set --device` asks for another)
   cpu    ready: host CPU (1 thread)
   cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6143 MiB (5132 free; jobs hold 0.0 MiB, may hold 5132)
-Server: neuromz-server 0.2.0, protocol 2.0, library 2.2.0; you are alice (session c1)
+Server: neuromz-server 2.0.0-dev, protocol 2.0, library 2.0.0-dev; you are alice (session c1)
 
 $ neuromz --profile gpu new --preset mnist-cnn --name digits
 Preset mnist-cnn: small convolutional network for MNIST digits
@@ -1310,7 +1313,7 @@ products; the default). Both pass the same gradient checks and agree to
 | im2col (default) | 5.0 s (2.1× faster; 2.1–2.4× over repeated runs) |
 
 With `-O2` instead of `-O3` im2col was only ~1.1× faster: GCC 12's `-O2` does
-not vectorise the inner loops, so `-O3` is now the default ([DESIGN](https://github.com/mzprog/neuromz/blob/master/docs/DESIGN.md) decision 46).
+not vectorise the inner loops, so `-O3` is now the default ([DESIGN](https://github.com/mzprog/neuromz/blob/2.0.0-dev/docs/DESIGN.md) decision 46).
 
 **Recurrent text models: RNN vs LSTM vs GRU** (`sh examples/benchmark_gated.sh`,
 part of `--target bench`): the same parameter budget for the three
@@ -1543,9 +1546,9 @@ hand-computed values, file formats, ~106 000 checks) are in
 
 CI (GitHub Actions) builds and runs the smoke test with GCC and Clang on
 Linux (also under ASan + UBSan), MSVC on Windows and Apple Clang on macOS,
-against the pinned library release, and builds with CUDA on Linux (no GPU
+against the pinned library commit, and builds with CUDA on Linux (no GPU
 there: the smoke test checks that the CUDA build falls back to the CPU).
-The Linux and Windows jobs also build neuromz-server at its release tag and
+The Linux and Windows jobs also build neuromz-server at its pinned commit and
 run the remote section against it (protocol 2). Benchmarks and dataset downloads are
 not part of CI.
 
