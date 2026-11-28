@@ -18,6 +18,11 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
   uninitialised pointers** and could abort (`free(): invalid pointer`,
   seen with GCC 12) after the error "this model reads BPE tokens": the
   arguments were refused before they were zeroed. They are zeroed first.
+- **The smoke test never reads the user's `client.conf`**: its local
+  checks ran against the default profile, so on a machine whose
+  `client.conf` names a server by default they went to that server. It now
+  sets `NEUROMZ_CLIENT_CONFIG` to a file that does not exist (local mode),
+  and only the remote section uses its own configuration.
 
 ### Versions and branches — 2026-11-28
 

@@ -9,6 +9,10 @@ trap 'rm -rf "$T"' EXIT
 # Git for Windows' bash: a Windows program cannot open /tmp/...; C:/.../Temp
 # works for both bash and the program (also inside script files)
 if command -v cygpath >/dev/null 2>&1; then T=$(cygpath -m "$T"); fi
+# local mode unless a check names a profile: the user's client.conf (its
+# default profile may be a real server) is never read
+NEUROMZ_CLIENT_CONFIG="$T/no-client.conf"
+export NEUROMZ_CLIENT_CONFIG
 export ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}exitcode=99"
 export UBSAN_OPTIONS="${UBSAN_OPTIONS:+$UBSAN_OPTIONS:}exitcode=99"
 fails=0
@@ -416,7 +420,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "event=job" cat "$S/server.log"
     kill "$SRV_PID" 2>/dev/null
     wait "$SRV_PID" 2>/dev/null
-    unset NEUROMZ_CLIENT_CONFIG
+    NEUROMZ_CLIENT_CONFIG="$T/no-client.conf"
 else
     echo "     (no NMZ_SERVER: the remote checks are skipped)"
 fi
