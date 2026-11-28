@@ -1,4 +1,5 @@
-# CI for the neuromz program: builds against the library and the protocol
+# CI for the neuromz program (the badge; testing is local, DESIGN C3):
+# builds against the library and the protocol
 # at the commits CMakeLists.txt pins (FetchContent, NMZ_LIBRARY_REF and
 # NMZP_REF; DESIGN C4) and runs the CLI smoke test on Linux (GCC, Clang,
 # ASan + UBSan), Windows (MSVC; the smoke test in Git's bash) and macOS, and
@@ -31,7 +32,7 @@ permissions:
 
 env:
   # neuromz-server's pinned commit: a full SHA on its 2.0.0-dev (DESIGN C4)
-  NMZ_SERVER_REF: ${{ inputs.server_ref != '' && inputs.server_ref || 'dbbe389a4c7c9f2c2c773bec20dfb8656b0780eb' }}
+  NMZ_SERVER_REF: ${{ inputs.server_ref != '' && inputs.server_ref || '629be3ad9de4b4d79df59ab47a397f2057dacdbd' }}
   # with protocol_ref: the protocol from a checkout, for the program and the server alike
   NMZP_ARG: ${{ inputs.protocol_ref != '' && format('-DNMZP_LOCAL_PATH={0}/protocol', github.workspace) || '' }}
 
@@ -151,7 +152,7 @@ jobs:
           curl -fsSL "$base/redistrib_13.5.0.json" -o redist.json
           mkdir -p "$HOME/cuda"
           for pkg in cuda_nvcc cuda_cudart cuda_crt cccl libnvvm; do
-            rel=$(python3 -c "import json; print(json.load(open('redist.json'))['$pkg']['linux-x86_64']['relative_path'])")
+            rel=$(jq -r --arg p "$pkg" '.[$p]["linux-x86_64"].relative_path' redist.json)
             curl -fsSL "$base/$rel" -o pkg.tar.xz
             tar -xf pkg.tar.xz --strip-components=1 -C "$HOME/cuda"
           done
