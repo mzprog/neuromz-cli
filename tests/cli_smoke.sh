@@ -391,7 +391,9 @@ printf 'predict 1 2\nnew 2 2 1\n"unterminated\nnosuchcmd\n\n   \n# comment only\
 stdin_check 1 "unterminated quote" "$T/s2"     # errors → exit 1, EOF without newline handled
 head -c 300000 /dev/zero | tr '\0' 'a' >"$T/long"
 stdin_check 1 "unknown command" "$T/long"      # one 300 KB token
-head -c 20000 /dev/urandom >"$T/random"
+# without Ctrl-Z bytes: on Windows a Ctrl-Z ends text-mode input, so garbage
+# that starts with one would be an empty script (exit status 0)
+head -c 20000 /dev/urandom | tr -d '\032' >"$T/random"
 check 1 "" sh -c "\"$B\" < \"$T/random\""       # binary garbage
 : >"$T/empty"
 stdin_check 0 "" "$T/empty"                     # immediate EOF

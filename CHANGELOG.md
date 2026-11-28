@@ -36,6 +36,12 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 - **No releases and no version tags** until the owner says the project is
   ready (C1–C4).
 
+### Fixed — 2026-11-28
+
+- The smoke test's random input has no Ctrl-Z bytes: on Windows a Ctrl-Z
+  ends text-mode input, so garbage that began with one (one run in 256)
+  was an empty script and exited with status 0.
+
 ### 2.3.0 — development snapshot, 2026-11-27 (withdrawn)
 
 Builds against library v2.2.0 (unchanged) and protocol v2.0.0.
