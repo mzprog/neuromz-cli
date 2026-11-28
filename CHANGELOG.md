@@ -27,6 +27,8 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
   `NMZ_SANITIZE` the test's environment was replaced (not appended to), so
   `NMZ_SERVER` was lost and the remote checks were skipped in every
   sanitizer build.
+- **Docs: C8**, shared by every repository: before any push,
+  `linux-check.sh` passes on Linux.
 
 ### Versions and branches — 2026-11-28
 
