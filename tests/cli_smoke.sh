@@ -266,6 +266,9 @@ check 1 "temperature must be > 0" "$B" -m "$T/b.nmz" chat --say "Hi" --temperatu
 check 1 "unknown option" "$B" -m "$T/b.nmz" chat --frob
 check 1 "BPE tokenizer" "$B" -m "$T/g.nmz" chat --say "Hi"
 check 0 "byte-level BPE from" "$B" new text embed:16 pos:learned:32 block:heads=2 ln vocab:tied:nobias --tokenizer "$T/b.nmz" -o "$T/b2.nmz"
+check 0 "byte-level BPE tokens as ids" "$B" new text embed:16 pos:learned:32 block:heads=2 ln vocab:tied --tokenizer "$T/b.nmz"
+check 0 "a learned vector per token" "$B" new text embed:16 pos:learned:32 block:heads=2 ln vocab:tied --tokenizer "$T/b.nmz"
+check 0 "no bias, GPT-2" "$B" new text embed:16 pos:learned:32 block:heads=2:gelu_tanh ln vocab:tied:nobias --tokenizer "$T/b.nmz"
 check 1 "not both" "$B" new text embed:16 block vocab:tied --data "$T/dlg.txt" --bpe 300 --tokenizer "$T/b.nmz"
 check 1 "257 .. 1000000" "$B" new text embed:16 block vocab:tied --data "$T/dlg.txt" --bpe 10
 check 1 "trains the tokenizer on --data" "$B" new text embed:16 block vocab:tied --bpe 300

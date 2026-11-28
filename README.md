@@ -389,7 +389,9 @@ neuromz new --preset cifar10-vgg --device cuda -o v.nmz   # 3 VGG stages, 2.2 M 
 The data names are `cifar10` (training set for `train`, test set for
 `test`), `cifar10:train` and `cifar10:test`, read from
 `data/cifar-10-batches-bin/` (or `$NEUROMZ_DATA`). `cifar10-cnn` reaches
-about 60% test accuracy in 10 epochs; `cifar10-vgg` about 80%.
+about 65% test accuracy in 10 epochs; `cifar10-vgg` about 82% after 10 of its 15
+epochs (measured on a GTX 1660 Ti: 30 s per epoch; on the CPU, an OpenMP build shares each
+sample's convolutions among the threads: 4.3x on six cores).
 
 ## Text: a character RNN
 
