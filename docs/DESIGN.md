@@ -7,7 +7,7 @@ numbered with the library's, in
 public form and the split into repositories, 154–157 devices, 161–168 the
 remote mode (over the NeuroMZ protocol since 166, whose records call it
 "protocol 2"; it is protocol 1). The protocol's are in
-[neuromz-protocol/docs/DESIGN.md](https://github.com/mzprog/neuromz-protocol/blob/2.0.0-dev/docs/DESIGN.md),
+[neuromz-protocol/docs/DESIGN.md](https://github.com/mzprog/neuromz-protocol/blob/1.0.0-dev/docs/DESIGN.md),
 the server's in
 [neuromz-server/docs/DESIGN.md](https://github.com/mzprog/neuromz-server/blob/2.0.0-dev/docs/DESIGN.md).
 Decisions here are numbered C1, C2, …; C1–C4 and C6 are shared by every
@@ -112,3 +112,20 @@ C5. **With an installed library, the program checks features, not
     deep in the code. Against a server, the remote mode passes on the
     server's errors as they come (`unknown_operation`, `invalid_argument`,
     …): a feature the server lacks is a clear error, never a crash.
+
+C7. **`chat` is generation in a dialogue format, nothing more.** A chat
+    model here is a text model with a BPE tokenizer fine-tuned on
+    dialogues written as `User: …` / `Assistant: …` lines, conversations
+    separated by `<|endoftext|>` (the experiments' OASST1 format). `chat`
+    writes the history in that format, ends the prompt with `Assistant:`,
+    and generates with the library's stop text `"\nUser:"` and
+    `stop_at_end`, so an answer ends where the model starts the next turn
+    or the conversation. The history is cut from the oldest turn, whole
+    turns only, so that the prompt plus room for the answer
+    (min(--length, a third of the context)) fits the context window: the
+    model never sees half a turn. There is no system prompt and no special
+    chat tokens, because a model fine-tuned here has none; a model trained
+    on another format can still be used with `generate --stop`. `chat` and
+    `import-gpt2` are local only: the protocol has no streaming generation
+    or import operation, and a 500 MB upload is the wrong way to start a
+    conversation.

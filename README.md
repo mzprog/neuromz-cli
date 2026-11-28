@@ -11,8 +11,10 @@ LSTM and GRU gates, and attention.
 
 * a beginner path (give the layer sizes; every default is explained) and an
   advanced path (every layer and training knob is an argument)
-* presets for MNIST, names, Alice in Wonderland and Arabic prose (RNN, LSTM,
-  Transformer), each with a one-line reason per choice
+* presets for MNIST, CIFAR-10, names, Alice in Wonderland and Arabic prose
+  (CNN, RNN, LSTM, Transformer), each with a one-line reason per choice
+* byte-level BPE text models (`new text … --bpe N`), `chat` with a dialogue
+  model, and GPT-2 imported from Hugging Face (`import-gpt2`)
 * `trace` / `step` (one pass, every number), `gradcheck`, `compare` (how much
   gradient survives N steps back, RNN vs LSTM vs GRU vs Transformer),
   `show gates`, `show attention`, `show params`, `generate` with a KV cache
@@ -373,6 +375,21 @@ $ ./build/neuromz -m cnn.nmz show filters
   filter 1, channel 1, row by row:  [ 0.809  0.734  0.212]  [-0.104  0.561  0.170]  [ 0.046 -0.613  0.643]
   ...
 ```
+
+### CIFAR-10: colour images
+
+```sh
+cmake --build build --target data-cifar10    # ~163 MB, checksums verified
+neuromz new --preset cifar10-cnn -o c.nmz    # the mnist-cnn layers on 3x32x32
+neuromz -m c.nmz train cifar10 -o c.nmz      # 50 000 images
+neuromz -m c.nmz test cifar10                # 10 000 test images
+neuromz new --preset cifar10-vgg --device cuda -o v.nmz   # 3 VGG stages, 2.2 M weights
+```
+
+The data names are `cifar10` (training set for `train`, test set for
+`test`), `cifar10:train` and `cifar10:test`, read from
+`data/cifar-10-batches-bin/` (or `$NEUROMZ_DATA`). `cifar10-cnn` reaches
+about 60% test accuracy in 10 epochs; `cifar10-vgg` about 80%.
 
 ## Text: a character RNN
 
@@ -1134,6 +1151,69 @@ of attention are shared among threads, each number is still computed by
 one thread in the same order, so results stay bit-identical (all tests
 pass in both builds). One training epoch of a 113 k-weight model: 16.2 s
 on one thread, 11.2 s on 2 threads; 4 threads (hyper-threads) 14.6 s.
+
+## Tokens instead of characters: BPE, chat and GPT-2
+
+A character model spends its capacity on spelling. A **byte-level BPE
+tokenizer** (GPT-2's scheme; library decision 174) cuts text into frequent
+pieces — `" the"`, `" story"`, `"ing"` — learned from the training text, and
+the model predicts one piece at a time. Every text is encodable, Arabic and
+emoji included: each piece starts as raw bytes.
+
+```sh
+# learn an 8192-token tokenizer from the data, then a 6-block GPT on top of it
+neuromz new text embed:256 pos:learned:256 block:heads=8 block:heads=8 block:heads=8 \
+            block:heads=8 block:heads=8 block:heads=8 ln vocab:tied \
+            --data stories.txt --bpe 8192 --seq-len 256 -o story.nmz
+neuromz -m story.nmz train stories.txt --epochs 2 -o story.nmz
+neuromz -m story.nmz generate --length 120 --end           # stops at <|endoftext|>
+neuromz new text ... --tokenizer story.nmz                 # reuse a model's tokenizer
+neuromz new text ... --tokenizer gpt2/                     # or GPT-2's vocab.json + merges.txt
+```
+
+`show` names the tokenizer; `generate` counts `--length` in tokens,
+`--stop TEXT` ends the output where `TEXT` appears (`\n` for a newline)
+and `--end` at `<|endoftext|>`. `trace`, `step` and `gradcheck` print
+characters, so they stay for character models.
+
+### `chat`
+
+```sh
+neuromz -m dialog.nmz chat                                   # type a turn, Enter; /reset, /quit
+neuromz -m dialog.nmz chat --say "What is a black hole?" --say "How big is it?" --seed 1
+```
+
+The conversation is written in the format the model was fine-tuned on —
+
+```text
+<|endoftext|>User: What is a black hole?
+Assistant: …
+User: How big is it?
+Assistant:
+```
+
+— and each answer stops at the end of its turn: the next `User:`,
+`<|endoftext|>`, or `--length` tokens (default 200). When the history no
+longer fits the context window, the oldest turns are dropped (and you are
+told). Defaults: temperature 0.8, top-k 40 (`--temperature`, `--top-k`,
+`--seed`). `chat` runs in local mode.
+
+### GPT-2
+
+```sh
+# config.json, model.safetensors, vocab.json, merges.txt from openai-community/gpt2
+neuromz import-gpt2 gpt2/ -o gpt2.nmz
+neuromz -m gpt2.nmz generate --prime "The meaning of life is" --length 40 --temperature 0.0001
+neuromz -m gpt2.nmz train dialogs.txt --optimizer adamw --lr 5e-5 --batch 4 --seq-len 256 -o gpt2-chat.nmz
+neuromz -m gpt2-chat.nmz chat
+```
+
+`import-gpt2` reads the safetensors file in C and builds GPT-2's exact
+arithmetic — learned positions, pre-LN blocks with `gelu_tanh`, the tied
+head without bias, GPT-2's own tokenizer (library decision 176): 124 M
+parameters, with logits within 10⁻³ of PyTorch + transformers and the same
+greedy text. The result is an ordinary model: `show`, `generate`, `train`,
+`save`, `chat`.
 
 ## The advanced path
 

@@ -36,6 +36,24 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 - **No releases and no version tags** until the owner says the project is
   ready (C1–C4).
 
+### Tokens, chat, GPT-2, CIFAR-10 — 2026-11-28
+
+- **BPE text models**: `new text … --bpe N` learns a byte-level tokenizer
+  from `--data`, `--tokenizer DIR|FILE.nmz` uses GPT-2's or a model's (the
+  library's decision 174); `show` names it; `generate` counts tokens and
+  takes `--stop TEXT` and `--end`; `--new-only`, `trace`, `step` and
+  `gradcheck` refuse BPE models with a clear message.
+- **`chat`** (C7): a conversation with a dialogue model, `User:` /
+  `Assistant:` turns, stops at the end of a turn, keeps the newest whole
+  turns that fit the context; `--say` for scripted turns, `/reset`, `/quit`.
+- **`import-gpt2 DIR`**: a Hugging Face GPT-2 checkpoint as a NeuroMZ model
+  (library decision 176).
+- **CIFAR-10**: the data names `cifar10`, `cifar10:train`, `cifar10:test`,
+  the presets `cifar10-cnn` and `cifar10-vgg`, `--target data-cifar10`.
+- `chat` and `import-gpt2` are refused in remote mode ("runs locally only").
+- The smoke test covers all of it (a tiny BPE dialogue model built from a
+  generated text).
+
 ### Portability layer, protocol 1, port 6769 — 2026-11-28
 
 - **`--version`** prints `neuromz-cli 2.0.0-dev (library 2.0.0-dev,
