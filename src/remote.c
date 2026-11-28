@@ -1310,7 +1310,7 @@ int cli_remote_run(cli_state *st, int argc, char **argv, int *handled) {
         return 0;
     }
     if (!strcmp(c, "step") || !strcmp(c, "gradcheck") || !strcmp(c, "compare") || !strcmp(c, "reinit") ||
-        !strcmp(c, "set")) {
+        !strcmp(c, "set") || !strcmp(c, "chat")) {
         fprintf(stderr, "error: `%s` runs locally only (this is %s): `save FILE`, then use it with --profile local "
                         "(or a profile with mode = local)\n",
                 c, cli_remote_where(st));

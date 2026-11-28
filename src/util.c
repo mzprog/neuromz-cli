@@ -124,12 +124,13 @@ int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int
                   nmz_dataset **out) {
     nmz_status s;
     *out = NULL;
-    if (st->net && nmz_net_is_sequence(st->net)) { /* text: the model's vocabulary and item mode */
+    if (st->net && nmz_net_is_sequence(st->net)) { /* text: the model's vocabulary (or tokenizer) and item mode */
         nmz_text_opts to = nmz_text_defaults();
         const nmz_vocab *v = nmz_net_vocab(st->net);
-        if (!v) return cli_fail("this sequence model has no vocabulary%s", NULL);
+        to.bpe = nmz_net_tokenizer(st->net);
+        if (!v && !to.bpe) return cli_fail("this sequence model has no vocabulary or tokenizer%s", NULL);
         to.vocab = v;
-        to.items = v->items;
+        to.items = v ? v->items : 0;
         to.seq_len = seq_len > 0 ? seq_len : nmz_net_train_config(st->net)->seq_len > 0 ? nmz_net_train_config(st->net)->seq_len : 64;
         if (nmz_dataset_load_text(out, spec, &to) != NMZ_OK) return cli_lib_fail("cannot read text");
         if ((*out)->invalid_utf8)

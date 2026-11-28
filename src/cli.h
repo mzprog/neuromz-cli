@@ -212,6 +212,8 @@ void print_attn_trace(const nmz_trace_recorder *rec, const nmz_vocab *v, const p
                       int head, const double *grad_e, const nmz_net *net);
 /* cmd_seq.c: commands for sequence models */
 int cmd_compare(cli_state *st, int argc, char **argv);
+/* cmd_chat.c: a conversation with a BPE text model */
+int cmd_chat(cli_state *st, int argc, char **argv);
 int show_gates(cli_state *st, int argc, char **argv);
 int show_attention(cli_state *st, int argc, char **argv);
 int show_params(cli_state *st);

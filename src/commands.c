@@ -257,6 +257,9 @@ static int cmd_show(cli_state *st, int argc, char **argv) {
                    v && v->items ? ", one item per line" : "");
             if (v) printf("  vocabulary   %d characters (`show vocab` lists them)%s\n", v->size,
                           v->normalize ? ", Arabic text normalization on" : "");
+            if (nmz_net_tokenizer(st->net))
+                printf("  tokenizer    byte-level BPE, %d tokens (%d merges)\n", nmz_bpe_size(nmz_net_tokenizer(st->net)),
+                       nmz_bpe_merge_count(nmz_net_tokenizer(st->net)));
         } else {
             print_shape(nmz_net_layer(st->net, 0));
             printf(" (%d value(s) per sample)\n", nmz_net_input_size(st->net));
@@ -424,6 +427,7 @@ static int item_known(const nmz_net *net, const char *data, const char *prime, c
 static int cmd_generate(cli_state *st, int argc, char **argv) {
     nmz_gen_opts g = nmz_gen_defaults();
     const nmz_vocab *v;
+    const nmz_bpe *tk;
     const char *data = NULL;
     long count = 0, n;
     int i, length_set = 0, new_only = 0, made = 0, attempts = 0;
@@ -432,9 +436,15 @@ static int cmd_generate(cli_state *st, int argc, char **argv) {
     char **seen = NULL;
     if (!need_net(st)) return 1;
     v = nmz_net_vocab(st->net);
-    if (!v || !nmz_net_is_sequence(st->net)) return fail("generate needs a text model (see `new --preset names`)%s", NULL);
+    tk = nmz_net_tokenizer(st->net);
+    if ((!v && !tk) || !nmz_net_is_sequence(st->net))
+        return fail("generate needs a text model (see `new --preset names`)%s", NULL);
     for (i = 1; i < argc; i++) {
         const char *a = argv[i], *val;
+        if (!strcmp(a, "--end")) { /* BPE models: stop at <|endoftext|> */
+            g.stop_at_end = 1;
+            continue;
+        }
         if (!strcmp(a, "--new-only")) {
             new_only = 1;
             continue;
@@ -461,6 +471,19 @@ static int cmd_generate(cli_state *st, int argc, char **argv) {
             if (!cli_parse_int(val, 1, 10000, &count)) return fail("--count needs a positive integer, got '%s'", val);
         } else if (!strcmp(a, "--data")) {
             data = val;
+        } else if (!strcmp(a, "--stop")) { /* the output ends where this text appears (escapes: \n) */
+            static char stop[256];
+            size_t k = 0, j;
+            for (j = 0; val[j] && k + 1 < sizeof stop; j++) {
+                if (val[j] == '\\' && val[j + 1] == 'n') {
+                    stop[k++] = '\n';
+                    j++;
+                } else {
+                    stop[k++] = val[j];
+                }
+            }
+            stop[k] = '\0';
+            g.stop = stop;
         } else if (!strcmp(a, "--context")) {
             if (!cli_parse_int(val, 1, 100000, &n)) return fail("--context needs a positive integer, got '%s'", val);
             g.context = (int)n;
@@ -473,10 +496,11 @@ static int cmd_generate(cli_state *st, int argc, char **argv) {
     if (!data && nmz_net_knows_item(st->net, "") < 0 && nmz_net_data_path(st->net) &&
         cli_file_exists(nmz_net_data_path(st->net)))
         data = nmz_net_data_path(st->net);
+    if (new_only && tk) return fail("--new-only is for character models that list items (names)%s", NULL);
     if (new_only && !data && nmz_net_knows_item(st->net, "") < 0)
         return fail("--new-only: this model does not record its training items (written by an older NeuroMZ, or "
                     "not trained on a file); give --data FILE%s", NULL);
-    if (!v->items) { /* running text: one passage per seed, all generated at once */
+    if (!v || !v->items) { /* running text: one passage per seed, all generated at once */
         char **outs;
         if (!count) count = 1;
         if (!length_set) g.length = 300;
@@ -1048,6 +1072,9 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
     const nmz_vocab *v = nmz_net_vocab(st->net);
     int i;
     long n;
+    if (!v && nmz_net_tokenizer(st->net))
+        return fail("trace, step and gradcheck show characters: this model reads BPE tokens (use generate or chat)%s",
+                    NULL);
     memset(a, 0, sizeof *a);
     a->o = *nmz_net_train_config(st->net);
     a->unit = -1;
@@ -1575,7 +1602,7 @@ static const cmd k_cmds[] = {
     {"step", cmd_step_fwd, "step (same arguments as trace) [--lr X] [--optimizer ...]",
      "Like trace, but in training mode and the weight update is applied: one step you can follow."},
     {"generate", cmd_generate,
-     "generate [--prime TEXT] [--length N] [--temperature X] [--top-k K] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache]",
+     "generate [--prime TEXT] [--length N] [--temperature X] [--top-k K] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--stop TEXT] [--end]",
      "Sample text from a character model. Line-per-item models (names) print --count distinct items\n"
      "  (default 10), each ended by the end-of-item token; items that occur in the training data are\n"
      "  marked and --new-only skips them (the model stores its training file's path and a hash of each\n"
@@ -1584,7 +1611,16 @@ static const cmd k_cmds[] = {
      "  likely characters only; the same --seed gives the same text.\n"
      "  Transformers use a KV cache (one new position per step); past the context window the newest half\n"
      "  is kept and re-encoded. --context N uses a smaller window; --no-cache recomputes the whole window\n"
-     "  at every step (same text, slower: the reference the cache is tested against)."},
+     "  at every step (same text, slower: the reference the cache is tested against).\n"
+     "  Models with a BPE tokenizer count --length in tokens; --stop TEXT ends the output where TEXT appears\n"
+     "  (\\n for a newline), --end at <|endoftext|>."},
+    {"chat", cmd_chat, "chat [--say TEXT ...] [--length N] [--temperature X] [--top-k K] [--seed S]",
+     "A conversation with a text model that has a BPE tokenizer (a dialogue fine-tune, or an imported GPT-2):\n"
+     "  each line you type is a turn; the model answers in the format it was trained on\n"
+     "  (\"User: ...\" / \"Assistant: ...\", conversations separated by <|endoftext|>) and stops at the end of\n"
+     "  its turn (the next \"User:\", <|endoftext|>, or --length tokens, default 200). The history keeps the\n"
+     "  newest turns that fit the context window. --say TEXT (repeatable) plays scripted turns instead of\n"
+     "  reading them; /reset starts over, /quit ends. Defaults: temperature 0.8, top-k 40."},
     {"compare", cmd_compare, "compare MODEL.nmz [MODEL.nmz ...] (--text TEXT | --data FILE [--from K] [--chars N]) [--layer N] [--full]",
      "Gradient survival side by side: for each trained text model (e.g. an rnn, an lstm and a gru\n"
      "  trained on the same data), how much of the LAST character's loss gradient reaches the step k\n"

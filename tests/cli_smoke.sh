@@ -251,6 +251,25 @@ else
     echo "skip Arabic text checks (run: cmake --build build --target data-text)"
 fi
 
+# --- byte-level BPE models (library decision 174): generate in tokens, --stop/--end, chat; import-gpt2
+printf 'User: Hi there\nAssistant: Hello! How can I help you today?\n<|endoftext|>User: What is two plus two?\nAssistant: Two plus two is four.\n<|endoftext|>' >"$T/dlg1.txt"
+for i in 1 2 3 4 5 6 7 8; do cat "$T/dlg1.txt"; done >"$T/dlg.txt"
+check 0 "Transformer: context 64 tokens" "$B" new text embed:16 pos:learned:64 block:heads=2 ln vocab:tied --data "$T/dlg.txt" --bpe 300 --seq-len 32 -o "$T/b.nmz"
+check 0 "tokenizer    byte-level BPE" "$B" -m "$T/b.nmz" show
+check 0 "validation" "$B" -m "$T/b.nmz" train "$T/dlg.txt" --epochs 2 -o "$T/b.nmz"
+check 0 "" "$B" -m "$T/b.nmz" generate --length 20 --prime "User: Hi" --stop "\nUser:" --end --seed 1
+check 0 "seed 2" "$B" -m "$T/b.nmz" generate --length 8 --count 2 --seed 1
+check 1 "new-only is for character models" "$B" -m "$T/b.nmz" generate --new-only
+check 1 "reads BPE tokens" "$B" -m "$T/b.nmz" trace --text "Hi"
+check 0 "Assistant: " "$B" -m "$T/b.nmz" chat --say "Hi there" --say "What is two plus two?" --length 12 --seed 1
+check 1 "temperature must be > 0" "$B" -m "$T/b.nmz" chat --say "Hi" --temperature 0
+check 1 "unknown option" "$B" -m "$T/b.nmz" chat --frob
+check 1 "BPE tokenizer" "$B" -m "$T/g.nmz" chat --say "Hi"
+check 0 "byte-level BPE from" "$B" new text embed:16 pos:learned:32 block:heads=2 ln vocab:tied:nobias --tokenizer "$T/b.nmz" -o "$T/b2.nmz"
+check 1 "not both" "$B" new text embed:16 block vocab:tied --data "$T/dlg.txt" --bpe 300 --tokenizer "$T/b.nmz"
+check 1 "257 .. 1000000" "$B" new text embed:16 block vocab:tied --data "$T/dlg.txt" --bpe 10
+check 1 "trains the tokenizer on --data" "$B" new text embed:16 block vocab:tied --bpe 300
+
 # --- CIFAR-10 (only when `cmake --build build --target data-cifar10` has been run)
 check 0 "\[preset\]" "$B" new --preset cifar10-cnn --epochs 1 -o "$T/cf.nmz"
 check 1 "CIFAR-10 not found" env NEUROMZ_DATA="$T" "$B" -m "$T/cf.nmz" train cifar10 --limit 10
@@ -380,6 +399,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4
     check 0 "TRACE computed on server" "$B" --profile srv -m sm-names trace --text "Anna"
     check 1 "runs locally only" "$B" --profile srv -m sm-xor step 1 1 --target 0
+    check 1 "runs locally only" "$B" --profile srv chat --say "Hi"
     check 1 "no model selected" "$B" --profile srv test examples/xor.csv
     check 1 "unauthorized" "$B" --host "127.0.0.1:$PORT" --token wrong-token-0123456789abcdef show device
     check 1 "cannot connect" "$B" --host 127.0.0.1:1 show device
