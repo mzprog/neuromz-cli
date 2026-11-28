@@ -474,8 +474,8 @@ static int cmd_generate(cli_state *st, int argc, char **argv) {
         cli_file_exists(nmz_net_data_path(st->net)))
         data = nmz_net_data_path(st->net);
     if (new_only && !data && nmz_net_knows_item(st->net, "") < 0)
-        return fail("--new-only: this model does not record its training items (trained before v2.0.0, or not on "
-                    "a file); give --data FILE%s", NULL);
+        return fail("--new-only: this model does not record its training items (written by an older NeuroMZ, or "
+                    "not trained on a file); give --data FILE%s", NULL);
     if (!v->items) { /* running text: one passage per seed, all generated at once */
         char **outs;
         if (!count) count = 1;

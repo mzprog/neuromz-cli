@@ -93,7 +93,7 @@ void cli_replace_net(cli_state *st, nmz_net *net, const char *path) {
 
 void cli_print_train_config(const nmz_train_opts *o) {
     char line[600];
-    nmz_train_describe(o, line, sizeof line); /* the library's wording (2.2.0) */
+    nmz_train_describe(o, line, sizeof line); /* the library's wording */
     printf("%s\n", line);
 }
 

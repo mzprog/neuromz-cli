@@ -36,7 +36,7 @@ stdin_check() { # stdin_check WANT_RC PATTERN INPUT-FILE
 
 # --- basics
 check 0 "Commands" "$B" --help
-check 0 "neuromz 2" "$B" --version
+check 0 "^neuromz-cli 2\.[0-9]*\.[0-9]*[^ ]* (library 2\..*, wire protocol 2)" "$B" --version
 check 0 "trace (X1" "$B" help trace
 check 1 "unknown command" "$B" frobnicate
 
@@ -153,7 +153,7 @@ check 0 "longest memory" "$B" -m "$T/nl.nmz" show gates --text "AnnaMaria"
 # a file with Windows line endings (CRLF) reads like the LF original
 sed 's/$/\r/' examples/names_en.txt >"$T/names_crlf.txt"
 check 0 "mean forget gate f per cell" "$B" -m "$T/nl.nmz" show gates --data "$T/names_crlf.txt" --chars 500
-# v2.0.0: the model remembers its training data (decision 111)
+# the model remembers its training data (decision 111)
 check 0 "of the training data" "$B" -m "$T/nl.nmz" show gates
 check 0 " 3\. " "$B" -m "$T/nl.nmz" generate --count 3 --new-only
 check 0 "the 8 largest" "$B" -m "$T/nl.nmz" trace --text "Anna"

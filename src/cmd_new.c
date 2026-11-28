@@ -2,7 +2,7 @@
  * or from a preset, and explain every choice in one line.
  *
  * The grammar, the presets and the explanations live in the library
- * (nmz_model_new, since library 2.2.0), so the program and neuromz-server
+ * (nmz_model_new), so the program and neuromz-server
  * build the same model in the same words; this file adds what belongs to
  * the program: --device, the device line, and the note about -o. The
  * grammar is listed in `help new` and in the library's DESIGN §8. */
