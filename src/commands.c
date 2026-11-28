@@ -1072,10 +1072,10 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
     const nmz_vocab *v = nmz_net_vocab(st->net);
     int i;
     long n;
+    memset(a, 0, sizeof *a); /* first: the callers free a->ids and a->tgt even when this fails */
     if (!v && nmz_net_tokenizer(st->net))
         return fail("trace, step and gradcheck show characters: this model reads BPE tokens (use generate or chat)%s",
                     NULL);
-    memset(a, 0, sizeof *a);
     a->o = *nmz_net_train_config(st->net);
     a->unit = -1;
     a->layer = -1;

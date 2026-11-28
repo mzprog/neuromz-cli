@@ -12,6 +12,13 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### GCC 12 and Clang warnings, linux-check.sh — 2026-11-28
+
+- **Fixed: `trace`, `step` and `gradcheck` on a BPE model freed
+  uninitialised pointers** and could abort (`free(): invalid pointer`,
+  seen with GCC 12) after the error "this model reads BPE tokens": the
+  arguments were refused before they were zeroed. They are zeroed first.
+
 ### Versions and branches — 2026-11-28
 
 - **Version `2.0.0-dev`** (CMake's `project(VERSION)` 2.0.0 with the full
