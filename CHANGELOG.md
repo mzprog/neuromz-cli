@@ -36,6 +36,19 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 - **No releases and no version tags** until the owner says the project is
   ready (C1–C4).
 
+### Portability layer, protocol 1, port 6769 — 2026-11-28
+
+- **`--version`** prints `neuromz-cli 2.0.0-dev (library 2.0.0-dev,
+  protocol 1.0.0-dev)`: the protocol library's version.
+- client.conf's default place moved from `remote.c` into `platform.c`, the
+  portability layer (C6).
+- The remote mode's default port is 6769 (the protocol's); the messages
+  and `help` no longer mention HTTP or "protocol 2" (the binary protocol is
+  protocol 1); `help` no longer calls the remote mode "plain HTTP".
+- The library, the protocol and (in CI) the server are pinned at their new
+  commits; the shared decisions in their new words (C1–C4, C6). The CI file
+  (kept for the badge) reads NVIDIA's index with `jq` instead of Python.
+
 ### Fixed — 2026-11-28
 
 - The smoke test's random input has no Ctrl-Z bytes: on Windows a Ctrl-Z

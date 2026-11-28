@@ -22,7 +22,7 @@ LSTM and GRU gates, and attention.
   `show device`): every model type and every view — traces included
 * a remote mode: the same commands against a
   [neuromz-server](https://github.com/mzprog/neuromz-server) over the
-  NeuroMZ protocol 2 (profiles in `client.conf`, `--profile`, training
+  NeuroMZ protocol (profiles in `client.conf`, `--profile`, training
   progress pushed by the server) — train on a GPU machine from a laptop
 
 NeuroMZ is in active development, with no releases yet (the version is
@@ -33,11 +33,12 @@ The library — the C API, its design, its tests — is
 the decisions every repository shares are also in [`docs/DESIGN.md`](docs/DESIGN.md));
 this repository is the program, its smoke test, the small example datasets
 and the benchmarks behind the results below. `neuromz --version` names the
-program, the library and the wire protocol. The other repositories:
+program, the library and the protocol. The other repositories:
 [neuromz-server](https://github.com/mzprog/neuromz-server) (hosts models
 and runs jobs) and [neuromz-protocol](https://github.com/mzprog/neuromz-protocol)
-(protocol 2, which the remote mode speaks — a binary protocol over TCP,
-no HTTP; the planned PHP client library `neuromz-php` will speak it too).
+(the NeuroMZ protocol, protocol 1, which the remote mode speaks — a binary
+protocol over TCP; the planned PHP client library `neuromz-php` will speak
+it too).
 
 ---
 
@@ -125,13 +126,13 @@ costs a launch that their arithmetic does not repay), and `train` says so.
 The same commands, computed by a
 [neuromz-server](https://github.com/mzprog/neuromz-server) — say a desktop
 with a GPU — while you type on a laptop. The program talks to it over the
-[NeuroMZ protocol 2](https://github.com/mzprog/neuromz-protocol): one TCP
+[NeuroMZ protocol](https://github.com/mzprog/neuromz-protocol): one TCP
 connection per run, the token proved in the handshake (an HMAC-SHA256 over
 fresh nonces — it never crosses the network, and the server proves it
 holds the token's key too), files in chunks with their SHA-256, the
 training progress pushed by the server. There is no TLS yet: beyond a
-trusted network, use an SSH tunnel or a VPN. A server of protocol 1 (the
-HTTP server) is not understood any more — the program says so.
+trusted network, use an SSH tunnel or a VPN. The default port is 6769
+(N-R-M-Z on a phone keypad).
 Without a remote profile nothing changes: local mode is exactly what it
 was (same output, same model files).
 
@@ -143,8 +144,8 @@ named by `NEUROMZ_CLIENT_CONFIG`:
 default = gpu              ; the profile used when no --profile is given (else: local)
 
 [gpu]
-host = 192.168.1.20        ; or host = 192.168.1.20:8470 (not a URL)
-port = 8470
+host = 192.168.1.20        ; or host = 192.168.1.20:6769 (not a URL)
+port = 6769
 token = nmz_3f6c...        ; from the server's admin: neuromz-server --new-token NAME train
 save = server              ; where trained models go: server (its store) or client (download them)
 
@@ -160,29 +161,29 @@ the path could pose as it); without a token it uses such a server as
 
 ```
 $ neuromz --profile gpu show device
-Device on server 192.168.1.20:8470 (profile gpu): cuda (the server's default; --device or `set --device` asks for another)
+Device on server 192.168.1.20:6769 (profile gpu): cuda (the server's default; --device or `set --device` asks for another)
   cpu    ready: host CPU (1 thread)
   cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6143 MiB (5132 free; jobs hold 0.0 MiB, may hold 5132)
-Server: neuromz-server 2.0.0-dev, protocol 2.0, library 2.0.0-dev; you are alice (session c1)
+Server: neuromz-server 2.0.0-dev, protocol 1.0, library 2.0.0-dev; you are alice (session c1)
 
 $ neuromz --profile gpu new --preset mnist-cnn --name digits
 Preset mnist-cnn: small convolutional network for MNIST digits
   ...                                        (the same explanation as a local `new`)
 Created a network with 27562 parameters.
-(built on server 192.168.1.20:8470 (profile gpu) as model digits, kept in the server's model store)
+(built on server 192.168.1.20:6769 (profile gpu) as model digits, kept in the server's model store)
 
 $ neuromz --profile gpu -m digits train mnist --epochs 1
-Using model digits on server 192.168.1.20:8470 (profile gpu) (27562 parameters, version 1).
-(uploaded data/train-labels-idx1-ubyte, 58.6 KiB, to server 192.168.1.20:8470 (profile gpu) as dataset train-labels-idx1-ubyte-65a50cbbf4)
-(uploaded data/train-images-idx3-ubyte, 45937.5 KiB, to server 192.168.1.20:8470 (profile gpu) as dataset train-images-idx3-ubyte-ba891046e6)
-Training model digits on server 192.168.1.20:8470 (profile gpu): job j1, dataset train-images-idx3-ubyte-ba891046e6
+Using model digits on server 192.168.1.20:6769 (profile gpu) (27562 parameters, version 1).
+(uploaded data/train-labels-idx1-ubyte, 58.6 KiB, to server 192.168.1.20:6769 (profile gpu) as dataset train-labels-idx1-ubyte-65a50cbbf4)
+(uploaded data/train-images-idx3-ubyte, 45937.5 KiB, to server 192.168.1.20:6769 (profile gpu) as dataset train-images-idx3-ubyte-ba891046e6)
+Training model digits on server 192.168.1.20:6769 (profile gpu): job j1, dataset train-images-idx3-ubyte-ba891046e6
   running on device cuda: adam lr 0.001 (beta1 0.9, beta2 0.999, eps 1e-08), cosine schedule to 0, batch 32, max epochs 1, target loss 0, shuffle on
   epoch      1   loss 0.061828   (ppl   1.06)  train accuracy  98.1%   lr 0.001       2.9s
-Finished 1 epoch(s): loss 0.0618284, accuracy  98.1% on the training set, 2.9s (on server 192.168.1.20:8470 (profile gpu))
+Finished 1 epoch(s): loss 0.0618284, accuracy  98.1% on the training set, 2.9s (on server 192.168.1.20:6769 (profile gpu))
   GPU memory: 192 MiB at most (on the server)
 
 $ neuromz --profile gpu -m digits test mnist:test
-Tested on mnist:test: 10000 samples (on server 192.168.1.20:8470 (profile gpu), device cuda)
+Tested on mnist:test: 10000 samples (on server 192.168.1.20:6769 (profile gpu), device cuda)
   loss 0.0666078   accuracy  97.8%
   ...
 $ neuromz --profile gpu -m digits save digits.nmz       # download: the same file on every device
@@ -207,7 +208,7 @@ them — once: datasets are named after the file and its SHA-256, so a file
 the server already has is not sent again. `--device` asks the server for a
 device; `save = client` in the profile keeps trained models out of the
 server's store (download them with `save FILE`). In the shell the prompt
-names the server and the model (`neuromz@192.168.1.20:8470[digits]>`).
+names the server and the model (`neuromz@192.168.1.20:6769[digits]>`).
 
 ## The beginner path
 
@@ -1549,7 +1550,8 @@ Linux (also under ASan + UBSan), MSVC on Windows and Apple Clang on macOS,
 against the pinned library commit, and builds with CUDA on Linux (no GPU
 there: the smoke test checks that the CUDA build falls back to the CPU).
 The Linux and Windows jobs also build neuromz-server at its pinned commit and
-run the remote section against it (protocol 2). Benchmarks and dataset downloads are
+run the remote section against it. Testing is local (DESIGN C3); CI is kept for
+the badge. Benchmarks and dataset downloads are
 not part of CI.
 
 ## Layout
