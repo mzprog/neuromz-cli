@@ -148,7 +148,7 @@ if(NMZ_SH)
     set_property(TEST cli_smoke APPEND PROPERTY ENVIRONMENT "NMZ_SERVER=${NMZ_SERVER}")
   endif()
   if(NMZ_SANITIZE)
-    set_property(TEST cli_smoke PROPERTY ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1" "UBSAN_OPTIONS=print_stacktrace=1")
+    set_property(TEST cli_smoke APPEND PROPERTY ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1" "UBSAN_OPTIONS=print_stacktrace=1")
   endif()
 endif()
 

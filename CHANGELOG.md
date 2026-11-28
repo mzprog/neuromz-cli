@@ -23,6 +23,10 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
   `client.conf` names a server by default they went to that server. It now
   sets `NEUROMZ_CLIENT_CONFIG` to a file that does not exist (local mode),
   and only the remote section uses its own configuration.
+- **The smoke test's remote section runs under the sanitizers too**: with
+  `NMZ_SANITIZE` the test's environment was replaced (not appended to), so
+  `NMZ_SERVER` was lost and the remote checks were skipped in every
+  sanitizer build.
 
 ### Versions and branches — 2026-11-28
 
