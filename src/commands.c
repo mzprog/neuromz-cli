@@ -1630,7 +1630,7 @@ void cli_print_help(const char *topic) {
            "  --device auto|cpu|cuda  where networks compute (auto: the GPU when this build has CUDA and one\n"
            "           is usable, else the CPU; `show device` says which and why)\n"
            "  --profile NAME  use a profile of client.conf (a neuromz-server, or mode = local)\n"
-           "  --host HOST[:PORT] --token TOKEN   a neuromz-server without a profile (plain HTTP)\n"
+           "  --host HOST[:PORT] --token TOKEN   a neuromz-server without a profile\n"
            "  Remote mode: new, load FILE (upload), save FILE (download), train, test, predict, generate,\n"
            "  trace and show run against the server; local data files are uploaded when needed.\n"
            "Without a command, neuromz starts an interactive shell. `help COMMAND` for details.\n");

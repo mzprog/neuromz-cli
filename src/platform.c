@@ -169,3 +169,17 @@ char *cli_abspath(const char *path) {
     return cli_strdup(path);
 #endif
 }
+
+/* client.conf's place when NEUROMZ_CLIENT_CONFIG is not set:
+ * %APPDATA%\NeuroMZ\client.conf, $XDG_CONFIG_HOME/neuromz/client.conf or
+ * ~/.config/neuromz/client.conf */
+void cli_client_config_path(char *out, size_t n) {
+#if defined(_WIN32)
+    const char *appdata = getenv("APPDATA");
+    snprintf(out, n, "%s\\NeuroMZ\\client.conf", appdata ? appdata : ".");
+#else
+    const char *xdg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+    if (xdg && *xdg) snprintf(out, n, "%s/neuromz/client.conf", xdg);
+    else snprintf(out, n, "%s/.config/neuromz/client.conf", home ? home : ".");
+#endif
+}

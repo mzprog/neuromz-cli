@@ -89,6 +89,8 @@ const char *cli_char_label(uint32_t cp, char *buf, size_t n);
 double cli_now(void);       /* seconds, monotonic where available */
 int cli_stdout_is_tty(void);
 int cli_stdin_is_tty(void);
+/* client.conf's default place (%APPDATA%, $XDG_CONFIG_HOME or ~/.config) */
+void cli_client_config_path(char *out, size_t n);
 int cli_term_width(void);   /* columns of the terminal (80 if unknown) */
 /* Windows: UTF-8 console output and UTF-8 argv; elsewhere nothing */
 void cli_console_init(int *argc, char ***argv);

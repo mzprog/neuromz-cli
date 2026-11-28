@@ -19,15 +19,15 @@ cmake_minimum_required(VERSION 3.21)
 project(neuromz_cli VERSION 2.0.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
 
 # The program's version string: CMake's VERSION holds numbers only, so the
-# whole string (2.0.0-dev until the first release, DESIGN C1-C2) is here; the
+# whole string (2.0.0-dev until the first release, DESIGN C2) is here; the
 # program gets it as NMZ_CLI_VERSION. MINOR and PATCH are the program's own.
 set(NMZ_CLI_VERSION_STRING "2.0.0-dev")
 if(NOT NMZ_CLI_VERSION_STRING MATCHES "^${PROJECT_VERSION}(-|$)")
   message(FATAL_ERROR "NMZ_CLI_VERSION_STRING (${NMZ_CLI_VERSION_STRING}) does not match VERSION ${PROJECT_VERSION}")
 endif()
 
-set(NMZ_LIBRARY_REF "1eb116df27debea593f7cb74e59eb21d18451a18" CACHE STRING
-    "Commit of the NeuroMZ library fetched from GitHub (a full SHA on 2.0.0-dev; a branch or tag to try one)")
+set(NMZ_LIBRARY_REF "8eeca1ea7432357d8b9e68330a29b4750ff2df61" CACHE STRING
+    "Commit of the NeuroMZ library fetched from GitHub (a full SHA on its 2.0.0-dev; a branch or tag to try one)")
 set(NMZ_LIBRARY_REPO "https://github.com/mzprog/neuromz.git" CACHE STRING "Git URL of the NeuroMZ library")
 set(NMZ_LOCAL_PATH "" CACHE PATH "Use a local checkout of the library instead of fetching it (e.g. ../neuromz)")
 option(NMZ_USE_INSTALLED "Use an installed NeuroMZ (find_package) instead of fetching it" OFF)
@@ -35,8 +35,8 @@ option(NMZ_CLI_WERROR "Treat compiler warnings in the CLI as errors" ON)
 option(NMZ_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(NMZ_OPENMP "Multi-threaded matrix products and attention heads in the library (OpenMP)" OFF)
 option(NMZ_CUDA "Build the library's CUDA backend: --device cuda trains on an NVIDIA GPU" OFF)
-set(NMZP_REF "ddd45387d4ae284274dd3be710c005c2addd45ee" CACHE STRING
-    "Commit of neuromz-protocol fetched from GitHub (a full SHA on 2.0.0-dev; a branch or tag to try one)")
+set(NMZP_REF "71f30d1abf28d0efb59188b03ed183ee245cbee5" CACHE STRING
+    "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 1.0.0-dev; a branch or tag to try one)")
 set(NMZP_REPO "https://github.com/mzprog/neuromz-protocol.git" CACHE STRING "Git URL of neuromz-protocol")
 set(NMZP_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-protocol instead (e.g. ../neuromz-protocol)")
 set(NMZ_SERVER "" CACHE FILEPATH "A neuromz-server program for the smoke test's remote section (else skipped)")
@@ -101,7 +101,7 @@ else()
   set(NMZ_LIB_SOURCE_DIR "${neuromz_SOURCE_DIR}")
 endif()
 
-# the remote mode's protocol 2 (frames, MessagePack, the handshake): neuromz-protocol's nmzp
+# the remote mode's protocol (frames, MessagePack, the handshake): neuromz-protocol's nmzp
 if(NMZP_LOCAL_PATH)
   get_filename_component(_proto "${NMZP_LOCAL_PATH}" ABSOLUTE BASE_DIR "${PROJECT_SOURCE_DIR}")
   message(STATUS "NeuroMZ protocol: local checkout ${_proto}")
@@ -121,7 +121,7 @@ add_executable(neuromz_cli
 set_target_properties(neuromz_cli PROPERTIES OUTPUT_NAME neuromz C_STANDARD 11 C_STANDARD_REQUIRED ON
                                              C_EXTENSIONS OFF)
 target_link_libraries(neuromz_cli PRIVATE neuromz::neuromz nmzp::nmzp cli_flags)
-# the program's version (`neuromz --version` adds the library's and the wire protocol's)
+# the program's version (`neuromz --version` adds the library's and the protocol's)
 target_compile_definitions(neuromz_cli PRIVATE NMZ_CLI_VERSION="${NMZ_CLI_VERSION_STRING}")
 if(WIN32)
   target_link_libraries(neuromz_cli PRIVATE shell32) # CommandLineToArgvW (UTF-8 argv)
@@ -138,7 +138,7 @@ add_test(NAME build COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} "$<$<BO
 set_tests_properties(build PROPERTIES FIXTURES_SETUP built)
 add_test(NAME version COMMAND neuromz_cli --version)
 set_tests_properties(version PROPERTIES FIXTURES_REQUIRED built PASS_REGULAR_EXPRESSION
-                     "^neuromz-cli 2\\.[0-9]+\\.[0-9]+[^ ]* \\(library 2\\.[^ ]+, wire protocol [0-9]+\\)")
+                     "^neuromz-cli 2\\.[0-9]+\\.[0-9]+[^ ]* \\(library 2\\.[^ ]+, protocol 1\\.[^ ]+\\)")
 if(NMZ_SH)
   add_test(NAME cli_smoke COMMAND ${NMZ_SH} tests/cli_smoke.sh $<TARGET_FILE:neuromz_cli>
            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})

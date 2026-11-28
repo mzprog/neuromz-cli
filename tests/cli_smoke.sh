@@ -36,7 +36,7 @@ stdin_check() { # stdin_check WANT_RC PATTERN INPUT-FILE
 
 # --- basics
 check 0 "Commands" "$B" --help
-check 0 "^neuromz-cli 2\.[0-9]*\.[0-9]*[^ ]* (library 2\..*, wire protocol 2)" "$B" --version
+check 0 "^neuromz-cli 2\.[0-9]*\.[0-9]*[^ ]* (library 2\..*, protocol 1\..*)" "$B" --version
 check 0 "trace (X1" "$B" help trace
 check 1 "unknown command" "$B" frobnicate
 

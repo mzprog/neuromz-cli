@@ -9,7 +9,7 @@
  *     mode = local
  *     [gpu]
  *     host = 192.168.1.20      # host[:port] (not a URL)
- *     port = 8470
+ *     port = 6769
  *     token = nmz_...
  *     save = server            # or client
  *
@@ -19,7 +19,7 @@
  * `trace` compute on the server; a local data file is uploaded once (named
  * by its SHA-256, so the same file is never sent twice). `show` downloads
  * the model and shows it with the program's own views. Every command says
- * which server it used. Protocol 2 (PROTOCOL.md): one connection, the token
+ * which server it used. The NeuroMZ protocol (PROTOCOL.md): one connection, the token
  * proved in the handshake and never sent, files in chunks with their
  * SHA-256, the training progress pushed by the server; no TLS yet (an SSH
  * tunnel or a VPN beyond a trusted network). */
@@ -36,22 +36,8 @@
 
 static void config_path(char *out, size_t n) {
     const char *env = getenv("NEUROMZ_CLIENT_CONFIG");
-#if defined(_WIN32)
-    const char *appdata = getenv("APPDATA");
-#endif
-    if (env && *env) {
-        snprintf(out, n, "%s", env);
-        return;
-    }
-#if defined(_WIN32)
-    snprintf(out, n, "%s\\NeuroMZ\\client.conf", appdata ? appdata : ".");
-#else
-    {
-        const char *xdg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
-        if (xdg && *xdg) snprintf(out, n, "%s/neuromz/client.conf", xdg);
-        else snprintf(out, n, "%s/.config/neuromz/client.conf", home ? home : ".");
-    }
-#endif
+    if (env && *env) snprintf(out, n, "%s", env);
+    else cli_client_config_path(out, n); /* the platform's place (platform.c) */
 }
 
 static char *trim(char *s) {
@@ -126,7 +112,7 @@ static int read_profile(const char *want, cli_remote *r, int *is_local) {
                 *is_local = !strcmp(v, "local");
             } else if (!strcmp(k, "host")) {
                 if (nmzp_parse_hostport(v, r->host, sizeof r->host, &r->port)) {
-                    fprintf(stderr, "error: %s:%d: host is HOST or HOST:PORT, not a URL (http:// was protocol 1)\n",
+                    fprintf(stderr, "error: %s:%d: host is HOST or HOST:PORT, not a URL (the server does not speak HTTP)\n",
                             path, line_no);
                     fclose(f);
                     return -1;
