@@ -2,6 +2,7 @@
  * command validates its input and works (or fails with a message) whether
  * or not a network is loaded. */
 #include "cli.h"
+#include "remote.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -1687,8 +1688,16 @@ void cli_print_help(const char *topic) {
            "           is usable, else the CPU; `show device` says which and why)\n"
            "  --profile NAME  use a profile of client.conf (a neuromz-server, or mode = local)\n"
            "  --host HOST[:PORT] --token TOKEN   a neuromz-server without a profile\n"
+           "  --user NAME  a password login (the password: password_command or password_env of the profile,\n"
+           "           $NEUROMZ_PASSWORD, or asked; never in client.conf)   --project NAME  the project to act in\n"
            "  Remote mode: new, load FILE (upload), save FILE (download), train, test, predict, generate,\n"
            "  trace and show run against the server; local data files are uploaded when needed.\n"
+           "  The server's own commands:\n"
+           "    show server | show progress-status        jobs list|show|cancel|retry      models|datasets list|delete\n"
+           "    project create|list|show|delete|use       grant USER ROLE | revoke USER    (roles reader trainer owner)\n"
+           "    user create|list|show|delete|passwd       token create|list|delete\n"
+           "    quota show|set   retention show|set   settings show|set   (--user U | --project P | --system)\n"
+           "  Every command names the server, the user and the project it acted on.\n"
            "Without a command, neuromz starts an interactive shell. `help COMMAND` for details.\n");
 }
 
@@ -1714,6 +1723,9 @@ int cli_run(cli_state *st, int argc, char **argv) {
     if (argc < 1) return 0;
     if (st->remote.active) { /* the same commands on the server (remote.c) */
         int handled = 0, r = cli_remote_run(st, argc, argv, &handled);
+        if (handled) return r;
+    } else { /* the server's own commands (users, projects, jobs, ...) need a server */
+        int handled = 0, r = cmd_server_local(st, argc, argv, &handled);
         if (handled) return r;
     }
     for (i = 0; i < sizeof k_cmds / sizeof k_cmds[0]; i++)

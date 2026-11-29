@@ -22,6 +22,12 @@ typedef struct cli_remote {
     char host[256];
     int port;
     char token[512];
+    char user[65];     /* a password login: the user ("" = the token) */
+    char password[512];       /* read when first needed, kept for reconnecting, never written */
+    char password_env[64];    /* the variable it comes from (default NEUROMZ_PASSWORD) */
+    char password_command[512]; /* or a command that prints it (a password manager) */
+    char project[65];  /* the project requests act in ("" = the server's default for the user) */
+    char project_from[48]; /* where project came from: "--project", "NEUROMZ_PROJECT", "project use", "profile" */
     char save[8];      /* server | client */
     char model[80];    /* the current model on the server, "" = none */
     long fetched;      /* version of the copy in st->net (display commands), 0 = none */
@@ -92,6 +98,10 @@ int cli_stdin_is_tty(void);
 /* client.conf's default place (%APPDATA%, $XDG_CONFIG_HOME or ~/.config) */
 void cli_client_config_path(char *out, size_t n);
 int cli_term_width(void);   /* columns of the terminal (80 if unknown) */
+/* a password from the terminal without echo, else a line of stdin; 0 = ok */
+int cli_read_password(const char *prompt, char *out, size_t n);
+/* the first line a shell command prints (password_command); 0 = it exited 0 */
+int cli_command_line(const char *cmd, char *out, size_t n);
 /* Windows: UTF-8 console output and UTF-8 argv; elsewhere nothing */
 void cli_console_init(int *argc, char ***argv);
 FILE *cli_fopen(const char *path, const char *mode); /* UTF-8 file names everywhere */
@@ -110,7 +120,8 @@ int cli_show_device(cli_state *st);
 
 /* remote.c: the same commands against a neuromz-server */
 /* choose local or remote from client.conf, --profile, --host, --token; 0 = ok */
-int cli_remote_setup(cli_state *st, const char *profile, const char *host, const char *token);
+int cli_remote_setup(cli_state *st, const char *profile, const char *host, const char *token, const char *user,
+                     const char *project);
 /* run argv in remote mode: *handled = 0 leaves it to the local command (show, help...) */
 int cli_remote_run(cli_state *st, int argc, char **argv, int *handled);
 void cli_remote_free(cli_state *st);

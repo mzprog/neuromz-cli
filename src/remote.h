@@ -1,0 +1,42 @@
+/* remote.h — what remote.c shares with the commands of cmd_server.c: the
+ * connection, requests and their answers (inside the program only). */
+#ifndef NMZ_CLI_REMOTE_H
+#define NMZ_CLI_REMOTE_H
+
+#include "cli.h"
+#include "nmzp.h"
+
+/* a request map being written: "op" first */
+typedef struct req {
+    nmzp_buf b;
+    nmzp_mw w;
+} req;
+
+typedef struct reply {
+    int status; /* 0 = the answer (v), 1 = the server's ERROR (e), -1 = no connection (e.message) */
+    nmzp_val *v;
+    nmzp_error e;
+} reply;
+
+/* the connection (made when first needed; a password login asks for the password then) */
+nmzp_client *remote_client(cli_state *st);
+/* "op" and, for operations in a project, "project" (the selected one) */
+nmzp_mw *remote_begin(cli_state *st, req *r, const char *op);
+/* send r (consumed) and wait for the answer: 0, 1 (ERROR), -1 (no connection) */
+int remote_call(cli_state *st, req *r, reply *rp);
+int remote_download(cli_state *st, req *r, nmzp_buf *out, reply *rp);
+void reply_free(reply *rp);
+/* the error, with the server, user and project it came from; returns 1 */
+int server_error(cli_state *st, const reply *rp);
+/* the project requests act in, as a name for messages */
+const char *remote_project(const cli_state *st);
+/* project use: remembered for this profile in client.state; 0 = ok */
+int remote_remember_project(cli_state *st, const char *project);
+
+/* cmd_server.c: users, projects, settings, tokens, jobs, datasets and models, the server.
+ * *handled = 0 when argv is not one of them. */
+int cmd_server_run(cli_state *st, int argc, char **argv, int *handled);
+/* the same words in local mode: an explanation that they need a server */
+int cmd_server_local(cli_state *st, int argc, char **argv, int *handled);
+
+#endif

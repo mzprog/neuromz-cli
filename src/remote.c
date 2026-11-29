@@ -12,6 +12,17 @@
  *     port = 6769
  *     token = nmz_...
  *     save = server            # or client
+ *     [work]
+ *     host = 192.168.1.20
+ *     user = alice             # a password login instead of a token
+ *     password_command = pass show neuromz/alice   # or password_env = VAR, or a prompt
+ *     project = forecasts      # the project requests act in (default: the user's own)
+ *
+ * The password itself is never in client.conf (decision C9): it comes from
+ * password_command (the first line it prints), the variable password_env
+ * names (NEUROMZ_PASSWORD by default) or a prompt on the terminal. `project
+ * use NAME` remembers a project per profile in client.state beside
+ * client.conf; --project and NEUROMZ_PROJECT come first.
  *
  * The current model is a model on the server: `new` creates it there (the
  * server explains it, with the library's words), `load FILE` uploads a
@@ -31,6 +42,7 @@
 
 #include "nmzp.h"
 #include "nmzp_json.h"
+#include "remote.h"
 
 /* ------------------------------------------------------------ config */
 
@@ -128,6 +140,32 @@ static int read_profile(const char *want, cli_remote *r, int *is_local) {
                 r->port = (int)p;
             } else if (!strcmp(k, "token")) {
                 snprintf(r->token, sizeof r->token, "%s", v);
+            } else if (!strcmp(k, "user")) {
+                if (!nmzp_name_valid(v)) {
+                    fprintf(stderr, "error: %s:%d: user is a name (A-Z a-z 0-9 . _ -)\n", path, line_no);
+                    fclose(f);
+                    return -1;
+                }
+                snprintf(r->user, sizeof r->user, "%s", v);
+            } else if (!strcmp(k, "password_env")) {
+                snprintf(r->password_env, sizeof r->password_env, "%s", v);
+            } else if (!strcmp(k, "password_command")) {
+                snprintf(r->password_command, sizeof r->password_command, "%s", v);
+            } else if (!strcmp(k, "project")) {
+                if (!nmzp_name_valid(v)) {
+                    fprintf(stderr, "error: %s:%d: project is a name (A-Z a-z 0-9 . _ -)\n", path, line_no);
+                    fclose(f);
+                    return -1;
+                }
+                snprintf(r->project, sizeof r->project, "%s", v);
+                snprintf(r->project_from, sizeof r->project_from, "profile");
+            } else if (!strcmp(k, "password")) {
+                fprintf(stderr,
+                        "error: %s:%d: a password is never kept in client.conf: use password_command = (a password "
+                        "manager), password_env = VARIABLE, or let the program ask (README, \"Passwords\")\n",
+                        path, line_no);
+                fclose(f);
+                return -1;
             } else if (!strcmp(k, "save")) {
                 if (strcmp(v, "server") && strcmp(v, "client")) {
                     fprintf(stderr, "error: %s:%d: save is server or client\n", path, line_no);
@@ -136,7 +174,10 @@ static int read_profile(const char *want, cli_remote *r, int *is_local) {
                 }
                 snprintf(r->save, sizeof r->save, "%s", v);
             } else {
-                fprintf(stderr, "error: %s:%d: unknown key '%s' (mode, host, port, token, save)\n", path, line_no, k);
+                fprintf(stderr,
+                        "error: %s:%d: unknown key '%s' (mode, host, port, token, user, password_env, password_command, "
+                        "project, save)\n",
+                        path, line_no, k);
                 fclose(f);
                 return -1;
             }
@@ -151,12 +192,112 @@ static int read_profile(const char *want, cli_remote *r, int *is_local) {
     return found ? 0 : 1;
 }
 
-int cli_remote_setup(cli_state *st, const char *profile, const char *host, const char *token) {
+/* client.state beside client.conf: "PROFILE = PROJECT" lines (project use) */
+static void state_path(char *out, size_t n) {
+    char conf[1024];
+    char *slash;
+    config_path(conf, sizeof conf);
+    slash = strrchr(conf, '/');
+    if (!slash) slash = strrchr(conf, '\\');
+    if (slash) {
+        slash[1] = '\0';
+        snprintf(out, n, "%sclient.state", conf);
+    } else {
+        snprintf(out, n, "client.state");
+    }
+}
+
+static int state_project(const char *profile, char *out, size_t n) {
+    char path[1100], line[256];
+    FILE *f;
+    int found = 0;
+    state_path(path, sizeof path);
+    if (!(f = cli_fopen(path, "rb"))) return 0;
+    while (fgets(line, sizeof line, f)) {
+        char *eq = strchr(line, '='), *k, *v;
+        if (!eq) continue;
+        *eq = '\0';
+        k = trim(line);
+        v = trim(eq + 1);
+        if (!strcmp(k, profile[0] ? profile : "-") && nmzp_name_valid(v)) {
+            snprintf(out, n, "%s", v);
+            found = 1;
+        }
+    }
+    fclose(f);
+    return found;
+}
+
+int remote_remember_project(cli_state *st, const char *project) {
+    char path[1100], line[256], *text = NULL;
+    size_t used = 0, cap = 0;
+    FILE *f;
+    const char *key = st->remote.profile[0] ? st->remote.profile : "-";
+    state_path(path, sizeof path);
+    if ((f = cli_fopen(path, "rb")) != NULL) { /* every other profile's line stays */
+        while (fgets(line, sizeof line, f)) {
+            char copy[256], *eq;
+            size_t l = strlen(line);
+            snprintf(copy, sizeof copy, "%s", line);
+            if ((eq = strchr(copy, '=')) != NULL) {
+                *eq = '\0';
+                if (!strcmp(trim(copy), key)) continue;
+            }
+            if (used + l + 1 > cap) {
+                char *nt = realloc(text, cap = (used + l + 1) * 2);
+                if (!nt) break;
+                text = nt;
+            }
+            memcpy(text + used, line, l);
+            used += l;
+        }
+        fclose(f);
+    }
+    if (!(f = cli_fopen(path, "wb"))) {
+        free(text);
+        fprintf(stderr, "error: cannot write %s\n", path);
+        return -1;
+    }
+    if (used) fwrite(text, 1, used, f);
+    if (project && *project) fprintf(f, "%s = %s\n", key, project);
+    free(text);
+    return fclose(f) ? -1 : 0;
+}
+
+int cli_remote_setup(cli_state *st, const char *profile, const char *host, const char *token, const char *user,
+                     const char *project) {
     cli_remote *r = &st->remote;
     int local = 1, rc;
     memset(r, 0, sizeof *r);
     r->port = NMZP_DEFAULT_PORT;
     if ((rc = read_profile(profile, r, &local)) < 0) return 1;
+    if (user) {
+        if (!nmzp_name_valid(user)) {
+            fprintf(stderr, "error: --user takes a user name, got '%s'\n", user);
+            return 1;
+        }
+        snprintf(r->user, sizeof r->user, "%s", user);
+        r->token[0] = '\0'; /* --user: a password login, whatever the profile's token */
+    }
+    if (token) r->user[0] = '\0';
+    { /* the project: --project, NEUROMZ_PROJECT, `project use`, the profile's */
+        const char *envp = getenv("NEUROMZ_PROJECT");
+        char remembered[65];
+        if (project) {
+            snprintf(r->project, sizeof r->project, "%s", project);
+            snprintf(r->project_from, sizeof r->project_from, "--project");
+        } else if (envp && *envp) {
+            snprintf(r->project, sizeof r->project, "%s", envp);
+            snprintf(r->project_from, sizeof r->project_from, "NEUROMZ_PROJECT");
+        } else if (state_project(r->profile, remembered, sizeof remembered)) {
+            snprintf(r->project, sizeof r->project, "%s", remembered);
+            snprintf(r->project_from, sizeof r->project_from, "project use");
+        }
+        if (r->project[0] && !nmzp_name_valid(r->project)) {
+            fprintf(stderr, "error: the project '%s' (%s) is not a valid name\n", r->project, r->project_from);
+            return 1;
+        }
+    }
     if (host) {
         if (nmzp_parse_hostport(host, r->host, sizeof r->host, &r->port)) {
             fprintf(stderr, "error: --host takes HOST or HOST:PORT (not a URL), got '%s'\n", host);
@@ -165,6 +306,7 @@ int cli_remote_setup(cli_state *st, const char *profile, const char *host, const
         local = 0;
     }
     if (token) snprintf(r->token, sizeof r->token, "%s", token);
+    if (local && user) local = 0; /* --user without a host: the profile's server */
     if (local) {
         memset(r, 0, sizeof *r);
         return 0;
@@ -190,22 +332,65 @@ void cli_remote_free(cli_state *st) {
 }
 
 const char *cli_remote_where(const cli_state *st) {
-    static char b[400];
+    static char b[1000];
+    const nmzp_client *c = (const nmzp_client *)st->remote.client;
+    char who[160] = "", proj[120] = "";
+    if (c && c->connected && c->user[0]) snprintf(who, sizeof who, ", user %s", c->user);
+    else if (st->remote.user[0]) snprintf(who, sizeof who, ", user %s", st->remote.user);
+    if (st->remote.project[0]) snprintf(proj, sizeof proj, ", project %s", st->remote.project);
+    else if (c && c->connected && c->default_project[0]) snprintf(proj, sizeof proj, ", project %s", c->default_project);
     if (st->remote.profile[0])
-        snprintf(b, sizeof b, "server %s:%d (profile %s)", st->remote.host, st->remote.port, st->remote.profile);
+        snprintf(b, sizeof b, "server %s:%d (profile %s)%s%s", st->remote.host, st->remote.port, st->remote.profile, who, proj);
     else
-        snprintf(b, sizeof b, "server %s:%d", st->remote.host, st->remote.port);
+        snprintf(b, sizeof b, "server %s:%d%s%s", st->remote.host, st->remote.port, who, proj);
     return b;
+}
+
+const char *remote_project(const cli_state *st) {
+    const nmzp_client *c = (const nmzp_client *)st->remote.client;
+    if (st->remote.project[0]) return st->remote.project;
+    if (c && c->default_project[0]) return c->default_project;
+    return "(the user's default)";
+}
+
+/* the password of a password login: password_command, the variable, or a prompt; 0 = got it */
+static int password_for(cli_state *st) {
+    cli_remote *r = &st->remote;
+    const char *var = r->password_env[0] ? r->password_env : "NEUROMZ_PASSWORD", *v;
+    if (r->password[0]) return 0;
+    if (r->password_command[0]) {
+        if (cli_command_line(r->password_command, r->password, sizeof r->password) || !r->password[0]) {
+            fprintf(stderr, "error: password_command (%s) failed or printed nothing\n", r->password_command);
+            return -1;
+        }
+        return 0;
+    }
+    if ((v = getenv(var)) != NULL && *v) {
+        snprintf(r->password, sizeof r->password, "%s", v);
+        return 0;
+    }
+    if (cli_stdin_is_tty()) {
+        char prompt[400];
+        snprintf(prompt, sizeof prompt, "password for %s on %s:%d: ", r->user, r->host, r->port);
+        if (!cli_read_password(prompt, r->password, sizeof r->password) && r->password[0]) return 0;
+    }
+    fprintf(stderr,
+            "error: no password for %s: set password_command or password_env in the profile, the variable %s, or run "
+            "on a terminal to be asked\n",
+            r->user, var);
+    return -1;
 }
 
 /* ---------------------------------------------------------- requests */
 
-static nmzp_client *client(cli_state *st) {
+nmzp_client *remote_client(cli_state *st) {
     nmzp_client *c = (nmzp_client *)st->remote.client;
     if (!c) {
+        if (st->remote.user[0] && password_for(st)) return NULL;
         c = calloc(1, sizeof *c);
         if (!c) return NULL;
         nmzp_client_init(c, st->remote.host, st->remote.port, st->remote.token);
+        if (st->remote.user[0]) nmzp_client_login(c, st->remote.user, st->remote.password);
         snprintf(c->name, sizeof c->name, "neuromz-cli");
         snprintf(c->version, sizeof c->version, "%s", NMZ_CLI_VERSION);
         c->timeout_ms = 600000; /* inference on a big model may take a while */
@@ -214,46 +399,48 @@ static nmzp_client *client(cli_state *st) {
     return c;
 }
 
-/* a request map being written: "op" first */
-typedef struct req {
-    nmzp_buf b;
-    nmzp_mw w;
-} req;
-
-static nmzp_mw *begin(req *r, const char *op) {
+/* a request map being written: "op" first, then the project (where it applies) */
+nmzp_mw *remote_begin(cli_state *st, req *r, const char *op) {
     nmzp_buf_init(&r->b);
     nmzp_mw_init(&r->w, &r->b);
     nmzp_mw_map(&r->w);
     nmzp_mw_kstr(&r->w, "op", op);
+    if (st->remote.project[0] && strncmp(op, "users.", 6) && strncmp(op, "tokens.", 7) && strncmp(op, "projects.", 9) &&
+        strncmp(op, "settings.", 9) && strncmp(op, "server.", 7) && strcmp(op, "health"))
+        nmzp_mw_kstr(&r->w, "project", st->remote.project);
     return &r->w;
 }
+#define begin(r, op) remote_begin(st, (r), (op))
 
-typedef struct reply {
-    int status; /* 0 = the answer (v), 1 = the server's ERROR (e), -1 = no connection (e.message) */
-    nmzp_val *v;
-    nmzp_error e;
-} reply;
-
-static void reply_free(reply *rp) {
+void reply_free(reply *rp) {
     nmzp_val_free(rp->v);
     memset(rp, 0, sizeof *rp);
 }
 
 /* an error answer, printed with where it came from; returns 1 */
-static int server_error(cli_state *st, const reply *rp) {
+int server_error(cli_state *st, const reply *rp) {
     if (rp->status < 0 && rp->e.code <= 0) { /* no connection: the reason is in the message */
         fprintf(stderr, "error: %s: %s\n", cli_remote_where(st), rp->e.message);
+        if (strstr(rp->e.message, "lost"))
+            fprintf(stderr, "  (the connection went: what the server did with the request can be asked once it is back%s)\n",
+                    rp->e.job[0] ? ", `jobs show ID`" : "");
         return 1;
     }
     fprintf(stderr, "error: %s: %s: %s\n", cli_remote_where(st), rp->e.name, rp->e.message);
+    if (rp->e.job[0]) fprintf(stderr, "  (job %s: `jobs show %s` tells what became of it)\n", rp->e.job, rp->e.job);
+    if (rp->e.code == NMZP_E_CONFLICT && strstr(rp->e.message, "overwrite"))
+        fprintf(stderr, "  (`new ... --overwrite` replaces it, or `models delete NAME` removes it)\n");
     if (rp->e.code == NMZP_E_UNAUTHORIZED)
-        fprintf(stderr, "  (the token is missing or wrong: `token =` in the profile, or --token)\n");
+        fprintf(stderr, st->remote.user[0] ? "  (the user name or the password is wrong)\n"
+                                           : "  (the token is missing or wrong: `token =` in the profile, or --token)\n");
+    if (rp->e.code == NMZP_E_TOO_MANY_FAILURES && rp->e.retry_after_s)
+        fprintf(stderr, "  (locked after too many failed logins: try again in %ld s)\n", rp->e.retry_after_s);
     return 1;
 }
 
 /* send r (consumed) and wait for its answer */
-static int call(cli_state *st, req *r, reply *rp) {
-    nmzp_client *c = client(st);
+int remote_call(cli_state *st, req *r, reply *rp) {
+    nmzp_client *c = remote_client(st);
     memset(rp, 0, sizeof *rp);
     nmzp_mw_end_map(&r->w);
     if (!c) {
@@ -268,7 +455,7 @@ static int call(cli_state *st, req *r, reply *rp) {
 }
 
 static int upload(cli_state *st, req *r, const void *data, size_t n, reply *rp) {
-    nmzp_client *c = client(st);
+    nmzp_client *c = remote_client(st);
     memset(rp, 0, sizeof *rp);
     nmzp_mw_kint(&r->w, "size", (long long)n);
     nmzp_mw_end_map(&r->w);
@@ -278,8 +465,8 @@ static int upload(cli_state *st, req *r, const void *data, size_t n, reply *rp) 
 }
 
 /* a download (a model file, a trace) into out; rp->v = its head */
-static int download(cli_state *st, req *r, nmzp_buf *out, reply *rp) {
-    nmzp_client *c = client(st);
+int remote_download(cli_state *st, req *r, nmzp_buf *out, reply *rp) {
+    nmzp_client *c = remote_client(st);
     memset(rp, 0, sizeof *rp);
     nmzp_mw_end_map(&r->w);
     rp->status = c ? nmzp_call_download(c, &r->b, &rp->v, nmzp_write_to_buf, out, &rp->e) : -1;
@@ -371,7 +558,7 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
     snprintf(out, n, "%s-%.10s", w && base[0] != '-' ? base : "data", hex);
     begin(&r, "datasets.describe");
     nmzp_mw_kstr(&r.w, "name", out);
-    if (call(st, &r, &rp) == 0 && nmzp_get_str(rp.v, "sha256") && !strcmp(nmzp_get_str(rp.v, "sha256"), hex)) {
+    if (remote_call(st, &r, &rp) == 0 && nmzp_get_str(rp.v, "sha256") && !strcmp(nmzp_get_str(rp.v, "sha256"), hex)) {
         reply_free(&rp);
         free(data);
         return 0; /* the server has it already */
@@ -439,7 +626,7 @@ static int model_info(cli_state *st, reply *rp) {
     req r;
     begin(&r, "models.describe");
     nmzp_mw_kstr(&r.w, "name", st->remote.model);
-    if (call(st, &r, rp) == 0) return 0;
+    if (remote_call(st, &r, rp) == 0) return 0;
     server_error(st, rp);
     reply_free(rp);
     return 1;
@@ -472,7 +659,7 @@ static int fetch(cli_state *st) {
     nmzp_buf_init(&data);
     begin(&r, "models.download");
     nmzp_mw_kstr(&r.w, "name", st->remote.model);
-    if (download(st, &r, &data, &file) != 0) {
+    if (remote_download(st, &r, &data, &file) != 0) {
         int rc = server_error(st, &file);
         reply_free(&file);
         nmzp_buf_free(&data);
@@ -516,7 +703,7 @@ static int r_new(cli_state *st, int argc, char **argv) {
     req r;
     reply rp;
     char name[80] = "", ds[96];
-    int i, rc = 1;
+    int i, rc = 1, overwrite = 0;
     begin(&r, "models.create");
     nmzp_mw_key(&r.w, "args");
     nmzp_mw_arr(&r.w);
@@ -524,6 +711,8 @@ static int r_new(cli_state *st, int argc, char **argv) {
         const char *a = argv[i];
         if (!strcmp(a, "--name") && i + 1 < argc) {
             snprintf(name, sizeof name, "%s", argv[++i]);
+        } else if (!strcmp(a, "--overwrite")) { /* the field report's: a rerun replaces the model of that name */
+            overwrite = 1;
         } else if (!strcmp(a, "--data") && i + 1 < argc) { /* the text goes to the server */
             if (remote_data(st, argv[++i], 0, 1, ds, sizeof ds)) goto out;
             nmzp_mw_str(&r.w, "--data");
@@ -545,8 +734,9 @@ static int r_new(cli_state *st, int argc, char **argv) {
         goto out;
     }
     nmzp_mw_kstr(&r.w, "name", name);
+    if (overwrite) nmzp_mw_kbool(&r.w, "overwrite", 1);
     if (st->remote.save[0]) nmzp_mw_kstr(&r.w, "save", st->remote.save);
-    if (call(st, &r, &rp) == 0) {
+    if (remote_call(st, &r, &rp) == 0) {
         const nmzp_val *ex = nmzp_get(rp.v, "explanation"), *m = nmzp_get(rp.v, "model");
         size_t k;
         for (k = 0; ex && k < ex->n; k++) printf("%s\n", nmzp_str(ex->items[k]) ? nmzp_str(ex->items[k]) : "");
@@ -597,7 +787,7 @@ static int r_load(cli_state *st, int argc, char **argv) {
     if (!nmzp_name_valid(argv[1])) return cli_fail("no file %s here, and it is not a model name on the server", argv[1]);
     begin(&r, "models.describe");
     nmzp_mw_kstr(&r.w, "name", argv[1]);
-    if (call(st, &r, &rp) != 0) {
+    if (remote_call(st, &r, &rp) != 0) {
         int rc = server_error(st, &rp);
         reply_free(&rp);
         return rc;
@@ -628,7 +818,7 @@ static int r_save(cli_state *st, int argc, char **argv) {
     nmzp_buf_init(&data);
     begin(&r, "models.download");
     nmzp_mw_kstr(&r.w, "name", st->remote.model);
-    if (download(st, &r, &data, &rp) != 0) {
+    if (remote_download(st, &r, &data, &rp) != 0) {
         int rc = server_error(st, &rp);
         reply_free(&rp);
         nmzp_buf_free(&data);
@@ -774,7 +964,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
     if (st->remote.save[0]) nmzp_mw_kstr(&r.w, "save", st->remote.save);
     if (limit > 0) nmzp_mw_kint(&r.w, "limit", limit);
     if (header >= 0) nmzp_mw_kbool(&r.w, "header", header);
-    if (call(st, &r, &rp) != 0) {
+    if (remote_call(st, &r, &rp) != 0) {
         rc = server_error(st, &rp);
         reply_free(&rp);
         return rc;
@@ -796,11 +986,13 @@ static int r_train(cli_state *st, int argc, char **argv) {
     nmzp_mw_end_map(&r.w);
     {
         nmzp_error e;
-        int st2 = nmzp_call_events(client(st), &r.b, NULL, on_event, &s, &e);
+        int st2 = nmzp_call_events(remote_client(st), &r.b, NULL, on_event, &s, &e);
         nmzp_buf_free(&r.b);
         if (st2 != 0) {
-            fprintf(stderr, "error: %s: the progress broke off: %s (the job goes on: jobs.status %s)\n", cli_remote_where(st),
-                    e.message, jid);
+            fprintf(stderr,
+                    "error: %s: the progress of job %s broke off: %s\n  (the job is the server's and goes on, or waits "
+                    "for a restart: `jobs show %s` tells what became of it)\n",
+                    cli_remote_where(st), jid, e.message, jid);
             return 1;
         }
     }
@@ -854,7 +1046,7 @@ static int r_test(cli_state *st, int argc, char **argv) {
     if (limit > 0) nmzp_mw_kint(&r.w, "limit", limit);
     if (header >= 0) nmzp_mw_kbool(&r.w, "header", header);
     device_arg(st, &r.w);
-    if (call(st, &r, &rp) != 0) {
+    if (remote_call(st, &r, &rp) != 0) {
         int rc = server_error(st, &rp);
         reply_free(&rp);
         return rc;
@@ -934,7 +1126,7 @@ static int r_predict(cli_state *st, int argc, char **argv) {
         nmzp_mw_end_arr(&r.w);
     }
     device_arg(st, &r.w);
-    if (call(st, &r, &rp) != 0) {
+    if (remote_call(st, &r, &rp) != 0) {
         int rc = server_error(st, &rp);
         reply_free(&rp);
         return rc;
@@ -1030,7 +1222,7 @@ static int r_generate(cli_state *st, int argc, char **argv) {
         }
     }
     device_arg(st, &r.w);
-    if (call(st, &r, &rp) != 0) {
+    if (remote_call(st, &r, &rp) != 0) {
         int rc = server_error(st, &rp);
         reply_free(&rp);
         return rc;
@@ -1177,7 +1369,7 @@ static int r_trace(cli_state *st, int argc, char **argv) {
     }
     device_arg(st, &r.w);
     nmzp_buf_init(&lines);
-    if (download(st, &r, &lines, &rp) != 0) { /* the library's JSON lines, carried as bytes */
+    if (remote_download(st, &r, &lines, &rp) != 0) { /* the library's JSON lines, carried as bytes */
         rc = server_error(st, &rp);
         reply_free(&rp);
         nmzp_buf_free(&lines);
@@ -1241,7 +1433,7 @@ static int show_device_remote(cli_state *st) {
     const nmzp_val *b;
     size_t i;
     begin(&r, "server.capabilities");
-    if (call(st, &r, &rp) != 0) {
+    if (remote_call(st, &r, &rp) != 0) {
         int rc = server_error(st, &rp);
         reply_free(&rp);
         return rc;
@@ -1270,7 +1462,7 @@ static int show_device_remote(cli_state *st) {
     }
     reply_free(&rp);
     begin(&r, "server.info");
-    if (call(st, &r, &rp) == 0)
+    if (remote_call(st, &r, &rp) == 0)
         printf("Server: %s %s, protocol %s, library %s; you are %s (session %s)\n", nmzp_get_str(rp.v, "name"),
                nmzp_get_str(rp.v, "version"), nmzp_get_str(rp.v, "protocol"), nmzp_get_str(rp.v, "library"),
                nmzp_get_str(nmzp_get(rp.v, "user"), "name"), nmzp_get_str(rp.v, "session"));
@@ -1297,6 +1489,11 @@ int cli_remote_run(cli_state *st, int argc, char **argv, int *handled) {
         cli_replace_net(st, NULL, NULL);
         printf("No model selected on %s.\n", cli_remote_where(st));
         return 0;
+    }
+    {
+        int rc = cmd_server_run(st, argc, argv, handled);
+        if (*handled) return rc;
+        *handled = 1;
     }
     if (!strcmp(c, "show")) {
         if (argc > 1 && !strcmp(argv[1], "device")) return show_device_remote(st);

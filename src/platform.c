@@ -25,6 +25,7 @@
 #include <limits.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 #define NMZ_POSIX 1
@@ -182,4 +183,72 @@ void cli_client_config_path(char *out, size_t n) {
     if (xdg && *xdg) snprintf(out, n, "%s/neuromz/client.conf", xdg);
     else snprintf(out, n, "%s/.config/neuromz/client.conf", home ? home : ".");
 #endif
+}
+
+/* a password: from the terminal without echo (prompt on stderr), else a line of stdin; 0 = ok */
+int cli_read_password(const char *prompt, char *out, size_t n) {
+    size_t len;
+    int ok;
+#if defined(_WIN32)
+    HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode = 0;
+    int tty = _isatty(_fileno(stdin)) && GetConsoleMode(in, &mode);
+    if (tty) {
+        fprintf(stderr, "%s", prompt);
+        SetConsoleMode(in, mode & ~(DWORD)ENABLE_ECHO_INPUT);
+    }
+    ok = fgets(out, (int)n, stdin) != NULL;
+    if (tty) {
+        SetConsoleMode(in, mode);
+        fprintf(stderr, "\n");
+    }
+#elif defined(NMZ_POSIX)
+    struct termios old, quiet;
+    int tty = isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &old) == 0;
+    if (tty) {
+        fprintf(stderr, "%s", prompt);
+        quiet = old;
+        quiet.c_lflag &= ~(tcflag_t)ECHO;
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &quiet);
+    }
+    ok = fgets(out, (int)n, stdin) != NULL;
+    if (tty) {
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &old);
+        fprintf(stderr, "\n");
+    }
+#else
+    fprintf(stderr, "%s", prompt);
+    ok = fgets(out, (int)n, stdin) != NULL;
+#endif
+    if (!ok) return -1;
+    len = strlen(out);
+    while (len && (out[len - 1] == '\n' || out[len - 1] == '\r')) out[--len] = '\0';
+    return 0;
+}
+
+/* the first line a command prints (password_command): 0 = it ran and exited 0 */
+int cli_command_line(const char *cmd, char *out, size_t n) {
+    FILE *p;
+    int rc;
+    size_t len;
+    out[0] = '\0';
+#if defined(_WIN32)
+    p = _popen(cmd, "r");
+#elif defined(NMZ_POSIX)
+    p = popen(cmd, "r");
+#else
+    p = NULL;
+#endif
+    if (!p) return -1;
+    if (!fgets(out, (int)n, p)) out[0] = '\0';
+    while (fgetc(p) != EOF) { /* the rest is not ours, but the command must finish */
+    }
+#if defined(_WIN32)
+    rc = _pclose(p);
+#else
+    rc = pclose(p);
+#endif
+    len = strlen(out);
+    while (len && (out[len - 1] == '\n' || out[len - 1] == '\r')) out[--len] = '\0';
+    return rc == 0 ? 0 : -1;
 }

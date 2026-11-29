@@ -54,7 +54,7 @@ int main(int argc, char **argv) {
     cli_state st;
     const char *model = NULL;
     char **rest;
-    const char *profile = NULL, *host = NULL, *token = NULL;
+    const char *profile = NULL, *host = NULL, *token = NULL, *user = NULL, *project = NULL;
     int n_rest = 0, i, rc;
     memset(&st, 0, sizeof st);
     cli_console_init(&argc, &argv);
@@ -70,14 +70,18 @@ int main(int argc, char **argv) {
             }
             if (a[1] == 'm' || a[2] == 'm') model = argv[++i];
             else st.output = argv[++i];
-        } else if ((!strcmp(a, "--profile") || !strcmp(a, "--host") || !strcmp(a, "--token")) && n_rest == 0) {
+        } else if ((!strcmp(a, "--profile") || !strcmp(a, "--host") || !strcmp(a, "--token") || !strcmp(a, "--user") ||
+                    !strcmp(a, "--project")) &&
+                   n_rest == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "error: %s needs a value\n", a);
                 free(rest);
                 return 2;
             }
-            if (a[2] == 'p') profile = argv[++i];
-            else if (a[2] == 'h') host = argv[++i];
+            if (!strcmp(a, "--profile")) profile = argv[++i];
+            else if (!strcmp(a, "--host")) host = argv[++i];
+            else if (!strcmp(a, "--user")) user = argv[++i];
+            else if (!strcmp(a, "--project")) project = argv[++i];
             else token = argv[++i];
         } else if (!strcmp(a, "--ascii")) {
             print_set_ascii(1);
@@ -106,8 +110,8 @@ int main(int argc, char **argv) {
         }
     }
     st.oneshot = n_rest > 0;
-    /* local, or a server: client.conf's default profile, --profile, --host, --token */
-    if (cli_remote_setup(&st, profile, host, token)) {
+    /* local, or a server: client.conf's default profile, --profile, --host, --token, --user, --project */
+    if (cli_remote_setup(&st, profile, host, token, user, project)) {
         free(rest);
         return 2;
     }
