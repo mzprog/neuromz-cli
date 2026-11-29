@@ -11,7 +11,8 @@ remote mode (over the NeuroMZ protocol since 166, whose records call it
 the server's in
 [neuromz-server/docs/DESIGN.md](https://github.com/mzprog/neuromz-server/blob/2.0.0-dev/docs/DESIGN.md).
 Decisions here are numbered C1, C2, …; C1–C4, C6 and C8 are shared by
-every NeuroMZ repository.
+every NeuroMZ repository; C9–C11 are users, projects and the server's own
+commands.
 
 ## Versions, branches, pins and platforms
 
@@ -146,3 +147,45 @@ C7. **`chat` is generation in a dialogue format, nothing more.** A chat
     `import-gpt2` are local only: the protocol has no streaming generation
     or import operation, and a 500 MB upload is the wrong way to start a
     conversation.
+
+For users, projects and the server's own commands (2026-11-29; server
+decisions S28–S35, protocol decisions P48–P54):
+
+C9. **A password is never written down by the program.** A profile says
+    `user = NAME`; the password comes, in that order, from
+    `password_command` (the first line a command prints: a password
+    manager such as `pass show neuromz/alice` or `secret-tool lookup ...`),
+    the variable `password_env` names (`NEUROMZ_PASSWORD` by default), or a
+    prompt without echo on the terminal. A `password =` key is refused with
+    the reason. The trade-offs, as the guide states them: the command keeps
+    it in the manager (best); the variable keeps it out of files but in the
+    process's environment, readable by the same user and in shell history
+    if typed inline (fine for CI secrets); the prompt is safe but needs a
+    person. The password stays in the program's memory for the session (to
+    reconnect) and PBKDF2 runs once per session, not per request. New
+    passwords (`user create`, `user passwd`) are asked twice, or read from
+    one line of standard input with `--password-stdin`; the program sends
+    their verifier, never them, and draws API tokens itself, sending only
+    their hash (`token create`).
+
+C10. **The project is chosen, in order: `--project`, `NEUROMZ_PROJECT`,
+    `project use`, the profile's `project =`, the server's default for the
+    user.** `project use NAME` remembers the project per profile in
+    `client.state` beside `client.conf` (the configuration file is the
+    user's, and stays untouched); `project use -` forgets it. Each request
+    on models, datasets and jobs carries the project, so a one-shot command
+    and the shell act alike.
+
+C11. **The server's own commands, each naming the server, the user and the
+    project.** `show server` (the limits, the authentication, the
+    settings in force and the capabilities: the field report's invisible
+    limits), `show progress-status` (one line per batch and job: id,
+    state, done/total), `jobs list|show|cancel|retry` (read page after page
+    through the protocol's paging), `datasets list|delete`, `models
+    list|delete`, `new --overwrite`, and for users mode `user`, `grant`,
+    `revoke`, `project`, `token`, and `quota`, `retention`, `settings`. In
+    local mode they say that they need a server. Every message names
+    where it acted — `server HOST:PORT (profile P), user U, project X` —
+    as every remote message has named the server since 161; an error about
+    a job names the job and how to ask about it, and a lost connection is
+    reported as lost (the protocol's heartbeat), not as a slow server.

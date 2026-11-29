@@ -155,12 +155,19 @@ port = 6769
 token = nmz_3f6c...        ; from the server's admin: neuromz-server --new-token NAME train
 save = server              ; where trained models go: server (its store) or client (download them)
 
+[work]                     ; a server with user accounts
+host = 192.168.1.20
+user = alice               ; the password: password_command, password_env or a prompt (never here)
+password_command = pass show neuromz/alice
+project = forecasts        ; optional: the project to work in
+
 [local]
 mode = local
 ```
 
-`--profile NAME` picks a profile, `--host HOST[:PORT]` and `--token TOKEN`
-override it or stand alone (all three before the command). A program that
+`--profile NAME` picks a profile, `--host HOST[:PORT]`, `--token TOKEN`,
+`--user NAME` and `--project NAME` override it or stand alone (all before
+the command). A program that
 holds a token refuses a server that offers no authentication (anyone on
 the path could pose as it); without a token it uses such a server as
 `anonymous`. Every command says where it ran:
@@ -208,6 +215,9 @@ What works remotely:
 | `show`, `show params`, … | download the model and show it locally |
 | `show device` | the server's devices, memory and version |
 | `step`, `gradcheck`, `compare`, `reinit`, `set` | local only: they say so (`save FILE`, then use the file locally) |
+| `show server`, `show progress-status` | the server's limits, settings and capabilities; the queue's progress, one line per batch and job |
+| `jobs list\|show\|cancel\|retry`, `models list\|delete`, `datasets list\|delete`, `new --overwrite` | the queue (read in pages) and the store |
+| `project`, `user`, `token`, `grant`, `revoke`, `quota`, `retention`, `settings` | projects, accounts, API tokens and settings on a server with user accounts |
 
 Data files named on the command line are uploaded when a command needs
 them — once: datasets are named after the file and its SHA-256, so a file

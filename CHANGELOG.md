@@ -12,6 +12,29 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### Users, projects and the server's commands — 2026-11-29
+
+- **Password logins** (C9): `user = NAME` in a profile (or `--user`), the
+  password from `password_command`, `password_env` (default
+  `NEUROMZ_PASSWORD`) or a prompt; never in `client.conf` (`password =` is
+  refused with the reason).
+- **Projects** (C10): `--project`, `NEUROMZ_PROJECT`, `project use NAME`
+  (remembered per profile in `client.state`), the profile's `project =`.
+- **The server's commands** (C11): `show server` (limits, authentication,
+  settings in force, capabilities), `show progress-status`, `jobs
+  list|show|cancel|retry`, `datasets list|delete`, `models list|delete`,
+  `new --overwrite` (the field report's unresolvable name conflict), and
+  `user`, `grant`, `revoke`, `project`, `token`, `quota`, `retention`,
+  `settings`. New passwords travel as verifiers; API tokens are drawn
+  here and only their hash is sent.
+- Every remote message names the server, the user and the project; an
+  error about a job names it and says how to ask about it; a lost
+  connection is reported within seconds (the protocol's heartbeat).
+- The smoke test's remote section: the new commands in tokens mode, and
+  a users-mode server made with `--create-admin` (users, projects, roles,
+  limits, API tokens, a password change); its servers keep every state
+  file in the test's directory.
+
 ### GCC 12 and Clang warnings, linux-check.sh — 2026-11-28
 
 - **Fixed: `trace`, `step` and `gradcheck` on a BPE model freed

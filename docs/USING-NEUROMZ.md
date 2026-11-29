@@ -59,12 +59,19 @@ port = 6769
 token = nmz_...            ; from the server's admin: neuromz-server --new-token NAME read,train
 save = client              ; where trained models go: client (keep for download) or server (its store)
 
+[work]                     ; a server with user accounts ([auth] mode = users)
+host = 192.168.100.26
+user = alice               ; a password login instead of a token
+password_command = pass show neuromz/alice   ; or password_env = VARIABLE, or nothing: it asks
+project = forecasts        ; the project to work in (default: your own)
+
 [local]
 mode = local               ; `--profile local` forces local computation
 ```
 
-Per invocation: `--profile NAME`, or `--host HOST[:PORT] --token TOKEN`,
-all **before** the command. Check the connection first:
+Per invocation: `--profile NAME`, or `--host HOST[:PORT] --token TOKEN`
+or `--user NAME`, and `--project NAME`, all **before** the command. Check
+the connection first:
 
 ```sh
 neuromz --profile gpu show device
@@ -81,8 +88,9 @@ How remote work is organised:
   them, once: the server names a dataset after the file name and its
   SHA-256, so a file it already has is not sent again.
 * `save=client` (profile or server default): `new` and `train` keep the
-  result only for this client to download (`save FILE`), for a limited time
-  (`client_model_hours` on the server); training a stored model with
+  result only for this client to download (`save FILE`), until its
+  retention deletes it (by default 24 hours unused; it survives a restart
+  of the server; `retention show`); training a stored model with
   `save=client` gives the result a new name, `NAME.jID`, and leaves the
   stored one unchanged. `save=server` keeps models in the server's store.
 * `save FILE` downloads the current model: the same `.nmz` works locally on
@@ -91,9 +99,62 @@ How remote work is organised:
 * The server's limits apply: upload size (`max_upload_mb`), model size,
   epochs, queue length; errors come back as `error: ... server ...: NAME:
   message`.
-* There is no TLS yet: tokens never travel (a challenge–response), but
-  models and data are readable on the path. Use a trusted LAN, an SSH
-  tunnel or a VPN.
+* There is no TLS yet: tokens and passwords never travel (a
+  challenge–response), but models and data are readable on the path. Use
+  a trusted LAN, an SSH tunnel or a VPN.
+* A lost connection is reported within about ten seconds ("the connection
+  to ... was lost"), not after a long wait: the server answers a heartbeat
+  however busy it is. A job is the server's: after a drop, `neuromz jobs
+  show ID` tells what became of it, and every error about a job names it.
+
+### Passwords
+
+A profile with `user =` logs in with a password; the program never stores
+it. Where it comes from, best first:
+
+| source | how | trade-off |
+|---|---|---|
+| a password manager | `password_command = pass show neuromz/alice` | stays in the manager; the command runs once per session |
+| an environment variable | `password_env = NAME` (default `NEUROMZ_PASSWORD`) | not in a file, but visible to your own processes and in shell history if typed inline: good for CI secrets |
+| a prompt | neither of the above, on a terminal | safest, but needs a person |
+
+`password = ...` in `client.conf` is refused. The password never crosses
+the network: the program derives keys from it (PBKDF2, 600 000 rounds on
+the reference server — a fraction of a second, once per session) and
+answers the server's challenge.
+
+### Projects, users and the server's commands
+
+On a server with accounts, models, datasets and jobs live in projects;
+yours is the default. Every command says where it acted:
+
+```sh
+neuromz --profile work show server            # limits, settings in force, capabilities
+# Server server 192.168.100.26:6769 (profile work), user alice, project forecasts: neuromz-server 2.0.0-dev, ...
+neuromz --profile work project list            # the projects you can see (* = your default)
+neuromz --profile work project use forecasts   # remembered for this profile (client.state)
+neuromz --profile work --project scratch models list
+neuromz --profile work grant bob reader        # (as the project's owner) reader | trainer | owner
+neuromz --profile work quota show              # each setting and the level it comes from
+neuromz --profile work retention set client-models downloaded,ttl:48
+neuromz --profile work token create ci --scope read   # an API token for scripts, shown once
+```
+
+| command | what it does |
+|---|---|
+| `show server` | the server's limits, authentication, the settings that apply to you, capabilities |
+| `show progress-status` | one line per batch and job: id, state, done/total batches |
+| `jobs list [--state S] [--batch B] [--all-projects] [--limit N]` | the queue, newest first, read page by page |
+| `jobs show ID` / `jobs cancel ID` / `jobs retry ID` | one job; retry runs a failed, cancelled or interrupted job again |
+| `datasets list` / `datasets delete NAME...` | the project's datasets |
+| `models list` / `models delete NAME...` | the project's models; `new ... --overwrite` replaces one |
+| `project create|list|show|delete|use` | projects (`delete --force` with their contents) |
+| `grant USER ROLE` / `revoke USER` | members of the current (or `--project`) project |
+| `user create|list|show|delete|passwd` | accounts (an admin's; `passwd` changes your own) |
+| `token create|list|delete` | your API tokens |
+| `quota`, `retention`, `settings` `show|set` | settings: system → user → project, only ever tighter (`--user`, `--project`, `--system`) |
+
+These need a server; in local mode they say so.
 
 ## 3. Data formats
 
@@ -275,6 +336,7 @@ from standard input (the interactive shell reads commands line by line):
 | `train`, `test`, `predict`, `generate`, `trace` | run on the server (data uploaded once); `train` shows the epochs live |
 | `save FILE` | downloads the model |
 | `show device` | the server's devices and memory |
+| `show server`, `show progress-status`, `jobs`, `models`, `datasets`, `project`, `user`, `token`, `grant`, `revoke`, `quota`, `retention`, `settings` | the server's own (above) |
 | `show ...` (other views) | the model is downloaded and shown locally |
 | `step`, `gradcheck`, `compare`, `reinit`, `set` | local only: refused with "runs locally only" |
 | `chat`, `import-gpt2` | local only (download the model, use `--profile local`) |
