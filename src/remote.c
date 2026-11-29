@@ -1897,6 +1897,19 @@ static int show_device_remote(cli_state *st) {
                    nmzp_get_str(x, "name"), nmzp_get_str(x, "device"),
                    nmzp_get_str(x, "compute_capability") ? nmzp_get_str(x, "compute_capability") : "?", tot, fr, used,
                    lim);
+            { /* the server's per-thread GPU states (S39): as many as compute at once, never one per request */
+                long long ns = 0, nb = 0;
+                double smb = 0;
+                if (nmzp_get_int(x, "thread_states", &ns)) {
+                    nmzp_get_int(x, "thread_states_busy", &nb);
+                    nmzp_get_num(x, "thread_states_mb", &smb);
+                    printf("         per-thread GPU states: %lld (%lld held by a thread now), %.1f MiB of the %.1f MiB "
+                           "held\n",
+                           ns, nb, smb, used);
+                    cli_json_int("gpu_thread_states", ns);
+                    cli_json_num("gpu_held_mb", used);
+                }
+            }
         } else {
             printf("  %-6s ready: %s\n", nmzp_get_str(x, "name"), nmzp_get_str(x, "device"));
         }

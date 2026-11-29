@@ -12,6 +12,14 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### The server's per-thread GPU states; Windows — 2026-11-29
+
+- `show device` (remote) prints the server's per-thread GPU states and
+  their memory when the server sends them (`thread_states`, P62); with
+  `--json`, `gpu_thread_states` and `gpu_held_mb`.
+- MSVC: `cli_file_stamp` (the hash cache's stamp on Windows) initializes
+  its `WIN32_FILE_ATTRIBUTE_DATA` (C4701 stopped the `/WX` build).
+
 ### Studies: data, files, windows, every row, importance, --json — 2026-11-29
 
 - **`train DATA...`**: several files, globs, `@LIST` — one run with one
