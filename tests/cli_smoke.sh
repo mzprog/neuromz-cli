@@ -138,6 +138,36 @@ check 0 "^out0" "$B" -m "$T/st.nmz" predict --data "$T/m2.csv" --limit 2
 check 0 "per-row predictions and targets" "$B" -m "$T/st.nmz" test "$T/m1.csv" --out "$T/t.csv"
 check 0 "Input importance" "$B" -m "$T/st.nmz" show importance --data "$T/m1.csv" --repeats 2
 check 0 "group" "$B" -m "$T/st.nmz" show importance --data "$T/m1.csv" --groups "both=a,b" --repeats 2
+# the remaining gaps (DESIGN C20-C28): overlapping groups from a file, seeds; weights in full; rows; a curriculum
+printf 'first=a\n# both overlap first\nboth = a, b\n' >"$T/groups.txt"
+check 0 "seeds of the repeats (one row order each, the same for every group): 7 8" "$B" -m "$T/st.nmz" show importance \
+    --data "$T/m1.csv" --groups @"$T/groups.txt" --repeats 2 --seed 7
+check 0 "both  *2  " "$B" -m "$T/st.nmz" show importance --data "$T/m1.csv" --groups @"$T/groups.txt" --repeats 2   # overlapping: both counted
+check 1 "group 'none' has no inputs" "$B" -m "$T/st.nmz" show importance --data "$T/m1.csv" --groups "a=a;none="
+check 0 '"seeds": \[7, 8\]' "$B" --json -m "$T/st.nmz" show importance --data "$T/m1.csv" --groups @"$T/groups.txt" --repeats 2 --seed 7
+check 0 "Saved" "$B" new 2 20 1 --seed 3 -o "$T/wide.nmz"
+check 0 "more columns: --full shows them" "$B" -m "$T/wide.nmz" show weights
+check 0 "columns j=13..20 of 20" "$B" -m "$T/wide.nmz" show weights --full
+check 0 "Wrote 81 parameters" "$B" -m "$T/wide.nmz" show weights --csv "$T/wts.csv"
+check 0 "" sh -c "[ \$(wc -l <'$T/wts.csv') -eq 82 ] && head -1 '$T/wts.csv' | grep -q '^layer,tensor,shape,index,value$'"
+check 1 "for .show weights." "$B" -m "$T/wide.nmz" show --csv "$T/x.csv"
+printf '0.5 0.25\n0.1,0.9\n\n0.3 0.3\n' >"$T/rows.txt"
+check 0 "" sh -c "[ \$('$B' -m '$T/st.nmz' predict --rows '$T/rows.txt' | grep -c '^output:') -eq 3 ]"
+"$B" -m "$T/st.nmz" predict 0.1 0.9 >"$T/one.txt"
+check 0 "" sh -c "'$B' -m '$T/st.nmz' predict --rows '$T/rows.txt' | sed -n 2p | cmp - '$T/one.txt'"   # as one predict
+check 1 "rows.bad:1: expected 2 numbers" sh -c "printf '1 2 3\n' >'$T/rows.bad' && '$B' -m '$T/st.nmz' predict --rows '$T/rows.bad'"
+check 0 "in this order for epoch 1, then in a new order every epoch" "$B" -m "$T/st.nmz" train "$T/m1.csv" "$T/m2.csv" \
+    "$T/m3.csv" --shuffle-files-from 2 --seed 4 --epochs 2
+check 1 "is for jobs on a neuromz-server" "$B" -m "$T/st.nmz" train "$T/m1.csv" --detach
+check 1 "is a command of a neuromz-server" "$B" batch list
+check 0 "usage: jobs list" "$B" help jobs
+check 0 "usage: batch create" "$B" help batch
+# noise: the validation loss is best early; "Early stop" only when patience ends the run (C24)
+awk 'BEGIN { srand(9); print "a,b,y"; for (i = 0; i < 80; i++) printf "%.4f,%.4f,%.4f\n", rand(), rand(), rand() }' >"$T/noise.csv"
+check 0 "Finished 8 epoch(s) (the epoch limit): kept the weights of epoch 2" "$B" -m "$T/st.nmz" train "$T/noise.csv" \
+    --epochs 8 --patience 20 --val 0.3 --lr 1 --target-loss 0
+check 0 "Early stop after 3 epoch(s) (no better validation loss since epoch 1)" "$B" -m "$T/st.nmz" train "$T/noise.csv" \
+    --epochs 30 --patience 2 --val 0.3 --lr 2 --target-loss 0
 check 0 '"command": "train", "ok": true' "$B" --json -m "$T/st.nmz" train "$T/m1.csv" --epochs 1
 check 0 '"history": \[{"epoch": 1' "$B" --json -m "$T/st.nmz" train "$T/m1.csv" --epochs 1
 check 0 '"command": "predict", "ok": true, "outputs": \[' "$B" --json -m "$T/st.nmz" predict 0.5 0.25
@@ -160,6 +190,11 @@ check 0 "windows of 6 rows x 2 features" "$B" -m "$T/w.nmz" train "$T/ser.csv" -
 check 0 "Tested on" "$B" -m "$T/w.nmz" test "$T/ser.csv" --window 6 --inputs open,close --targets next --series sym \
     --window-scale last --scale-ref close --scale-targets same
 check 1 "--window needs the columns" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6
+check 0 "windows of 6 rows x 2 features" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6 --inputs open,close --targets next \
+    --series sym --window-scale minmax:-1,1 --scale-columns close --scale-only open --scale-targets diff --epochs 1
+check 1 "LO < HI" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6 --inputs open,close --targets next --window-scale minmax:1,1
+check 1 "both a scale column and a scale-only column" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6 --inputs open,close \
+    --targets next --window-scale minmax --scale-only close --epochs 1
 check 0 "groups" sh -c "\"$B\" --json -m '$T/w.nmz' show importance --data '$T/ser.csv' --window 6 --inputs open,close --targets next --series sym --window-scale last --scale-ref close --scale-targets same --groups features --repeats 2"
 # the losses and layers of this phase, through the program
 check 0 "head 1" sh -c "\"$B\" new 2 6 3 --loss 'mse:0,bce:1,huber:2' -o '$T/h.nmz' && printf 'a,b,y,c,z\n1,0,0.5,1,0.2\n0,1,0.1,0,0.4\n1,1,0.9,1,0.1\n0,0,0.2,0,0.3\n' >'$T/h.csv' && \"$B\" -m '$T/h.nmz' train '$T/h.csv' --epochs 3 >/dev/null && \"$B\" -m '$T/h.nmz' test '$T/h.csv'"
@@ -518,9 +553,51 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "" cmp "$T/rp.csv" "$T/lp.csv"   # the server's rows are the program's, bit for bit
     check 0 "per-row predictions and targets" "$B" --profile srv -m sm-st test "$T/m1.csv" --out "$T/rt.csv"
     check 0 "Input importance" "$B" --profile srv -m sm-st show importance --data "$T/m1.csv" --repeats 2
+    # jobs without waiting, batches, deleting (DESIGN C20, S41, S42)
+    check 0 "detached: .jobs wait" "$B" --profile srv -m sm-st train "$T/m1.csv" --epochs 2 --detach
+    JD=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
+    check 0 "Job $JD (train of sm-st" "$B" --profile srv jobs wait "$JD"
+    check 0 '"detached": true' "$B" --json --profile srv -m sm-st predict --data "$T/m2.csv" --detach
+    check 0 "Created batch" "$B" --profile srv batch create smoke
+    BD=$("$B" --profile srv batch list 2>/dev/null | awk '$1 ~ /^b[0-9]+$/ {print $1; exit}')
+    check 0 "in batch $BD" "$B" --profile srv -m sm-st test "$T/m1.csv" --detach --queue-batch "$BD"
+    JT=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
+    check 0 "loss " "$B" --profile srv jobs wait "$JT"
+    check 0 "^out0,target0" "$B" --profile srv jobs output "$JT"
+    check 0 "1 with state succeeded in batch $BD" "$B" --profile srv jobs list --state succeeded --queue-batch "$BD"
+    check 0 "rows (100%)" "$B" --profile srv jobs list
+    check 0 "mini-batches" "$B" --profile srv show progress-status
+    check 0 "Deleted batch $BD and its 1 job" "$B" --profile srv batch delete "$BD"
+    check 0 "Deleted job $JD" "$B" --profile srv jobs delete "$JD"
+    check 1 "no job $JD" "$B" --profile srv jobs show "$JD"
+    check 1 "for the commands that run as jobs" "$B" --profile srv -m sm-st predict 0.5 0.25 --detach
+    check 0 "seeds of the repeats" "$B" --profile srv -m sm-st show importance --data "$T/m1.csv" --groups @"$T/groups.txt" --repeats 2
+    check 0 "in this order for epoch 1" sh -c "'$B' --profile local -m '$T/smst.nmz' train '$T/m1.csv' '$T/m2.csv' --shuffle-files-from 2 --epochs 2"
+    check 0 "Training model sm-st" "$B" --profile srv -m sm-st train "$T/m1.csv" "$T/m2.csv" --shuffle-files-from 2 --epochs 2
+    "$B" --profile local new 2 6 1 --seed 3 -o "$T/es.nmz" >/dev/null 2>&1   # as st.nmz was at the local check
+    "$B" --profile local -m "$T/es.nmz" train "$T/noise.csv" --epochs 8 --patience 20 --val 0.3 --lr 1 --target-loss 0 2>&1 |
+        grep '^Finished' | sed 's/, [0-9.]*s.*//' >"$T/l_end"
+    "$B" --profile srv load "$T/es.nmz" >/dev/null 2>&1
+    "$B" --profile srv -m es train "$T/noise.csv" --epochs 8 --patience 20 --val 0.3 --lr 1 --target-loss 0 2>&1 |
+        grep '^Finished' | sed 's/, [0-9.]*s.*//' >"$T/r_end"
+    check 0 "the epoch limit" cat "$T/r_end"
+    check 0 "" cmp "$T/l_end" "$T/r_end"   # the same words and numbers locally and on the server
+    # predict --rows: in requests the server's max_frame takes, the same lines as locally (C23)
+    "$B" --profile srv -m sm-st save "$T/smst2.nmz" >/dev/null 2>&1
+    "$B" --profile local -m "$T/smst2.nmz" predict --rows "$T/rows.txt" >"$T/lr.txt"
+    check 0 "" sh -c "'$B' --quiet --profile srv -m sm-st predict --rows '$T/rows.txt' | grep -v '^Using model' | cmp - '$T/lr.txt'"
+    printf 'predict 0.5 0.25\npredict 0.5 0.25\n' >"$T/rs2"
+    check 0 "" sh -c "[ \$(NEUROMZ_CLIENT_CONFIG='$T/client2.conf' '$B' -m sm-st < '$T/rs2' | grep -c 'computed on') -eq 1 ]"   # once a session
+    check_not 0 "computed on" sh -c "NEUROMZ_CLIENT_CONFIG='$T/client2.conf' '$B' --quiet -m sm-st < '$T/rs2'"
+    # the timing trace with --json: the same steps on stderr (C24)
+    check 0 "client.hashes hit" sh -c "NEUROMZ_TIMING=1 '$B' --json --profile srv -m sm-st train '$T/m1.csv' --epochs 1 2>&1 >/dev/null"
+    check_not 0 "timing:" sh -c "NEUROMZ_TIMING=1 '$B' --json --profile srv -m sm-st train '$T/m1.csv' --epochs 1 2>/dev/null"
     check 0 "built on server" "$B" --profile srv new 6x2 lstm:6 last 1 --name sm-w --overwrite
     check 0 "Training model sm-w" "$B" --profile srv -m sm-w train "$T/ser.csv" --window 6 --stride 2 --inputs open,close \
         --targets next --series sym --window-scale last --scale-ref close --scale-targets same --epochs 1
+    # study windows on the server (P69)
+    check 0 "Training model sm-w" "$B" --profile srv -m sm-w train "$T/ser.csv" --window 6 --inputs open,close --targets next \
+        --series sym --window-scale minmax:-1,1 --scale-columns close --scale-only open --scale-targets diff --epochs 1
     printf 'a,b,y\n1,2,3\n4,5\n' >"$T/bad.csv"
     check 1 "bad.csv:3: expected 3 columns, found 2" "$B" --profile srv -m sm-st train "$T/bad.csv" --epochs 1
     if "$B" --profile srv show device 2>/dev/null | grep -q "^  cuda   ready"; then
@@ -546,6 +623,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 1 "runs locally only" "$B" --profile srv import-gpt2 "$T"
     check 1 "no model selected" "$B" --profile srv test examples/xor.csv
     check 1 "unauthorized" "$B" --host "127.0.0.1:$PORT" --token wrong-token-0123456789abcdef show device
+    check_not 1 "(profile" "$B" --host "127.0.0.1:$PORT" --token wrong-token-0123456789abcdef show device   # no profile was used
     check 1 "cannot connect" "$B" --host 127.0.0.1:1 show device
     check 2 "no \[nope\]" "$B" --profile nope show device
     check 0 "output" "$B" --profile local -m "$T/sm.nmz" predict 1 0   # local mode is unchanged
@@ -591,8 +669,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     i=0
     while [ ! -s "$U/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
     UPORT=$(tr -d '\r\n' <"$U/port")
-    printf '[root]\nhost = 127.0.0.1:%s\nuser = root\npassword_env = SMOKE_ROOT_PW\n[alice]\nhost = 127.0.0.1:%s\nuser = alice\npassword_env = SMOKE_ALICE_PW\n[bad]\nhost = 127.0.0.1:%s\nuser = root\npassword = plain\n' \
-        "$UPORT" "$UPORT" "$UPORT" >"$T/client3.conf"
+    printf '[root]\nhost = 127.0.0.1:%s\nuser = root\npassword_env = SMOKE_ROOT_PW\n[alice]\nhost = 127.0.0.1:%s\nuser = alice\npassword_env = SMOKE_ALICE_PW\n[bob]\nhost = 127.0.0.1:%s\nuser = bob\npassword_env = SMOKE_BOB_PW\n[bad]\nhost = 127.0.0.1:%s\nuser = root\npassword = plain\n' \
+        "$UPORT" "$UPORT" "$UPORT" "$UPORT" >"$T/client3.conf"
     NEUROMZ_CLIENT_CONFIG="$T/client3.conf"
     SMOKE_ROOT_PW="root password 1234"
     SMOKE_ALICE_PW="alice password 1"
@@ -612,6 +690,15 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "project shared" "$B" --profile alice models list
     check 0 "user's default project" "$B" --profile alice project use -
     check 0 "Models in shared" "$B" --profile alice --project shared models list
+    # deleting jobs by role (S42): a trainer deletes her own finished jobs, not another member's
+    check 0 "Created user bob" sh -c "printf 'bob password 12\n' | '$B' --profile root user create bob --password-stdin"
+    check 0 "bob is trainer of project shared" "$B" --profile alice grant bob trainer --project shared
+    check 0 "built on server" "$B" --profile alice --project shared new 2 4 1 --name shm
+    check 0 "Converged" "$B" --profile alice --project shared -m shm train examples/xor.csv --lr 0.5
+    JA=$("$B" --profile alice --project shared jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
+    check 1 "may not delete job $JA" sh -c "SMOKE_BOB_PW='bob password 12' '$B' --profile bob --project shared jobs delete $JA"
+    check 0 "Deleted job $JA" "$B" --profile alice --project shared jobs delete "$JA"
+    check 0 "Deleted user bob" "$B" --profile root user delete bob
     check 0 "root is reader of project shared" "$B" --profile alice grant root reader --project shared
     check 0 "no longer a member" "$B" --profile alice revoke root --project shared
     check 0 "project:shared" "$B" --profile alice quota set 5 --project shared

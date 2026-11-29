@@ -1493,7 +1493,9 @@ static int r_train(cli_state *st, int argc, char **argv) {
         s.early = s.best > 0 && s.best < s.epochs && s.max_epochs > 0 && s.epochs < s.max_epochs;
     cli_print_train_head(!strcmp(s.state, "cancelled"), s.converged, s.early, (long)s.epochs, (long)s.best, s.loss, s.target);
     cli_print_acc(s.acc);
-    printf(" on the training set, %.1fs (on %s)\n", cli_now() - s.t0, cli_remote_where(st));
+    printf(" on the training set%s, %.1fs (on %s)\n", /* the same words as locally (C24) */
+           s.best > 0 && s.best < s.epochs ? " (re-evaluated with the kept weights)" : "", cli_now() - s.t0,
+           cli_remote_where(st));
     if (!isnan(s.vloss)) printf("  validation: loss %.6g\n", s.vloss);
     if (s.peak > 0) printf("  GPU memory: %.*f MiB at most (on the server)\n", s.peak < 10 ? 1 : 0, s.peak);
     if (s.out[0] && strcmp(s.out, st->remote.model)) {
@@ -2456,6 +2458,7 @@ static int job_options(cli_state *st, int *argc, char **argv) {
     const char *c = argv[0];
     st->remote.detach = 0;
     st->remote.queue_batch[0] = '\0';
+    if (!strcmp(c, "jobs") || !strcmp(c, "batch")) return 0; /* there --queue-batch B filters the list */
     while (k < *argc) {
         int take = 0;
         if (!strcmp(argv[k], "--detach")) {
