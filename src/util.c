@@ -118,6 +118,8 @@ static int file_exists(const char *p) {
     return f != NULL;
 }
 
+static int check_fit(cli_state *st, const char *spec, int inputs_only, nmz_dataset **out);
+
 /* "mnist", "mnist:train", "mnist:test", "cifar10", "cifar10:train",
  * "cifar10:test", an IDX image file (labels found by name), or a CSV file. */
 int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int header, int seq_len,
@@ -186,17 +188,209 @@ int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int
         if (s == NMZ_OK && limit > 0) nmz_dataset_truncate(*out, limit);
     }
     if (s != NMZ_OK) return cli_lib_fail("cannot read data");
+    return check_fit(st, spec, 0, out);
+}
+
+/* the data fits the network: its inputs, and the targets its loss reads */
+static int check_fit(cli_state *st, const char *spec, int inputs_only, nmz_dataset **out) {
     if (st->net && ((*out)->n_inputs != nmz_net_input_size(st->net) ||
-                    (*out)->n_outputs != nmz_net_output_size(st->net))) {
-        fprintf(stderr, "error: %s has %d input(s) and %d target value(s) per sample%s, but the network has %d input(s) "
-                        "and %d output(s)\n",
-                spec, (*out)->n_inputs, (*out)->n_outputs, (*out)->n_classes ? " (one-hot classes)" : "",
-                nmz_net_input_size(st->net), nmz_net_output_size(st->net));
+                    (!inputs_only && (*out)->n_outputs != nmz_net_target_size(st->net)))) {
+        if (nmz_net_target_size(st->net) != nmz_net_output_size(st->net))
+            fprintf(stderr, "error: %s has %d input(s) and %d target value(s) per sample, but the network has %d "
+                            "input(s) and its loss (%d outputs) reads %d target(s)\n",
+                    spec, (*out)->n_inputs, (*out)->n_outputs, nmz_net_input_size(st->net), nmz_net_output_size(st->net),
+                    nmz_net_target_size(st->net));
+        else
+            fprintf(stderr, "error: %s has %d input(s) and %d target value(s) per sample%s, but the network has %d "
+                            "input(s) and %d output(s)\n",
+                    spec, (*out)->n_inputs, (*out)->n_outputs, (*out)->n_classes ? " (one-hot classes)" : "",
+                    nmz_net_input_size(st->net), nmz_net_output_size(st->net));
         nmz_dataset_free(*out);
         *out = NULL;
         return 1;
     }
     return 0;
+}
+
+/* ------------------------------------------- columns, windows, binary data */
+
+void cli_data_defaults(cli_data_opts *d) {
+    memset(d, 0, sizeof *d);
+    d->header = -1;
+    d->win = nmz_window_defaults();
+}
+
+int cli_data_used(const cli_data_opts *d) { return d->inputs || d->targets || d->windowed; }
+
+/* 1 consumed, 0 not a data option, -1 a bad value */
+int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
+    const char *a = argv[*i], *v;
+    long n;
+    if (!strcmp(a, "--inputs") || !strcmp(a, "--targets") || !strcmp(a, "--scale-columns") || !strcmp(a, "--scale-ref") ||
+        !strcmp(a, "--series")) {
+        if (!(v = cli_opt_value(argc, argv, i))) return -1;
+        if (!strcmp(a, "--inputs")) d->inputs = v;
+        else if (!strcmp(a, "--targets")) d->targets = v;
+        else if (!strcmp(a, "--scale-columns")) d->win.scale_columns = v;
+        else if (!strcmp(a, "--scale-ref")) d->win.scale_ref = v;
+        else d->win.series = v;
+        return 1;
+    }
+    if (!strcmp(a, "--window") || !strcmp(a, "--stride") || !strcmp(a, "--horizon")) {
+        if (!(v = cli_opt_value(argc, argv, i))) return -1;
+        if (!cli_parse_int(v, !strcmp(a, "--horizon") ? 0 : 1, 1000000, &n)) {
+            cli_fail("%s needs a whole number", a);
+            return -1;
+        }
+        if (!strcmp(a, "--window")) {
+            d->win.window = (int)n;
+            d->windowed = 1;
+        } else if (!strcmp(a, "--stride")) {
+            d->win.stride = (int)n;
+        } else {
+            d->win.horizon = (int)n;
+        }
+        return 1;
+    }
+    if (!strcmp(a, "--window-scale")) {
+        if (!(v = cli_opt_value(argc, argv, i))) return -1;
+        if (nmz_wscale_parse(v, &d->win.scale) != NMZ_OK) {
+            fprintf(stderr, "error: %s\n", nmz_last_error());
+            return -1;
+        }
+        return 1;
+    }
+    if (!strcmp(a, "--scale-targets")) {
+        if (!(v = cli_opt_value(argc, argv, i))) return -1;
+        if (!strcmp(v, "none")) d->win.scale_targets = 0;
+        else if (!strcmp(v, "same")) d->win.scale_targets = 1;
+        else if (!strcmp(v, "diff")) d->win.scale_targets = 2;
+        else {
+            cli_fail("--scale-targets is none, same (like the inputs) or diff (the scale only), not '%s'", v);
+            return -1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+int cli_is_nmzd(const char *path) {
+    static const unsigned char magic[8] = {0x89, 'N', 'M', 'Z', 'D', '\r', '\n', 0x1a};
+    unsigned char b[8];
+    FILE *f = cli_fopen(path, "rb");
+    size_t n;
+    if (!f) return 0;
+    n = fread(b, 1, sizeof b, f);
+    fclose(f);
+    return n == sizeof b && !memcmp(b, magic, 8);
+}
+
+int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_data_opts *d, nmz_dataset **out) {
+    nmz_table *t = NULL;
+    nmz_select sel = nmz_select_defaults();
+    nmz_table_opts to = nmz_table_defaults();
+    nmz_status s;
+    int special = st->net && nmz_net_is_sequence(st->net);
+    *out = NULL;
+    if (!strcmp(spec, "mnist") || !strncmp(spec, "mnist:", 6) || !strcmp(spec, "cifar10") || !strncmp(spec, "cifar10:", 8) ||
+        ends_with(spec, "idx3-ubyte"))
+        special = 1;
+    if (special || (!cli_data_used(d) && !d->inputs_only && !d->want_names && !cli_is_nmzd(spec))) { /* as before */
+        if (special && cli_data_used(d))
+            return cli_fail("--inputs, --targets and --window are for CSV and .nmzd files, not '%s'", spec);
+        return cli_load_data(st, spec, want_test, d->limit, d->header, d->seq_len, out);
+    }
+    if (d->windowed && !d->targets && !d->inputs)
+        return cli_fail("--window needs the columns: --inputs (the features of each row) and --targets%s", NULL);
+    if (nmz_table_load(&t, spec, &to) != NMZ_OK) return cli_lib_fail("cannot read data");
+    sel.inputs = d->inputs;
+    sel.targets = d->targets;
+    sel.header = d->header;
+    sel.name = spec;
+    sel.inputs_only = d->inputs_only;
+    if (!d->inputs && !d->targets) sel.n_inputs = st->net ? nmz_net_input_size(st->net) : 0;
+    if (d->windowed) s = nmz_table_windows(t, &sel, &d->win, out);
+    else s = nmz_table_dataset(t, &sel, out);
+    nmz_table_free(t);
+    if (s != NMZ_OK) return cli_lib_fail("cannot read data");
+    if (d->limit > 0) nmz_dataset_truncate(*out, d->limit);
+    return check_fit(st, spec, d->inputs_only && (*out)->n_outputs == 0, out);
+}
+
+/* the files of DATA arguments: FILE, a glob pattern, or @LIST (a file of
+ * paths, one per line; blank lines and # comments skipped) */
+static int add_file(char ***v, int *n, int *cap, const char *s) {
+    if (*n == *cap) {
+        char **q = realloc(*v, (size_t)(*cap = *cap ? *cap * 2 : 16) * sizeof *q);
+        if (!q) return cli_fail("out of memory%s", NULL);
+        *v = q;
+    }
+    if (!((*v)[*n] = cli_strdup(s))) return cli_fail("out of memory%s", NULL);
+    (*n)++;
+    return 0;
+}
+
+static int add_spec(char ***v, int *n, int *cap, const char *a, int depth) {
+    if (a[0] == '@' && a[1]) {
+        FILE *f = cli_fopen(a + 1, "rb");
+        char *line;
+        if (!f) return cli_fail("cannot open the list %s", a + 1);
+        if (depth > 0) {
+            fclose(f);
+            return cli_fail("a list file cannot name another list (%s)", a);
+        }
+        while ((line = cli_read_line(f)) != NULL) {
+            char *p = line, *e;
+            int r = 0;
+            while (*p == ' ' || *p == '\t') p++;
+            e = p + strlen(p);
+            while (e > p && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r')) *--e = '\0';
+            if (*p && *p != '#') r = add_spec(v, n, cap, p, depth + 1);
+            free(line);
+            if (r) {
+                fclose(f);
+                return 1;
+            }
+        }
+        fclose(f);
+        return 0;
+    }
+    if (cli_has_wildcard(a) && !cli_file_exists(a)) {
+        char **m = NULL;
+        int k, nm = 0, r = 0;
+        if (cli_glob(a, &m, &nm)) return cli_fail("cannot expand '%s'", a);
+        if (nm == 0) r = cli_fail("no file matches '%s'", a);
+        for (k = 0; k < nm; k++) {
+            if (!r) r = add_file(v, n, cap, m[k]);
+            free(m[k]);
+        }
+        free(m);
+        return r;
+    }
+    return add_file(v, n, cap, a);
+}
+
+int cli_expand_files(int n_specs, char **specs, char ***out, int *n_out) {
+    char **v = NULL;
+    int n = 0, cap = 0, i;
+    for (i = 0; i < n_specs; i++)
+        if (add_spec(&v, &n, &cap, specs[i], 0)) {
+            cli_free_files(v, n);
+            return 1;
+        }
+    if (n == 0) {
+        free(v);
+        return cli_fail("no data files%s", NULL);
+    }
+    *out = v;
+    *n_out = n;
+    return 0;
+}
+
+void cli_free_files(char **v, int n) {
+    int i;
+    for (i = 0; v && i < n; i++) free(v[i]);
+    free(v);
 }
 
 const char *cli_char_label(uint32_t cp, char *buf, size_t n) {
@@ -216,4 +410,14 @@ const char *cli_char_label(uint32_t cp, char *buf, size_t n) {
         snprintf(buf, n, "%s", u);
     }
     return buf;
+}
+
+/* one output value for people: 6 significant digits, the same locally and
+ * remotely (the server sends float32s; files and --json keep all 9) */
+const char *cli_fmt_output(float v) {
+    static char buf[4][32];
+    static int k;
+    char *b = buf[k++ & 3];
+    snprintf(b, sizeof buf[0], "%.6g", (double)v);
+    return b;
 }

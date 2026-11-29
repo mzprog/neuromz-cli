@@ -189,6 +189,218 @@ static void print_shape(const nmz_layer *l) {
     }
 }
 
+/* show importance --data FILE [--groups SPEC] [--repeats N] [--seed N] [--limit N] (DESIGN C16) */
+typedef struct rank_item {
+    int g;
+    double v;
+} rank_item;
+
+static int by_delta(const void *a, const void *b) {
+    double x = ((const rank_item *)a)->v, y = ((const rank_item *)b)->v;
+    return (x < y) - (x > y);
+}
+
+/* print and --json an importance result (local and remote alike) */
+void cli_print_importance(const nmz_importance *imp, const char *data) {
+    rank_item *it = malloc((size_t)imp->n_groups * sizeof *it + 1);
+    int k, none = 0, shown = 0;
+    if (!it) return;
+    for (k = 0; k < imp->n_groups; k++) {
+        it[k].g = k;
+        it[k].v = isnan(imp->delta[k]) ? -HUGE_VAL : imp->delta[k];
+    }
+    qsort(it, (size_t)imp->n_groups, sizeof *it, by_delta);
+    printf("Input importance on %s: %d samples, %d group(s), %d permutation(s) each; loss with nothing permuted "
+           "%.6g\n", data, imp->samples, imp->n_groups, imp->repeats, imp->base_loss);
+    printf("  %4s  %-24s %6s  %-26s %-12s\n", "rank", "group", "inputs", "loss increase (95% interval)", "weight RMS");
+    cli_json_int("samples", imp->samples);
+    cli_json_int("repeats", imp->repeats);
+    cli_json_num("base_loss", imp->base_loss);
+    cli_json_num("scale_ratio", imp->scale_ratio);
+    cli_json_begin_arr("groups");
+    for (k = 0; k < imp->n_groups; k++) {
+        int g = it[k].g;
+        int no_effect = isnan(imp->delta[g]) || (!isnan(imp->ci[g]) ? imp->delta[g] - imp->ci[g] <= 0.0
+                                                                     : imp->delta[g] <= 1e-12 * (1.0 + imp->base_loss));
+        char ci[48], w[24];
+        if (isnan(imp->ci[g])) snprintf(ci, sizeof ci, "%.4g", imp->delta[g]);
+        else snprintf(ci, sizeof ci, "%.4g [%.4g, %.4g]", imp->delta[g], imp->delta[g] - imp->ci[g], imp->delta[g] + imp->ci[g]);
+        if (isnan(imp->weight[g])) snprintf(w, sizeof w, "-");
+        else snprintf(w, sizeof w, "%.4g", imp->weight[g]);
+        none += no_effect;
+        if (shown < 40 || k == imp->n_groups - 1) {
+            printf("  %4d  %-24.24s %6d  %-26s %-12s%s\n", k + 1, imp->names[g], imp->size[g], ci, w,
+                   no_effect ? "  no measurable effect" : "");
+            shown++;
+        } else if (shown == 40) {
+            printf("  ... (%d more; --json has them all)\n", imp->n_groups - 41);
+            shown++;
+        }
+        cli_json_begin_obj(NULL);
+        cli_json_int("rank", k + 1);
+        cli_json_str("name", imp->names[g]);
+        cli_json_int("inputs", imp->size[g]);
+        cli_json_num("delta", imp->delta[g]);
+        cli_json_num("ci95", imp->ci[g]);
+        cli_json_num("weight_rms", imp->weight[g]);
+        cli_json_bool("no_effect", no_effect);
+        cli_json_end_obj();
+    }
+    cli_json_end_arr();
+    if (none) {
+        int first = 1;
+        printf("  no measurable effect (the interval reaches 0) in %d group(s):", none);
+        for (k = 0; k < imp->n_groups && none; k++) {
+            int g = it[k].g;
+            if (isnan(imp->delta[g]) || (!isnan(imp->ci[g]) ? imp->delta[g] - imp->ci[g] <= 0.0
+                                                              : imp->delta[g] <= 1e-12 * (1.0 + imp->base_loss))) {
+                printf("%s %s", first ? "" : ",", imp->names[g]);
+                first = 0;
+            }
+        }
+        printf("\n");
+    }
+    if (!isnan(imp->scale_ratio) && imp->scale_ratio > 10.0)
+        printf("  warning: the inputs are not on a common scale (their standard deviations, as the first layer sees "
+               "them, differ %.0f times): the weight norms do not compare; the permutation ranking does\n",
+               imp->scale_ratio);
+    printf("  (loss increase: the loss when the group's columns are shuffled between the samples, minus the loss "
+           "with nothing shuffled; the weights are the first layer's, root mean square over the group's inputs)\n");
+    free(it);
+}
+
+static int show_importance(cli_state *st, int argc, char **argv) {
+    const char *data = NULL, *groups = NULL;
+    nmz_importance_opts io = nmz_importance_defaults();
+    nmz_importance *imp = NULL;
+    nmz_dataset *ds = NULL;
+    int *go = NULL, ng = 0, i, k, rc = 1;
+    char **names = NULL;
+    long n;
+    cli_data_opts d;
+    cli_data_defaults(&d);
+    if (!need_net(st)) return 1;
+    for (i = 2; i < argc; i++) {
+        int r;
+        const char *v;
+        if (!strcmp(argv[i], "--data")) {
+            if (!(data = cli_opt_value(argc, argv, &i))) return 1;
+        } else if (!strcmp(argv[i], "--groups")) {
+            if (!(groups = cli_opt_value(argc, argv, &i))) return 1;
+        } else if (!strcmp(argv[i], "--repeats") || !strcmp(argv[i], "--seed")) {
+            const char *opt = argv[i];
+            if (!(v = cli_opt_value(argc, argv, &i))) return 1;
+            if (!cli_parse_int(v, !strcmp(opt, "--seed") ? 0 : 1, !strcmp(opt, "--seed") ? 2147483647L : 1000, &n))
+                return fail(!strcmp(opt, "--seed") ? "--seed needs a whole number >= 0, got '%s'"
+                                                  : "--repeats needs 1..1000, got '%s'",
+                            v);
+            if (!strcmp(opt, "--seed")) io.seed = (uint64_t)n;
+            else io.repeats = (int)n;
+        } else if (!strcmp(argv[i], "--limit")) {
+            if (!parse_limit(argc, argv, &i, &io.limit)) return 1;
+        } else if (parse_header_opt(argv[i], &d.header)) {
+            continue;
+        } else if ((r = cli_data_option(argc, argv, &i, &d)) != 0) {
+            if (r < 0) return 1;
+        } else {
+            return fail("unknown argument '%s' for show importance", argv[i]);
+        }
+    }
+    d.want_names = 1;
+    if (!data)
+        return fail("usage: show importance --data FILE [--groups inputs|features|ages[:N]|NAME=COLS;...] [--repeats N] "
+                    "[--seed N] [--limit N]%s", NULL);
+    if (cli_load_data_ex(st, data, 1, &d, &ds)) return 1;
+    if (nmz_importance_groups(ds, groups, &go, &names, &ng) != NMZ_OK) {
+        lib_fail("show importance");
+        goto out;
+    }
+    if (nmz_net_importance(st->net, ds, go, names, ng, &io, &imp) != NMZ_OK) {
+        lib_fail("show importance");
+        goto out;
+    }
+    cli_print_importance(imp, data);
+    rc = 0;
+out:
+    nmz_importance_free(imp);
+    for (k = 0; k < ng; k++) free(names[k]);
+    free(names);
+    free(go);
+    nmz_dataset_free(ds);
+    return rc;
+}
+
+/* pack FILE [-o|--out OUT.nmzd] [--header|--no-header]: a CSV as .nmzd (DESIGN C12) */
+static int cmd_pack(cli_state *st, int argc, char **argv) {
+    const char *in = NULL, *out = NULL;
+    char def[1100];
+    int i, header = -1, c;
+    nmz_table *t = NULL;
+    nmz_table_opts to = nmz_table_defaults();
+    double t0 = cli_now();
+    long long a = 0, b = 0;
+    FILE *f;
+    (void)st;
+    for (i = 1; i < argc; i++) {
+        if (parse_header_opt(argv[i], &header)) continue;
+        if (!strcmp(argv[i], "--out") || !strcmp(argv[i], "-o")) {
+            if (!(out = cli_opt_value(argc, argv, &i))) return 1;
+        } else if (!strcmp(argv[i], "--delimiter")) {
+            const char *v = cli_opt_value(argc, argv, &i);
+            if (!v) return 1;
+            if (strlen(v) != 1 && strcmp(v, "\\t")) return fail("--delimiter is one character (or \\t), got '%s'", v);
+            to.delimiter = !strcmp(v, "\\t") ? '\t' : v[0];
+        } else if (cli_is_option(argv[i]) || in) {
+            return fail("usage: pack FILE.csv [-o FILE.nmzd] [--header|--no-header] [--delimiter C]%s", NULL);
+        } else {
+            in = argv[i];
+        }
+    }
+    if (!in) return fail("usage: pack FILE.csv [-o FILE.nmzd] [--header|--no-header] [--delimiter C]%s", NULL);
+    if (!out) {
+        const char *dot = strrchr(in, '.'), *slash = strrchr(in, '/');
+        size_t n = dot && (!slash || dot > slash) ? (size_t)(dot - in) : strlen(in);
+        snprintf(def, sizeof def, "%.*s.nmzd", (int)(n < 1000 ? n : 1000), in);
+        out = def;
+    }
+    if (nmz_table_load(&t, in, &to) != NMZ_OK) return lib_fail("cannot read data");
+    if (nmz_table_save_nmzd(t, header, out) != NMZ_OK) {
+        nmz_table_free(t);
+        return lib_fail("pack");
+    }
+    nmz_table_free(t);
+    if ((f = cli_fopen(in, "rb")) != NULL) {
+        fseek(f, 0, SEEK_END);
+        a = ftell(f);
+        fclose(f);
+    }
+    if ((f = cli_fopen(out, "rb")) != NULL) {
+        fseek(f, 0, SEEK_END);
+        b = ftell(f);
+        fclose(f);
+    }
+    if (nmz_table_load(&t, out, NULL) != NMZ_OK) return lib_fail("reading the packed file back");
+    printf("Packed %s into %s: %d rows x %d columns, %lld -> %lld bytes (%.0f%%), %.1fs\n", in, out, nmz_table_rows(t),
+           nmz_table_cols(t), a, b, a > 0 ? 100.0 * (double)b / (double)a : 0.0, cli_now() - t0);
+    printf("  columns:");
+    for (c = 0; c < nmz_table_cols(t) && c < 12; c++)
+        printf(" %s%s%s", nmz_table_col_name(t, c), nmz_table_col_classes(t, c) ? " (labels)" : "",
+               c + 1 < nmz_table_cols(t) ? "," : "");
+    if (nmz_table_cols(t) > 12) printf(" ... %s", nmz_table_col_name(t, nmz_table_cols(t) - 1));
+    printf("\n");
+    cli_json_str("in", in);
+    cli_json_str("out", out);
+    cli_json_int("rows", nmz_table_rows(t));
+    cli_json_int("cols", nmz_table_cols(t));
+    cli_json_int("bytes_in", a);
+    cli_json_int("bytes_out", b);
+    cli_json_begin_arr("columns");
+    for (c = 0; c < nmz_table_cols(t); c++) cli_json_str(NULL, nmz_table_col_name(t, c));
+    cli_json_end_arr();
+    nmz_table_free(t);
+    return 0;
+}
+
 static int cmd_show(cli_state *st, int argc, char **argv) {
     int i, j, weights = 0, filters = 0, n_cls, fitted = 0, groups = 0, header = -1;
     long sample = 0;
@@ -202,6 +414,7 @@ static int cmd_show(cli_state *st, int argc, char **argv) {
     if (argc > 1 && (!strcmp(argv[1], "gates") || !strcmp(argv[1], "attention") || !strcmp(argv[1], "sample")) &&
         cli_device_apply(st))
         return 1;
+    if (argc > 1 && !strcmp(argv[1], "importance")) return cli_device_apply(st) ? 1 : show_importance(st, argc, argv);
     if (argc > 1 && !strcmp(argv[1], "gates")) return show_gates(st, argc, argv);
     if (argc > 1 && !strcmp(argv[1], "attention")) return show_attention(st, argc, argv);
     if (argc > 1 && !strcmp(argv[1], "params")) {
@@ -657,6 +870,7 @@ static int on_batch(const nmz_batch_info *b, void *user) {
 
 static int on_epoch(const nmz_epoch_info *info, void *user) {
     progress *p = user;
+    cli_json_epoch(info);
     if (p->quiet) return 0;
     clear_line(p);
     if (info->epoch == 1 || info->epoch % p->every == 0 || info->epoch == p->max_epochs || p->has_val)
@@ -709,47 +923,117 @@ static int cmd_train(cli_state *st, int argc, char **argv) {
 static int train_body(cli_state *st, int argc, char **argv) {
     nmz_train_opts o;
     nmz_train_result res;
-    nmz_dataset *ds = NULL, *vds = NULL;
+    nmz_dataset **parts = NULL, *vds = NULL;
     progress pr;
-    const char *spec = NULL, *val_file = NULL;
+    const char *val_file = NULL, *norm_from = NULL, *groups = NULL, *spec;
+    char **specs = NULL, **files = NULL;
+    cli_data_opts d;
+    nmz_parts_opts po;
     unsigned mask = 0;
-    int i, header = -1, limit = 0, fitted_before = 0, fitted_after = 0;
+    int i, k, n_specs = 0, n_files = 0, fitted_before = 0, fitted_after = 0, rc = 1, total = 0;
     long every = 0;
+    uint64_t seed = 1;
     nmz_status s;
     memset(&pr, 0, sizeof pr);
+    memset(&po, 0, sizeof po);
+    cli_data_defaults(&d);
     if (!need_net(st)) return 1;
     o = *nmz_net_train_config(st->net);
+    if (!(specs = calloc((size_t)argc + 1, sizeof *specs))) return fail("out of memory%s", NULL);
     for (i = 1; i < argc; i++) {
         int r;
         if (cli_is_option(argv[i])) {
             r = cli_train_option(argc, argv, &i, &o, &mask);
-            if (r < 0) return 1;
+            if (r < 0) goto out;
             if (r) continue;
-            if (parse_header_opt(argv[i], &header)) continue;
+            r = cli_data_option(argc, argv, &i, &d);
+            if (r < 0) goto out;
+            if (r) continue;
+            if (parse_header_opt(argv[i], &d.header)) continue;
             if (!strcmp(argv[i], "--quiet")) {
                 pr.quiet = 1;
             } else if (!strcmp(argv[i], "--limit")) {
-                if (!parse_limit(argc, argv, &i, &limit)) return 1;
+                if (!parse_limit(argc, argv, &i, &d.limit)) goto out;
             } else if (!strcmp(argv[i], "--val-file")) {
-                if (!(val_file = cli_opt_value(argc, argv, &i))) return 1;
+                if (!(val_file = cli_opt_value(argc, argv, &i))) goto out;
+            } else if (!strcmp(argv[i], "--normalize-from")) {
+                if (!(norm_from = cli_opt_value(argc, argv, &i))) goto out;
+            } else if (!strcmp(argv[i], "--normalize-groups")) {
+                if (!(groups = cli_opt_value(argc, argv, &i))) goto out;
+                if (strcmp(groups, "feature") && strcmp(groups, "channel")) {
+                    fail("--normalize-groups is feature (one per input value) or channel (one per channel or "
+                         "feature column), not '%s'", groups);
+                    goto out;
+                }
+            } else if (!strcmp(argv[i], "--shuffle-files")) {
+                po.shuffle_parts = 1;
+            } else if (!strcmp(argv[i], "--seed")) {
+                const char *v = cli_opt_value(argc, argv, &i);
+                if (!v || !cli_parse_u64(v, &seed)) {
+                    if (v) fail("--seed needs a whole number >= 0, got '%s'", v);
+                    goto out;
+                }
             } else if (!strcmp(argv[i], "--every")) {
                 const char *v = cli_opt_value(argc, argv, &i);
-                if (!v || !cli_parse_int(v, 1, 1000000000L, &every))
-                    return v ? fail("--every needs a positive integer, got '%s'", v) : 1;
+                if (!v || !cli_parse_int(v, 1, 1000000000L, &every)) {
+                    if (v) fail("--every needs a positive integer, got '%s'", v);
+                    goto out;
+                }
             } else {
-                return fail("unknown option '%s' for train (see `help train`)", argv[i]);
+                fail("unknown option '%s' for train (see `help train`)", argv[i]);
+                goto out;
             }
-        } else if (!spec) {
-            spec = argv[i];
         } else {
-            return fail("train takes one dataset; unexpected '%s'", argv[i]);
+            specs[n_specs++] = argv[i];
         }
     }
-    if (!spec) return fail("usage: train DATA [options]   DATA = FILE.csv, mnist, or an IDX images file%s", NULL);
-    if (cli_load_data(st, spec, 0, limit, header, o.seq_len, &ds)) return 1;
-    if (val_file && cli_load_data(st, val_file, 1, 0, header, o.seq_len, &vds)) {
-        nmz_dataset_free(ds);
-        return 1;
+    if (!n_specs) {
+        fail("usage: train DATA... [options]   DATA = FILE.csv, FILE.nmzd, a glob, @LIST, mnist, or an IDX images "
+             "file%s", NULL);
+        goto out;
+    }
+    if (cli_expand_files(n_specs, specs, &files, &n_files)) goto out;
+    spec = files[0];
+    po.seed = seed;
+    if (groups && nmz_net_set_normalization_groups(st->net, !strcmp(groups, "feature") ? NMZ_NORM_GROUPS_FEATURE
+                                                                                       : NMZ_NORM_GROUPS_CHANNEL) != NMZ_OK) {
+        lib_fail("--normalize-groups");
+        goto out;
+    }
+    if (!(parts = calloc((size_t)n_files, sizeof *parts))) {
+        fail("out of memory%s", NULL);
+        goto out;
+    }
+    d.seq_len = o.seq_len;
+    for (k = 0; k < n_files; k++) {
+        if (cli_load_data_ex(st, files[k], 0, &d, &parts[k])) goto out;
+        total += parts[k]->n_samples;
+    }
+    if (val_file) {
+        cli_data_opts dv = d;
+        dv.limit = 0;
+        if (cli_load_data_ex(st, val_file, 1, &dv, &vds)) goto out;
+    }
+    if (norm_from) { /* fitted on a file you choose, before the run (decision C14) */
+        nmz_dataset *nd = NULL;
+        cli_data_opts dn = d;
+        dn.limit = 0;
+        if (nmz_net_normalization(st->net, NULL, NULL, NULL, NULL) == NMZ_NORM_NONE) {
+            fail("--normalize-from: this model has no input normalization (set --normalize zscore or minmax)%s", NULL);
+            goto out;
+        }
+        if (cli_load_data_ex(st, norm_from, 1, &dn, &nd)) goto out;
+        s = nmz_net_fit_normalization(st->net, nd);
+        if (s == NMZ_OK)
+            printf("Input normalization (%s, %s groups) fitted on %s: %d rows\n",
+                   nmz_norm_name(nmz_net_normalization(st->net, NULL, NULL, NULL, NULL)),
+                   nmz_net_normalization_groups(st->net) == NMZ_NORM_GROUPS_FEATURE ? "feature" : "channel", norm_from,
+                   nd->n_samples);
+        nmz_dataset_free(nd);
+        if (s != NMZ_OK) {
+            lib_fail("--normalize-from");
+            goto out;
+        }
     }
     pr.max_epochs = o.max_epochs;
     pr.every = every ? (int)every : (o.max_epochs >= 20 ? o.max_epochs / 20 : 1);
@@ -762,10 +1046,28 @@ static int train_body(cli_state *st, int argc, char **argv) {
     o.on_batch = on_batch;
     o.user = &pr;
     nmz_net_normalization(st->net, &fitted_before, NULL, NULL, NULL);
-    printf("Training on %s: %d samples%s, %d input(s), %d output(s)\n", spec, ds->n_samples,
-           limit ? " (--limit)" : "", ds->n_inputs, ds->n_outputs);
+    if (n_files == 1) {
+        printf("Training on %s: %d samples%s, %d input(s), %d output(s)", spec, parts[0]->n_samples,
+               d.limit ? " (--limit)" : "", parts[0]->n_inputs, parts[0]->n_outputs);
+    } else {
+        printf("Training on %d files: %d samples%s, %d input(s), %d output(s)", n_files, total,
+               d.limit ? " (--limit per file)" : "", parts[0]->n_inputs, parts[0]->n_outputs);
+    }
+    if (d.windowed)
+        printf(" (windows of %d rows x %d features, stride %d)", d.win.window, parts[0]->sample_shape[1], d.win.stride);
+    printf("\n");
+    if (n_files > 1) {
+        printf("  files, %s:", po.shuffle_parts ? "in a new order every epoch" : "in this order every epoch");
+        for (k = 0; k < n_files && k < 6; k++) printf(" %s (%d)%s", files[k], parts[k]->n_samples, k + 1 < n_files ? "," : "");
+        if (n_files > 6) printf(" ... %s (%d)", files[n_files - 1], parts[n_files - 1]->n_samples);
+        if (po.shuffle_parts) printf(" [--seed %llu]", (unsigned long long)seed);
+        printf("\n");
+    } else if (po.shuffle_parts) {
+        printf("  (--shuffle-files with one file: nothing to shuffle)\n");
+    }
     if (vds)
-        printf("Validating on %s: %d samples (all of %s is used for training)\n", val_file, vds->n_samples, spec);
+        printf("Validating on %s: %d samples (all of %s is used for training)\n", val_file, vds->n_samples,
+               n_files == 1 ? spec : "the files");
     {
         char value[16], why[320];
         const char *tag;
@@ -777,23 +1079,36 @@ static int train_body(cli_state *st, int argc, char **argv) {
     }
     printf("  ");
     cli_print_train_config(&o);
-    if (o.batch_size > ds->n_samples)
-        printf("  (batch %d > %d samples: using the full dataset as one batch)\n", o.batch_size, ds->n_samples);
+    if (n_files == 1 && o.batch_size > parts[0]->n_samples)
+        printf("  (batch %d > %d samples: using the full dataset as one batch)\n", o.batch_size, parts[0]->n_samples);
     if (!pr.quiet)
         printf("  (each epoch line: the whole %s re-evaluated after the epoch's updates; the live bar shows the "
                "last batch)\n",
                pr.has_val ? "training set (loss) and validation set (val)" : "training set");
-    s = nmz_net_train_val(st->net, ds, vds, &o, &res);
+    cli_json_begin_arr("history"); /* --json: every epoch (on_epoch) */
+    if (n_files == 1 && !po.shuffle_parts)
+        s = nmz_net_train_val(st->net, parts[0], vds, &o, &res);
+    else
+        s = nmz_net_train_parts(st->net, (const nmz_dataset *const *)parts, n_files, vds, &o, &po, &res);
+    cli_json_end_arr();
     clear_line(&pr);
     st->dirty = 1;
     if (s == NMZ_OK) remember_data_source(st, spec);
     nmz_net_normalization(st->net, &fitted_after, NULL, NULL, NULL);
-    if (!fitted_before && fitted_after)
-        printf("  (input normalization was fitted on this data and is now part of the model)\n");
+    if (!fitted_before && fitted_after) {
+        if (n_files == 1)
+            printf("  (input normalization was fitted on this data and is now part of the model)\n");
+        else
+            printf("  (input normalization was fitted on the %d training rows of all %d files and is now part of the "
+                   "model)\n", res.norm_fit_rows, n_files);
+        if (res.norm_fit_rows > 0 && res.norm_fit_rows < 1000)
+            printf("  warning: the normalization was fitted on %d rows only. If more data comes in later calls (a file "
+                   "per call), its statistics are this file's: fit them on a representative file (--normalize-from "
+                   "FILE) or train on all the files in one run\n", res.norm_fit_rows);
+    }
     if (s != NMZ_OK) {
-        nmz_dataset_free(ds);
-        nmz_dataset_free(vds);
-        return lib_fail("training stopped");
+        lib_fail("training stopped");
+        goto out;
     }
     if (res.converged)
         printf("Converged after %d epoch(s): loss %.6g <= target %g, ", res.epochs, res.loss, o.target_loss);
@@ -811,6 +1126,8 @@ static int train_body(cli_state *st, int argc, char **argv) {
     if (vds || o.val_fraction > 0) {
         if (vds)
             printf("  validation (%s): loss %.6g", val_file, res.val_loss);
+        else if (n_files > 1)
+            printf("  validation (last %g%% of each file): loss %.6g", 100.0 * o.val_fraction, res.val_loss);
         else
             printf("  validation (last %g%% of the data): loss %.6g", 100.0 * o.val_fraction, res.val_loss);
         if (pr.ce) printf(", perplexity %.3f", exp(res.val_loss));
@@ -821,32 +1138,92 @@ static int train_body(cli_state *st, int argc, char **argv) {
         printf("  hint: try more epochs (--epochs), another learning rate (--lr), more hidden units, or a looser "
                "--target-loss\n");
     cli_device_memory_report();
-    nmz_dataset_free(ds);
+    cli_json_train(&res, n_files, total);
+    rc = 0;
+out:
+    for (k = 0; parts && k < n_files; k++) nmz_dataset_free(parts[k]);
+    free(parts);
     nmz_dataset_free(vds);
+    cli_free_files(files, n_files);
+    free(specs);
+    return rc;
+}
+
+/* the names of the prediction columns: a classifier's classes, a Gaussian
+ * NLL's means and standard deviations, else out0, out1, ... */
+static void output_name(cli_state *st, int k, char *buf, size_t n) {
+    int n_out = nmz_net_output_size(st->net), n_cls = nmz_net_class_count(st->net);
+    if (n_cls == n_out) {
+        snprintf(buf, n, "p_%s", nmz_net_class_name(st->net, k));
+    } else if (nmz_net_loss_kind(st->net) == NMZ_LOSS_GAUSSIAN_NLL) {
+        snprintf(buf, n, "%s%d", k < n_out / 2 ? "mean" : "sd", k < n_out / 2 ? k : k - n_out / 2);
+    } else {
+        snprintf(buf, n, "out%d", k);
+    }
+}
+
+/* one line per row: the predictions (and the targets), every number as
+ * %.9g, which a float reads back exactly (DESIGN C15). path "-" = stdout. */
+int cli_write_predictions(cli_state *st, const char *path, const nmz_dataset *ds, const float *y, int header) {
+    FILE *f = !strcmp(path, "-") ? stdout : cli_fopen(path, "wb");
+    int n_out = nmz_net_output_size(st->net), r, k, nt = ds->n_outputs;
+    char nm[96];
+    if (!f) return fail("cannot write '%s'", path);
+    if (header) {
+        for (k = 0; k < n_out; k++) {
+            output_name(st, k, nm, sizeof nm);
+            fprintf(f, "%s%s", k ? "," : "", nm);
+        }
+        for (k = 0; k < nt; k++) fprintf(f, ",target%d", k);
+        fputc('\n', f);
+    }
+    for (r = 0; r < ds->n_samples; r++) {
+        for (k = 0; k < n_out; k++) fprintf(f, "%s%.9g", k ? "," : "", (double)y[(size_t)r * n_out + k]);
+        for (k = 0; k < nt; k++) fprintf(f, ",%.9g", (double)ds->y[(size_t)r * nt + k]);
+        fputc('\n', f);
+    }
+    if (f != stdout && fclose(f) != 0) return fail("cannot write '%s'", path);
+    if (f == stdout) fflush(stdout);
     return 0;
 }
 
-/* ------------------------------------------------------------ test/predict */
+static int is_forecast_loss(const nmz_net *net) {
+    nmz_loss k = nmz_net_loss_kind(net);
+    return k == NMZ_LOSS_HUBER || k == NMZ_LOSS_GAUSSIAN_NLL || k == NMZ_LOSS_HEADS;
+}
 
 static int cmd_test(cli_state *st, int argc, char **argv) {
     nmz_dataset *ds = NULL;
-    const char *spec = NULL;
+    const char *spec = NULL, *out_path = NULL;
     double loss, acc, t0;
-    int i, header = -1, n_out, n_cls, limit = 0;
+    int i, n_out, n_cls, rc = 1;
     float *y = NULL;
+    cli_data_opts d;
+    cli_data_defaults(&d);
     if (!need_net(st)) return 1;
     for (i = 1; i < argc; i++) {
-        if (parse_header_opt(argv[i], &header)) continue;
+        int r;
+        if (parse_header_opt(argv[i], &d.header)) continue;
         if (!strcmp(argv[i], "--limit")) {
-            if (!parse_limit(argc, argv, &i, &limit)) return 1;
+            if (!parse_limit(argc, argv, &i, &d.limit)) return 1;
             continue;
         }
-        if (cli_is_option(argv[i])) return fail("unknown option '%s' for test", argv[i]);
+        if (!strcmp(argv[i], "--out")) {
+            if (!(out_path = cli_opt_value(argc, argv, &i))) return 1;
+            continue;
+        }
+        if (cli_is_option(argv[i])) {
+            if ((r = cli_data_option(argc, argv, &i, &d)) < 0) return 1;
+            if (r) continue;
+            return fail("unknown option '%s' for test", argv[i]);
+        }
         if (spec) return fail("test takes one dataset; unexpected '%s'", argv[i]);
         spec = argv[i];
     }
-    if (!spec) return fail("usage: test DATA [--limit N]   DATA = FILE.csv, mnist (= test set), or an IDX file%s", NULL);
-    if (cli_load_data(st, spec, 1, limit, header, 0, &ds)) return 1;
+    if (!spec)
+        return fail("usage: test DATA [--limit N] [--out FILE.csv]   DATA = FILE.csv, FILE.nmzd, mnist (= test set), or "
+                    "an IDX file%s", NULL);
+    if (cli_load_data_ex(st, spec, 1, &d, &ds)) return 1;
     t0 = cli_now();
     if (nmz_net_evaluate(st->net, ds, &loss, &acc) != NMZ_OK) {
         nmz_dataset_free(ds);
@@ -857,10 +1234,38 @@ static int cmd_test(cli_state *st, int argc, char **argv) {
         printf("perplexity %.3f (per character)   ", exp(loss));
     print_acc(acc);
     printf(ds->time_steps ? " (next character)\n" : "\n");
-    n_out = ds->n_outputs;
+    cli_json_int("samples", ds->n_samples);
+    cli_json_num("loss", loss);
+    cli_json_num("accuracy", acc);
+    if (nmz_net_loss_kind(st->net) == NMZ_LOSS_CROSS_ENTROPY && ds->time_steps) cli_json_num("perplexity", exp(loss));
+    n_out = nmz_net_output_size(st->net);
     n_cls = nmz_net_class_count(st->net);
-    /* a confusion matrix for a classifier only: regression (accuracy n/a) has no classes to confuse */
-    if (n_out > 1 && n_out <= 20 && isfinite(acc) && (y = malloc(sizeof(float) * (size_t)n_out)) != NULL) {
+    if (nmz_net_loss_kind(st->net) == NMZ_LOSS_HEADS) { /* each head on its own (decision 195) */
+        int nh = nmz_net_loss_head_count(st->net), h;
+        double hl[NMZ_MAX_LOSS_HEADS], ha[NMZ_MAX_LOSS_HEADS], L, A;
+        if (nmz_net_evaluate_heads(st->net, ds, &L, &A, hl, ha) == NMZ_OK) {
+            cli_json_begin_arr("heads");
+            for (h = 0; h < nh; h++) {
+                nmz_loss_head hd;
+                nmz_net_loss_head(st->net, h, &hd);
+                printf("  head %d (%s, outputs %d-%d, weight %g): loss %.6g", h + 1, nmz_head_kind_name(hd.kind), hd.first,
+                       hd.first + hd.count - 1, (double)hd.weight, hl[h]);
+                if (!isnan(ha[h])) printf("   accuracy %.1f%%", 100.0 * ha[h]);
+                printf("\n");
+                cli_json_begin_obj(NULL);
+                cli_json_str("kind", nmz_head_kind_name(hd.kind));
+                cli_json_int("first", hd.first);
+                cli_json_int("count", hd.count);
+                cli_json_float("weight", hd.weight);
+                cli_json_num("loss", hl[h]);
+                cli_json_num("accuracy", ha[h]);
+                cli_json_end_obj();
+            }
+            cli_json_end_arr();
+        }
+    } else if (!is_forecast_loss(st->net) && n_out > 1 && n_out <= 20 && isfinite(acc) && ds->n_outputs == n_out &&
+               (y = malloc(sizeof(float) * (size_t)n_out)) != NULL) {
+        /* a confusion matrix for a classifier only: regression (accuracy n/a) has no classes to confuse */
         int *cm = calloc((size_t)(n_out * n_out), sizeof *cm), r, c;
         if (cm) {
             for (r = 0; r < ds->n_samples; r++) {
@@ -870,19 +1275,98 @@ static int cmd_test(cli_state *st, int argc, char **argv) {
             printf("  confusion matrix (rows = true class, columns = predicted)\n  %14s", "");
             for (c = 0; c < n_out; c++) printf(" %*.10s", n_out > 8 ? 6 : 10, n_cls == n_out ? nmz_net_class_name(st->net, c) : "");
             printf("\n");
+            cli_json_begin_arr("confusion");
             for (r = 0; r < n_out; r++) {
                 char lbl[32];
                 snprintf(lbl, sizeof lbl, "%d", r + 1);
                 printf("  %14.14s", n_cls == n_out ? nmz_net_class_name(st->net, r) : lbl);
-                for (c = 0; c < n_out; c++) printf(" %*d", n_out > 8 ? 6 : 10, cm[r * n_out + c]);
+                cli_json_begin_arr(NULL);
+                for (c = 0; c < n_out; c++) {
+                    printf(" %*d", n_out > 8 ? 6 : 10, cm[r * n_out + c]);
+                    cli_json_int(NULL, cm[r * n_out + c]);
+                }
+                cli_json_end_arr();
                 printf("\n");
             }
+            cli_json_end_arr();
             free(cm);
         }
+        free(y);
+        y = NULL;
     }
+    if (out_path) { /* the predictions of every row, beside the targets */
+        if (ds->time_steps) {
+            fail("test --out is for rows of numbers, not text%s", NULL);
+            goto out;
+        }
+        y = malloc(sizeof(float) * (size_t)ds->n_samples * (size_t)n_out + 1);
+        if (!y || nmz_net_predict_batch(st->net, ds->x, ds->n_samples, y) != NMZ_OK) {
+            lib_fail("test --out");
+            goto out;
+        }
+        if (cli_write_predictions(st, out_path, ds, y, 1)) goto out;
+        if (strcmp(out_path, "-")) printf("  per-row predictions and targets: %s (%d rows)\n", out_path, ds->n_samples);
+        cli_json_str("out", out_path);
+    }
+    rc = 0;
+out:
     free(y);
     nmz_dataset_free(ds);
-    return 0;
+    return rc;
+}
+
+/* predict --data FILE [--out FILE.csv] [--limit N]: every row (DESIGN C15) */
+static int predict_file(cli_state *st, int argc, char **argv) {
+    const char *data = NULL, *out_path = NULL;
+    nmz_dataset *ds = NULL;
+    float *y = NULL;
+    int i, rc = 1, header = 1;
+    double t0;
+    cli_data_opts d;
+    cli_data_defaults(&d);
+    d.inputs_only = 1;
+    for (i = 1; i < argc; i++) {
+        int r;
+        if (!strcmp(argv[i], "--data")) {
+            if (!(data = cli_opt_value(argc, argv, &i))) return 1;
+        } else if (!strcmp(argv[i], "--out")) {
+            if (!(out_path = cli_opt_value(argc, argv, &i))) return 1;
+        } else if (!strcmp(argv[i], "--limit")) {
+            if (!parse_limit(argc, argv, &i, &d.limit)) return 1;
+        } else if (!strcmp(argv[i], "--no-out-header")) {
+            header = 0;
+        } else if (parse_header_opt(argv[i], &d.header)) {
+            continue;
+        } else if ((r = cli_data_option(argc, argv, &i, &d)) != 0) {
+            if (r < 0) return 1;
+        } else {
+            return fail("unknown argument '%s' for predict --data (see `help predict`)", argv[i]);
+        }
+    }
+    if (cli_load_data_ex(st, data, 1, &d, &ds)) return 1;
+    if (ds->time_steps) {
+        nmz_dataset_free(ds);
+        return fail("predict --data is for rows of numbers; a text model generates (`generate`)%s", NULL);
+    }
+    t0 = cli_now();
+    y = malloc(sizeof(float) * (size_t)ds->n_samples * (size_t)nmz_net_output_size(st->net) + 1);
+    if (!y || nmz_net_predict_batch(st->net, ds->x, ds->n_samples, y) != NMZ_OK) {
+        lib_fail("predict");
+        goto out;
+    }
+    if (cli_write_predictions(st, out_path ? out_path : "-", ds, y, header)) goto out;
+    if (out_path) {
+        double dt = cli_now() - t0;
+        printf("Predicted %d rows of %s into %s (%.2fs, %.0f rows/s)\n", ds->n_samples, data, out_path, dt,
+               dt > 0 ? ds->n_samples / dt : 0.0);
+    }
+    cli_json_int("rows", ds->n_samples);
+    cli_json_str("out", out_path ? out_path : "-");
+    rc = 0;
+out:
+    free(y);
+    nmz_dataset_free(ds);
+    return rc;
 }
 
 /* read exactly n numbers from argv[*i...] (stops at an option) */
@@ -1015,9 +1499,14 @@ static int parse_sample(cli_state *st, int argc, char **argv, sample_args *a, in
 
 static int cmd_predict(cli_state *st, int argc, char **argv) {
     sample_args a;
-    int n_out, k, n_cls, rc = 1;
+    int n_out, k, n_cls, rc = 1, has_data = 0, has_sample = 0;
     float *y = NULL;
     if (!need_net(st)) return 1;
+    for (k = 1; k < argc; k++) {
+        has_data |= !strcmp(argv[k], "--data") || !strcmp(argv[k], "--out");
+        has_sample |= !strcmp(argv[k], "--sample");
+    }
+    if (has_data && !has_sample) return predict_file(st, argc, argv); /* every row of a file */
     if (parse_sample(st, argc, argv, &a, 0, 0)) goto out;
     n_out = nmz_net_output_size(st->net);
     y = malloc(sizeof(float) * (size_t)n_out);
@@ -1031,9 +1520,10 @@ static int cmd_predict(cli_state *st, int argc, char **argv) {
         if (n_cls == n_out)
             printf("  %s %.4f", nmz_net_class_name(st->net, k), (double)y[k]);
         else
-            printf("  %.6g", (double)y[k]);
+            printf("  %s", cli_fmt_output(y[k]));
     }
     printf("\n");
+    cli_json_floats("outputs", y, n_out);
     if (n_out > 1 && nmz_net_loss_kind(st->net) == NMZ_LOSS_CROSS_ENTROPY) {
         int b = argmax(y, n_out);
         if (n_cls == n_out)
@@ -1665,6 +2155,11 @@ static const cmd k_cmds[] = {
      "  position directly (the text must fit the context window)."},
     {"gradcheck", cmd_gradcheck, "gradcheck (X1 ... Xn --target T... | --sample N [--data SPEC] | --text TEXT)",
      "Compare every backprop gradient with a numerical derivative (L(w+e)-L(w-e))/2e."},
+    {"pack", cmd_pack, "pack FILE.csv [-o FILE.nmzd] [--header|--no-header] [--delimiter C]",
+     "Convert a CSV file to .nmzd (binary float32 with the shape and column names, docs/DESIGN.md of the\n"
+     "  library section 7.1): read in a fraction of the time, smaller than long decimals, and uploaded as it\n"
+     "  is in remote mode. A column of labels keeps its class names. The header is decided as `train`\n"
+     "  decides it unless --header/--no-header. Default output: FILE.nmzd beside FILE.csv."},
     {"save", cmd_save, "save [FILE] [--no-optimizer]",
      "Save (portable .nmz). Optimizer state is included so training can resume; --no-optimizer omits it."},
     {"load", cmd_load, "load FILE", "Load a .nmz model (format 2 or 3)."},
@@ -1736,7 +2231,31 @@ static int computes(const char *name) {
     return 0;
 }
 
+static int run_command(cli_state *st, int argc, char **argv);
+
+/* --json: the command's output captured, then one JSON object (json.c) */
 int cli_run(cli_state *st, int argc, char **argv) {
+    static int depth;
+    char *out = NULL, *err = NULL;
+    int rc;
+    if (argc < 1) return 0;
+    if (!cli_json_enabled() || depth > 0) return run_command(st, argc, argv);
+    depth++;
+    cli_json_reset();
+    if (cli_capture_begin() != 0) {
+        depth--;
+        return run_command(st, argc, argv);
+    }
+    rc = run_command(st, argc, argv);
+    cli_capture_end(&out, &err);
+    cli_json_emit(argv[0], rc, out, err);
+    free(out);
+    free(err);
+    depth--;
+    return rc;
+}
+
+static int run_command(cli_state *st, int argc, char **argv) {
     size_t i;
     if (argc < 1) return 0;
     if (st->remote.active) { /* the same commands on the server (remote.c) */

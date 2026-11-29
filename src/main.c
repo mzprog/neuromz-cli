@@ -37,9 +37,8 @@ static int repl(cli_state *st) {
             fprintf(stderr, "error: %s\n", err);
             errors++;
         } else if (n > 0) {
-            if (!st->interactive) {
-                printf("> %s\n", line); /* echo script lines so the output reads like a session */
-            }
+            if (!st->interactive && st->echo && !cli_json_enabled()) /* --echo: the script's lines, like a session */
+                printf("> %s\n", line);
             if (cli_run(st, n, tok) != 0) errors++;
             fflush(stdout);
         }
@@ -85,6 +84,10 @@ int main(int argc, char **argv) {
             else token = argv[++i];
         } else if (!strcmp(a, "--ascii")) {
             print_set_ascii(1);
+        } else if (!strcmp(a, "--json") && n_rest == 0) {
+            cli_json_enable(1);
+        } else if (!strcmp(a, "--echo") && n_rest == 0) {
+            st.echo = 1;
         } else if ((!strcmp(a, "--device") || !strncmp(a, "--device=", 9)) &&
                    !(n_rest > 0 && !strcmp(rest[0], "set"))) { /* `set --device D` reports the device itself */
             const char *d = a[8] == '=' ? a + 9 : i + 1 < argc ? argv[++i] : NULL;

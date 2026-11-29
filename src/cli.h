@@ -40,6 +40,7 @@ typedef struct cli_state {
     int dirty;       /* changed since last save                          */
     int interactive; /* stdin is a terminal                              */
     int quit;
+    int echo;        /* --echo: a piped shell prints each line it reads ("> ...") */
     int oneshot;        /* running a single command from the shell argv   */
     const char *output; /* -o FILE in one-shot mode (saved after success) */
     char device[8];     /* requested: "auto" (the default), "cpu", "cuda" */
@@ -87,6 +88,24 @@ int cli_train_option(int argc, char **argv, int *i, nmz_train_opts *o, unsigned 
 /* seq_len: for sequence nets, time steps per sample (0 = the model's setting) */
 int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int header, int seq_len,
                   nmz_dataset **out);
+/* data from tables (DESIGN C12): columns by name, windows from a series, .nmzd */
+typedef struct cli_data_opts {
+    int header, limit, seq_len;
+    const char *inputs, *targets;
+    int windowed;
+    nmz_window_opts win;
+    int inputs_only; /* prediction: target columns are not needed */
+    int want_names;  /* through a table, for the input names (importance groups) */
+} cli_data_opts;
+void cli_data_defaults(cli_data_opts *d);
+int cli_data_used(const cli_data_opts *d);
+int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d); /* 1 consumed, 0 not, -1 bad */
+int cli_is_nmzd(const char *path);
+/* like cli_load_data, through a table when columns, windows or a .nmzd file are involved */
+int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_data_opts *d, nmz_dataset **out);
+/* FILE, glob patterns and @LIST arguments -> files (malloc'd) */
+int cli_expand_files(int n_specs, char **specs, char ***out, int *n_out);
+void cli_free_files(char **v, int n);
 /* print one code point readably ("a", "⏎" for newline, "␣" for space; ASCII
  * mode: \n, ' ', U+0645) into buf */
 const char *cli_char_label(uint32_t cp, char *buf, size_t n);
@@ -108,6 +127,38 @@ int cli_env_utf8(const char *name, char *out, size_t n);
 void cli_console_init(int *argc, char ***argv);
 FILE *cli_fopen(const char *path, const char *mode); /* UTF-8 file names everywhere */
 int cli_file_exists(const char *path);               /* a regular file */
+int cli_has_wildcard(const char *s);
+/* the files a pattern matches, sorted bytewise (malloc'd); 0 = ok, also with none */
+int cli_glob(const char *pattern, char ***out, int *n);
+/* --json: what a command prints to stdout and stderr, captured (temporary files) */
+int cli_capture_begin(void);
+void cli_capture_end(char **out_text, char **err_text);
+
+/* commands.c: every row's predictions as CSV (%.9g), "-" = stdout */
+int cli_write_predictions(cli_state *st, const char *path, const nmz_dataset *ds, const float *y, int header);
+/* commands.c: an importance result, printed and in --json (local and remote) */
+void cli_print_importance(const nmz_importance *imp, const char *data);
+/* util.c: an output value as both modes print it (%.6g; JSON and files: full precision) */
+const char *cli_fmt_output(float v);
+
+/* json.c: --json, one object per command (DESIGN C13) */
+int cli_json_enabled(void);
+void cli_json_enable(int on);
+void cli_json_reset(void);
+void cli_json_str(const char *k, const char *v); /* k NULL inside arrays */
+void cli_json_num(const char *k, double v);
+void cli_json_float(const char *k, float v);
+void cli_json_int(const char *k, long long v);
+void cli_json_bool(const char *k, int v);
+void cli_json_null(const char *k);
+void cli_json_begin_obj(const char *k);
+void cli_json_end_obj(void);
+void cli_json_begin_arr(const char *k);
+void cli_json_end_arr(void);
+void cli_json_floats(const char *k, const float *v, int n);
+void cli_json_emit(const char *command, int rc, const char *out_text, const char *err_text);
+void cli_json_train(const nmz_train_result *r, int files, int samples);
+void cli_json_epoch(const nmz_epoch_info *e);
 char *cli_abspath(const char *path);                 /* malloc'd; the path itself if unresolvable */
 
 /* device.c: where networks compute (--device auto|cpu|cuda) */

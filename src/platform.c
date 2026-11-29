@@ -22,6 +22,7 @@
 #elif defined(__unix__) || defined(__APPLE__)
 #define _XOPEN_SOURCE 700 /* realpath */
 #define _DARWIN_C_SOURCE /* TIOCGWINSZ on macOS */
+#include <glob.h>
 #include <limits.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -283,4 +284,151 @@ int cli_command_line(const char *cmd, char *out, size_t n) {
     len = strlen(out);
     while (len && (out[len - 1] == '\n' || out[len - 1] == '\r')) out[--len] = '\0';
     return rc == 0 ? 0 : -1;
+}
+
+/* --------------------------------------------------------------- globs */
+
+static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+int cli_has_wildcard(const char *s) { return strpbrk(s, "*?[") != NULL; }
+
+/* the files a pattern matches, sorted (malloc'd strings); 0 = ok (none is ok too) */
+int cli_glob(const char *pattern, char ***out, int *n) {
+    char **list = NULL;
+    int cnt = 0;
+    *out = NULL;
+    *n = 0;
+#if defined(_WIN32)
+    {
+        /* FindFirstFileW: wildcards in the last component; the directory part is kept */
+        wchar_t *wp = widen(pattern);
+        WIN32_FIND_DATAW fd;
+        HANDLE h;
+        const char *slash = NULL, *p;
+        size_t dir_len;
+        int cap = 0;
+        if (!wp) return -1;
+        for (p = pattern; *p; p++)
+            if (*p == '/' || *p == '\\') slash = p;
+        dir_len = slash ? (size_t)(slash - pattern) + 1 : 0;
+        h = FindFirstFileW(wp, &fd);
+        free(wp);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                int len;
+                char *name;
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                len = WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, NULL, 0, NULL, NULL);
+                if (len <= 0) continue;
+                name = malloc(dir_len + (size_t)len);
+                if (!name) break;
+                memcpy(name, pattern, dir_len);
+                WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, name + dir_len, len, NULL, NULL);
+                if (cnt == cap) {
+                    char **q = realloc(list, (size_t)(cap = cap ? cap * 2 : 16) * sizeof *q);
+                    if (!q) {
+                        free(name);
+                        break;
+                    }
+                    list = q;
+                }
+                list[cnt++] = name;
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        if (cnt > 1) qsort(list, (size_t)cnt, sizeof *list, cmp_str);
+    }
+#elif defined(NMZ_POSIX)
+    {
+        glob_t g;
+        size_t i;
+        int r = glob(pattern, 0, NULL, &g);
+        if (r == 0) {
+            list = malloc((g.gl_pathc + 1) * sizeof *list);
+            if (!list) {
+                globfree(&g);
+                return -1;
+            }
+            for (i = 0; i < g.gl_pathc; i++) {
+                struct stat sb;
+                if (stat(g.gl_pathv[i], &sb) == 0 && S_ISDIR(sb.st_mode)) continue;
+                if (!(list[cnt] = cli_strdup(g.gl_pathv[i]))) break;
+                cnt++;
+            }
+            globfree(&g); /* glob sorts by the collation: sorted again bytewise, as on Windows */
+            if (cnt > 1) qsort(list, (size_t)cnt, sizeof *list, cmp_str);
+        } else if (r != GLOB_NOMATCH) {
+            return -1;
+        }
+    }
+#else
+    (void)cmp_str;
+    (void)pattern;
+#endif
+    *out = list;
+    *n = cnt;
+    return 0;
+}
+
+/* ------------------------------------- capturing stdout and stderr (--json) */
+
+static FILE *g_cap[2];
+static int g_saved[2] = {-1, -1};
+
+static int capture_one(int k, FILE *stream) {
+    fflush(stream);
+    if (!(g_cap[k] = tmpfile())) return -1;
+#if defined(_WIN32)
+    g_saved[k] = _dup(_fileno(stream));
+    if (g_saved[k] < 0 || _dup2(_fileno(g_cap[k]), _fileno(stream)) != 0) {
+#elif defined(NMZ_POSIX)
+    g_saved[k] = dup(fileno(stream));
+    if (g_saved[k] < 0 || dup2(fileno(g_cap[k]), fileno(stream)) < 0) {
+#else
+    if (1) {
+#endif
+        fclose(g_cap[k]);
+        g_cap[k] = NULL;
+        return -1;
+    }
+    return 0;
+}
+
+static char *release_one(int k, FILE *stream) {
+    char *buf = NULL;
+    long len;
+    size_t n;
+    if (!g_cap[k]) return NULL;
+    fflush(stream);
+#if defined(_WIN32)
+    _dup2(g_saved[k], _fileno(stream));
+    _close(g_saved[k]);
+#elif defined(NMZ_POSIX)
+    dup2(g_saved[k], fileno(stream));
+    close(g_saved[k]);
+#endif
+    g_saved[k] = -1;
+    if (fseek(g_cap[k], 0, SEEK_END) == 0 && (len = ftell(g_cap[k])) >= 0 && (buf = malloc((size_t)len + 1)) != NULL) {
+        rewind(g_cap[k]);
+        n = fread(buf, 1, (size_t)len, g_cap[k]);
+        buf[n] = '\0';
+    }
+    fclose(g_cap[k]);
+    g_cap[k] = NULL;
+    return buf;
+}
+
+int cli_capture_begin(void) {
+    if (capture_one(0, stdout)) return -1;
+    if (capture_one(1, stderr)) {
+        free(release_one(0, stdout));
+        return -1;
+    }
+    return 0;
+}
+
+/* what the command printed (malloc'd, NUL-terminated); stdout and stderr are back */
+void cli_capture_end(char **out_text, char **err_text) {
+    *out_text = release_one(0, stdout);
+    *err_text = release_one(1, stderr);
 }
