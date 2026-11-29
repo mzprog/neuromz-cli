@@ -1410,7 +1410,8 @@ static void sample_free(sample_args *a) {
 
 /* x1 .. xn | --sample N [--data SPEC]   [--target T.. | CLASS]  [--json F] [--full] [--at F,Y,X] [train opts] */
 static int parse_sample(cli_state *st, int argc, char **argv, sample_args *a, int allow_train_opts, int need_target) {
-    int n_in = nmz_net_input_size(st->net), n_out = nmz_net_output_size(st->net), i = 1, header = -1;
+    /* n_out: the targets the loss reads (decision 191: a gauss loss reads one per mean) */
+    int n_in = nmz_net_input_size(st->net), n_out = nmz_net_target_size(st->net), i = 1, header = -1;
     memset(a, 0, sizeof *a);
     a->o = *nmz_net_train_config(st->net);
     a->data = "mnist:test";
@@ -1561,7 +1562,7 @@ static int sample_tensors(cli_state *st, const sample_args *a, nmz_tensor *x, nm
     for (i = 0; i < l0->in_rank; i++) shape[i + 1] = l0->in_shape[i];
     if (nmz_tensor_init(x, l0->in_rank + 1, shape) != NMZ_OK) return 1;
     memcpy(x->data, a->x, x->size * sizeof(float));
-    shape[1] = nmz_net_output_size(st->net);
+    shape[1] = nmz_net_target_size(st->net); /* the loss's targets (heads, gauss) */
     if (nmz_tensor_init(t, 2, shape) != NMZ_OK) return 1;
     memcpy(t->data, a->t, t->size * sizeof(float));
     return 0;
