@@ -717,7 +717,7 @@ static int remote_data(cli_state *st, const char *spec, int want_test, int seque
                 return cli_fail("cannot guess the labels file for '%s' (expected a name like train-images-idx3-ubyte)", spec);
             memcpy(p, "labels-idx1-ubyte", 17);
         } else {
-            char dirb[1024];
+            char dirb[960]; /* room for the file names after it in the 1024 of a path */
             const char *dir = cli_env_utf8("NEUROMZ_DATA", dirb, sizeof dirb) ? NULL : dirb; /* UTF-8 */
             int test = !strcmp(spec, "mnist:test") || (!strcmp(spec, "mnist") && want_test);
             if (!dir || !*dir) dir = "data";

@@ -141,7 +141,7 @@ int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int
         return 0;
     }
     if (!strcmp(spec, "mnist") || !strcmp(spec, "mnist:train") || !strcmp(spec, "mnist:test")) {
-        char dirb[1024];
+        char dirb[960]; /* room for the file names after it in the 1024 of a path */
         const char *dir = cli_env_utf8("NEUROMZ_DATA", dirb, sizeof dirb) ? NULL : dirb; /* UTF-8 */
         int test = !strcmp(spec, "mnist:test") || (!strcmp(spec, "mnist") && want_test);
         char img[1024], lab[1024];
@@ -154,7 +154,7 @@ int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int
         }
         s = nmz_dataset_load_idx(out, img, lab, limit);
     } else if (!strcmp(spec, "cifar10") || !strcmp(spec, "cifar10:train") || !strcmp(spec, "cifar10:test")) {
-        char dirb[1024];
+        char dirb[960]; /* room for the file names after it in the 1024 of a path */
         const char *dir = cli_env_utf8("NEUROMZ_DATA", dirb, sizeof dirb) ? NULL : dirb; /* UTF-8 */
         int test = !strcmp(spec, "cifar10:test") || (!strcmp(spec, "cifar10") && want_test), i, n = test ? 1 : 5;
         char paths[5][1024];
