@@ -19,6 +19,12 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
   `--json`, `gpu_thread_states` and `gpu_held_mb`.
 - MSVC: `cli_file_stamp` (the hash cache's stamp on Windows) initializes
   its `WIN32_FILE_ATTRIBUTE_DATA` (C4701 stopped the `/WX` build).
+- Windows: `client.hashes` is replaced in one step with UTF-8 paths
+  (`cli_replace_file`; it was never written under a folder named outside
+  the ANSI code page), `NEUROMZ_CLIENT_CONFIG`, `NEUROMZ_DATA` and `TEMP`
+  are read in UTF-8, and the stamp counts nanoseconds since 1970 (it came
+  out negative).
+- The smoke test's `release` check passes where the test server has a GPU.
 
 ### Studies: data, files, windows, every row, importance, --json — 2026-11-29
 
