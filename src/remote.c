@@ -1064,7 +1064,7 @@ static int r_test(cli_state *st, int argc, char **argv) {
         if (nmzp_get_num(rp.v, "perplexity", &ppl)) printf("perplexity %.3f (per character)   ", ppl);
         cli_print_acc(acc);
         printf("\n");
-        if (cm && cm->type == NMZP_ARRAY && cm->n > 1) {
+        if (cm && cm->type == NMZP_ARRAY && cm->n > 1 && isfinite(acc)) { /* an older server sends one for regression too */
             size_t ri, c, k = cm->n;
             int named = cls && cls->type == NMZP_ARRAY && cls->n == k;
             printf("  confusion matrix (rows = true class, columns = predicted)\n  %14s", "");

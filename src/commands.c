@@ -842,7 +842,8 @@ static int cmd_test(cli_state *st, int argc, char **argv) {
     printf(ds->time_steps ? " (next character)\n" : "\n");
     n_out = ds->n_outputs;
     n_cls = nmz_net_class_count(st->net);
-    if (n_out > 1 && n_out <= 20 && (y = malloc(sizeof(float) * (size_t)n_out)) != NULL) {
+    /* a confusion matrix for a classifier only: regression (accuracy n/a) has no classes to confuse */
+    if (n_out > 1 && n_out <= 20 && isfinite(acc) && (y = malloc(sizeof(float) * (size_t)n_out)) != NULL) {
         int *cm = calloc((size_t)(n_out * n_out), sizeof *cm), r, c;
         if (cm) {
             for (r = 0; r < ds->n_samples; r++) {
