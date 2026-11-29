@@ -12,6 +12,15 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### Windows fixes — 2026-11-29
+
+- **`password_command` with quotes**: `cmd /c` dropped the first and the
+  last quote of `"C:\Program Files\...\x.exe" show "entry"`; the command
+  goes in one more pair of quotes, which cmd removes.
+- **`password_env` beyond ASCII**: the variable was read in the ANSI code
+  page and the login refused; it is read as UTF-8 now (the prompt already
+  was).
+
 ### The field report's four CLI bugs — 2026-11-29
 
 - **`test` on a regression model** printed a confusion matrix (locally,
