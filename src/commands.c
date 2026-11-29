@@ -244,9 +244,52 @@ void cli_print_importance(const nmz_importance *imp, const char *data) {
         cli_json_num("ci95", imp->ci[g]);
         cli_json_num("weight_rms", imp->weight[g]);
         cli_json_bool("no_effect", no_effect);
+        if (imp->repeat_delta) { /* each repeat's increase, beside its seed (C26) */
+            int r;
+            cli_json_begin_arr("repeats");
+            for (r = 0; r < imp->repeats; r++) cli_json_num(NULL, imp->repeat_delta[(size_t)g * imp->repeats + r]);
+            cli_json_end_arr();
+        }
+        if (imp->target_delta && imp->n_targets > 0) { /* each target's own term (they add up to delta) */
+            int t;
+            cli_json_begin_arr("targets");
+            for (t = 0; t < imp->n_targets; t++) cli_json_num(NULL, imp->target_delta[(size_t)g * imp->n_targets + t]);
+            cli_json_end_arr();
+        }
         cli_json_end_obj();
     }
     cli_json_end_arr();
+    if (imp->seeds) {
+        int r;
+        printf("  seeds of the repeats (one row order each, the same for every group):");
+        cli_json_begin_arr("seeds");
+        for (r = 0; r < imp->repeats; r++) {
+            printf(" %llu", (unsigned long long)imp->seeds[r]);
+            cli_json_int(NULL, (long long)imp->seeds[r]);
+        }
+        cli_json_end_arr();
+        printf("\n");
+    }
+    if (imp->target_delta && imp->target_base && imp->n_targets > 0) {
+        int t, nt = imp->n_targets < 8 ? imp->n_targets : 8, rows = 0;
+        cli_json_begin_arr("target_base");
+        for (t = 0; t < imp->n_targets; t++) cli_json_num(NULL, imp->target_base[t]);
+        cli_json_end_arr();
+        if (imp->n_targets > 1) {
+            printf("  loss increase per target (each target's own term of the loss; a row adds up to the group's "
+                   "increase)%s:\n  %-24s", imp->n_targets > 8 ? ", the first 8 (--json has them all)" : "", "group");
+            for (t = 0; t < nt; t++) printf(" %11s%d", "target", t);
+            printf("\n  %-24s", "(nothing permuted)");
+            for (t = 0; t < nt; t++) printf(" %12.4g", imp->target_base[t]);
+            printf("\n");
+            for (k = 0; k < imp->n_groups && rows < 40; k++, rows++) {
+                int g = it[k].g;
+                printf("  %-24.24s", imp->names[g]);
+                for (t = 0; t < nt; t++) printf(" %12.4g", imp->target_delta[(size_t)g * imp->n_targets + t]);
+                printf("\n");
+            }
+        }
+    }
     if (none) {
         int first = 1;
         printf("  no measurable effect (the interval reaches 0) in %d group(s):", none);
@@ -273,9 +316,10 @@ static int show_importance(cli_state *st, int argc, char **argv) {
     const char *data = NULL, *groups = NULL;
     nmz_importance_opts io = nmz_importance_defaults();
     nmz_importance *imp = NULL;
+    nmz_importance_set *set = NULL;
     nmz_dataset *ds = NULL;
-    int *go = NULL, ng = 0, i, k, rc = 1;
-    char **names = NULL;
+    int i, rc = 1;
+    char *gbuf = NULL;
     long n;
     cli_data_opts d;
     cli_data_defaults(&d);
@@ -310,12 +354,14 @@ static int show_importance(cli_state *st, int argc, char **argv) {
     if (!data)
         return fail("usage: show importance --data FILE [--groups inputs|features|ages[:N]|NAME=COLS;...] [--repeats N] "
                     "[--seed N] [--limit N]%s", NULL);
-    if (cli_load_data_ex(st, data, 1, &d, &ds)) return 1;
-    if (nmz_importance_groups(ds, groups, &go, &names, &ng) != NMZ_OK) {
+    if (groups && cli_groups_arg(groups, &gbuf)) return 1;
+    if (cli_load_data_ex(st, data, 1, &d, &ds)) goto out;
+    /* groups may overlap, each permuted on its own pass; a seed per repeat (C26) */
+    if (nmz_importance_set_parse(ds, gbuf ? gbuf : groups, &set) != NMZ_OK) {
         lib_fail("show importance");
         goto out;
     }
-    if (nmz_net_importance(st->net, ds, go, names, ng, &io, &imp) != NMZ_OK) {
+    if (nmz_net_importance_set(st->net, ds, set, &io, &imp) != NMZ_OK) {
         lib_fail("show importance");
         goto out;
     }
@@ -323,10 +369,9 @@ static int show_importance(cli_state *st, int argc, char **argv) {
     rc = 0;
 out:
     nmz_importance_free(imp);
-    for (k = 0; k < ng; k++) free(names[k]);
-    free(names);
-    free(go);
+    nmz_importance_set_free(set);
     nmz_dataset_free(ds);
+    free(gbuf);
     return rc;
 }
 
@@ -401,10 +446,43 @@ static int cmd_pack(cli_state *st, int argc, char **argv) {
     return 0;
 }
 
+/* show weights --csv FILE: every parameter, one line each (C23):
+ * layer,tensor,shape,index,value; index is 0-based, row after row (a
+ * dense W[i][j] is i * columns + j), the value with 9 significant digits,
+ * which reads back as the same float32 */
+static int write_weights_csv(cli_state *st, const char *path) {
+    FILE *f = cli_fopen(path, "w");
+    int i, j, d;
+    long long total = 0;
+    size_t k;
+    if (!f) return fail("cannot write '%s'", path);
+    fprintf(f, "layer,tensor,shape,index,value\n");
+    for (i = 0; i < nmz_net_layer_count(st->net); i++) {
+        nmz_layer *l = nmz_net_layer(st->net, i);
+        for (j = 0; j < nmz_layer_param_count(l); j++) {
+            const nmz_tensor *v = nmz_layer_param_value(l, j);
+            char shape[96] = "";
+            size_t n = 1;
+            for (d = 0; d < v->rank; d++) {
+                snprintf(shape + strlen(shape), sizeof shape - strlen(shape), "%s%d", d ? "x" : "", v->shape[d]);
+                n *= (size_t)v->shape[d];
+            }
+            for (k = 0; k < n; k++)
+                fprintf(f, "%d,%s,%s,%lu,%.9g\n", i, nmz_layer_param_name(l, j), shape, (unsigned long)k, (double)v->data[k]);
+            total += (long long)n;
+        }
+    }
+    if (fclose(f) != 0) return fail("cannot write '%s'", path);
+    printf("Wrote %lld parameters to %s (layer,tensor,shape,index,value; %%.9g)\n", total, path);
+    cli_json_int("parameters", total);
+    cli_json_str("out", path);
+    return 0;
+}
+
 static int cmd_show(cli_state *st, int argc, char **argv) {
-    int i, j, weights = 0, filters = 0, n_cls, fitted = 0, groups = 0, header = -1;
+    int i, j, weights = 0, filters = 0, n_cls, fitted = 0, groups = 0, header = -1, full = 0;
     long sample = 0;
-    const char *data = "mnist:test";
+    const char *data = "mnist:test", *csv = NULL;
     char desc[160];
     nmz_norm norm;
     if (argc > 1 && !strcmp(argv[1], "device")) {
@@ -424,7 +502,11 @@ static int cmd_show(cli_state *st, int argc, char **argv) {
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "weights") || !strcmp(argv[i], "--weights"))
             weights = 1;
-        else if (!strcmp(argv[i], "filters"))
+        else if (!strcmp(argv[i], "--full"))
+            full = 1;
+        else if (!strcmp(argv[i], "--csv")) {
+            if (!(csv = cli_opt_value(argc, argv, &i))) return 1;
+        } else if (!strcmp(argv[i], "filters"))
             filters = 1;
         else if (!strcmp(argv[i], "vocab"))
             filters = 2;
@@ -440,7 +522,9 @@ static int cmd_show(cli_state *st, int argc, char **argv) {
                         "`attention [--text T | --data FILE]` or `sample N [--data SPEC]`, got '%s'", argv[i]);
     }
     if (sample) return show_sample(st, sample, data, header);
+    if ((full || csv) && !weights) return fail("--full and --csv are for `show weights`%s", NULL);
     if (!need_net(st)) return 1;
+    if (csv) return write_weights_csv(st, csv);
     if (filters == 2) {
         const nmz_vocab *v = nmz_net_vocab(st->net);
         uint64_t total = 0, mx = 1;
@@ -537,7 +621,7 @@ static int cmd_show(cli_state *st, int argc, char **argv) {
                 const nmz_tensor *v = nmz_layer_param_value(l, j);
                 snprintf(name, sizeof name, "[layer %d] %s", i, nmz_layer_param_name(l, j));
                 if (v->rank <= 2)
-                    print_matrix(name, v, 0);
+                    print_matrix_cols(name, v, 0, full ? 0 : 12);
                 else {
                     /* conv kernels [F,C,KH,KW]: one KH x KW matrix per filter and channel */
                     nmz_tensor view = *v;
@@ -546,7 +630,7 @@ static int cmd_show(cli_state *st, int argc, char **argv) {
                     view.shape[1] = v->shape[3];
                     printf("  %s  (%d filters x %d channels, rows grouped by filter/channel, %d rows each)\n", name,
                            v->shape[0], v->shape[1], v->shape[2]);
-                    print_matrix(NULL, &view, 0);
+                    print_matrix_cols(NULL, &view, 0, full ? 0 : 12);
                 }
             }
         }
@@ -967,6 +1051,15 @@ static int train_body(cli_state *st, int argc, char **argv) {
                 }
             } else if (!strcmp(argv[i], "--shuffle-files")) {
                 po.shuffle_parts = 1;
+            } else if (!strcmp(argv[i], "--shuffle-files-from")) { /* a curriculum, then shuffled epochs (C28) */
+                const char *v = cli_opt_value(argc, argv, &i);
+                long e;
+                if (!v || !cli_parse_int(v, 1, 1000000, &e)) {
+                    if (v) fail("--shuffle-files-from needs an epoch >= 1, got '%s'", v);
+                    goto out;
+                }
+                po.shuffle_parts = 1;
+                po.shuffle_from = (int)e;
             } else if (!strcmp(argv[i], "--seed")) {
                 const char *v = cli_opt_value(argc, argv, &i);
                 if (!v || !cli_parse_u64(v, &seed)) {
@@ -1058,7 +1151,12 @@ static int train_body(cli_state *st, int argc, char **argv) {
         printf(" (windows of %d rows x %d features, stride %d)", d.win.window, parts[0]->sample_shape[1], d.win.stride);
     printf("\n");
     if (n_files > 1) {
-        printf("  files, %s:", po.shuffle_parts ? "in a new order every epoch" : "in this order every epoch");
+        if (po.shuffle_parts && po.shuffle_from > 2)
+            printf("  files, in this order for epochs 1-%d, then in a new order every epoch:", po.shuffle_from - 1);
+        else if (po.shuffle_parts && po.shuffle_from == 2)
+            printf("  files, in this order for epoch 1, then in a new order every epoch:");
+        else
+            printf("  files, %s:", po.shuffle_parts ? "in a new order every epoch" : "in this order every epoch");
         for (k = 0; k < n_files && k < 6; k++) printf(" %s (%d)%s", files[k], parts[k]->n_samples, k + 1 < n_files ? "," : "");
         if (n_files > 6) printf(" ... %s (%d)", files[n_files - 1], parts[n_files - 1]->n_samples);
         if (po.shuffle_parts) printf(" [--seed %llu]", (unsigned long long)seed);
@@ -1112,15 +1210,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
         lib_fail("training stopped");
         goto out;
     }
-    if (res.converged)
-        printf("Converged after %d epoch(s): loss %.6g <= target %g, ", res.epochs, res.loss, o.target_loss);
-    else if (res.best_epoch && res.best_epoch < res.epochs)
-        printf("Early stop after %d epoch(s): kept the weights of epoch %d (best validation loss), loss %.6g, ",
-               res.epochs, res.best_epoch, res.loss);
-    else if (o.target_loss <= 0)
-        printf("Finished %d epoch(s): loss %.6g, ", res.epochs, res.loss);
-    else
-        printf("Stopped at the epoch limit (%d): loss %.6g > target %g, ", res.epochs, res.loss, o.target_loss);
+    cli_print_train_head(0, res.converged, res.early_stopped, res.epochs, res.best_epoch, res.loss, o.target_loss);
     print_acc(res.accuracy);
     printf(" on the training set%s, %.1fs\n",
            res.best_epoch && res.best_epoch < res.epochs ? " (re-evaluated with the kept weights)" : "",
@@ -1501,11 +1591,57 @@ static int parse_sample(cli_state *st, int argc, char **argv, sample_args *a, in
     return 0;
 }
 
+/* one sample's outputs, as `predict` prints them (local and remote alike, C22) */
+void cli_print_outputs(const float *y, int n_out, int n_cls, const char *const *cls, int ce) {
+    int k, b = 0;
+    printf("output:");
+    for (k = 0; k < n_out; k++) {
+        if (y[k] > y[b]) b = k;
+        if (n_cls == n_out) printf("  %s %.4f", cls[k], (double)y[k]);
+        else printf("  %s", cli_fmt_output(y[k]));
+    }
+    printf("\n");
+    if (n_out > 1 && ce) {
+        if (n_cls == n_out) printf("predicted class: %s (%.1f%%)", cls[b], 100.0 * y[b]);
+        else printf("predicted class: %d (%.1f%%)", b + 1, 100.0 * y[b]);
+    }
+}
+
+/* predict --rows FILE|-: every line a sample (C23) */
+static int predict_rows(cli_state *st, const char *path) {
+    float *x = NULL, *y = NULL;
+    int n = 0, n_in = nmz_net_input_size(st->net), n_out = nmz_net_output_size(st->net), r, k, rc = 1;
+    int n_cls = nmz_net_class_count(st->net), ce = nmz_net_loss_kind(st->net) == NMZ_LOSS_CROSS_ENTROPY;
+    const char **cls = NULL;
+    if (nmz_net_is_sequence(st->net)) return fail("predict --rows is for rows of numbers; a text model generates%s", NULL);
+    if (cli_read_rows(path, n_in, &x, &n)) return 1;
+    if (n_cls == n_out && (cls = calloc((size_t)n_cls, sizeof *cls)) != NULL)
+        for (k = 0; k < n_cls; k++) cls[k] = nmz_net_class_name(st->net, k);
+    if (!(y = malloc((size_t)(n ? n : 1) * (size_t)n_out * sizeof *y)) || nmz_net_predict_batch(st->net, x, n, y) != NMZ_OK) {
+        lib_fail("predict");
+        goto out;
+    }
+    cli_json_begin_arr("rows");
+    for (r = 0; r < n; r++) {
+        cli_print_outputs(y + (size_t)r * n_out, n_out, cls ? n_cls : 0, cls, ce);
+        if (n_out > 1 && ce) printf("\n");
+        cli_json_floats(NULL, y + (size_t)r * n_out, n_out);
+    }
+    cli_json_end_arr();
+    rc = 0;
+out:
+    free(cls);
+    free(x);
+    free(y);
+    return rc;
+}
+
 static int cmd_predict(cli_state *st, int argc, char **argv) {
     sample_args a;
     int n_out, k, n_cls, rc = 1, has_data = 0, has_sample = 0;
     float *y = NULL;
     if (!need_net(st)) return 1;
+    if (argc == 3 && !strcmp(argv[1], "--rows")) return predict_rows(st, argv[2]);
     for (k = 1; k < argc; k++) {
         has_data |= !strcmp(argv[k], "--data") || !strcmp(argv[k], "--out");
         has_sample |= !strcmp(argv[k], "--sample");
@@ -2085,8 +2221,10 @@ static const cmd k_cmds[] = {
      "           --weight-decay X --decay-all --warmup N (batches)\n"
      "           --schedule constant|step|cosine|warmup-cosine --step-size N --gamma X --min-lr X\n"
      "           --batch N --epochs N --target-loss X --no-shuffle --device auto|cpu|cuda"},
-    {"show", cmd_show, "show [weights | filters | vocab | params | device | gates [--text T | --data FILE] | attention [--text T | --data FILE] | sample N [--data SPEC] | importance --data FILE [--groups SPEC] [--repeats N] [--seed N]]",
-     "Describe the network; `weights` prints every parameter, `filters` draws the conv kernels as\n"
+    {"show", cmd_show, "show [weights [--full] [--csv FILE] | filters | vocab | params | device | gates [--text T | --data FILE] | attention [--text T | --data FILE] | sample N [--data SPEC] | importance --data FILE [--groups SPEC|@FILE] [--repeats N] [--seed N]]",
+     "Describe the network; `weights` prints the parameters, the first 12 columns of each matrix (--full: every\n"
+     "  column, in blocks of 12; --csv FILE writes every parameter as layer,tensor,shape,index,value with 9\n"
+     "  significant digits), `filters` draws the conv kernels as\n"
      "  ASCII heatmaps, `sample N` draws sample N (default from mnist:test) with the prediction,\n"
      "  `vocab` lists a text model's characters. `gates` runs a text (--text, or --data FILE with\n"
      "  --from K --chars N, default 20000 characters) through an LSTM/GRU model and summarises its\n"
@@ -2099,7 +2237,9 @@ static const cmd k_cmds[] = {
      "  per component. `device`: where networks compute (CPU or GPU), why, the GPU's memory, and which\n"
      "  devices this build can use (no network needed). `importance`: permutation importance of the inputs on\n"
      "  --data FILE, ranked with 95% intervals and the first layer's weights; --groups inputs|features|ages[:N]|\n"
-     "  NAME=COLS;NAME=COLS (remotely: a job on the server)."},
+     "  NAME=COLS;NAME=COLS or @FILE (one NAME=COLS per line); groups may overlap, each is permuted on its own\n"
+     "  pass; repeat r uses seed --seed + r (printed), and with several targets the increase of each target's own\n"
+     "  loss term is shown (remotely: a job on the server; --detach, --queue-batch B)."},
     {"train", cmd_train, "train DATA... [options]",
      "Train. DATA is a CSV file (first INPUTS columns are inputs, the rest targets; a text label column\n"
      "  is one-hot encoded), a .nmzd file (`pack`), `mnist` (the training set, after `cmake --build build --target data`)\n"
@@ -2108,8 +2248,12 @@ static const cmd k_cmds[] = {
      "  validation and one early stopping; the best epoch is kept. --lr-steps 1e-3x3,3e-4x3: a rate per run of\n"
      "  epochs. Columns: --inputs/--targets SPEC (index, A-B, NAME, NAME..NAME). Windows of a series: --window N\n"
      "  [--stride S] [--horizon H] [--series COL] [--window-scale none|minmax|zscore|last] [--scale-columns SPEC]\n"
-     "  [--scale-ref COL] [--scale-targets none|same|diff]. Normalisation: --normalize-from FILE, --normalize-groups\n"
-     "  feature|channel (a warning when it was fitted on few rows).\n"
+     "  [--scale-ref COL] [--scale-targets none|same|diff, or one per target: diff,diff,none] [--window-scale\n"
+     "  minmax:LO,HI] [--scale-only COLS: divided by the window's scale, not shifted] [--window-rows COL: only rows\n"
+     "  where COL is nonzero end a window]. --shuffle-files-from N: the listed order for the epochs before N, then\n"
+     "  a new order every epoch. Normalisation: --normalize-from FILE, --normalize-groups\n"
+     "  feature|channel (a warning when it was fitted on few rows). Remotely: --detach (print the job and\n"
+     "  return; `jobs wait ID`), --queue-batch B (the job joins batch B, `help batch`).\n"
      "  Options override the stored config for this run only (use `set` to change it):\n"
      "  --limit N (first N samples) --epochs N --batch N --lr X --optimizer sgd|adam --schedule ...\n"
      "  --every N --quiet --header/--no-header. A live progress line is shown on terminals.\n"
@@ -2118,12 +2262,16 @@ static const cmd k_cmds[] = {
      "  AdamW: --weight-decay X --decay-all; per-batch schedule: --schedule warmup-cosine --warmup N.\n"
      "  --device auto|cpu|cuda: where this run computes (default: the session's, see `show device`); on a\n"
      "  GPU the line after training reports the GPU memory used. Out of GPU memory: try a smaller --batch."},
-    {"test", cmd_test, "test DATA [--limit N] [--out FILE.csv] [--inputs/--targets/--window ...]",
+    {"test", cmd_test, "test DATA [--limit N] [--out FILE.csv] [--inputs/--targets/--window ...] [--detach] [--queue-batch B]",
      "Loss and accuracy on a dataset (`mnist` = the 10 000 test images), a confusion matrix for a classifier,\n"
-     "  each head's loss for a heads model; --out FILE: every row's predictions beside its targets (%.9g)."},
-    {"predict", cmd_predict, "predict X1 ... Xn  |  predict --sample N [--data SPEC]  |  predict --data FILE [--out FILE.csv] [--limit N]",
-     "Run one sample forward and print the outputs; with --data FILE (and no --sample): every row of the file,\n"
-     "  one line each with 9 significant digits, to --out FILE or standard output (remotely: a job on the server)."},
+     "  each head's loss for a heads model; --out FILE: every row's predictions beside its targets (%.9g).\n"
+     "  Remotely --detach makes it a job and returns (`jobs wait ID` prints the loss)."},
+    {"predict", cmd_predict, "predict X1 ... Xn  |  predict --rows FILE|-  |  predict --sample N [--data SPEC]  |  predict --data FILE [--out FILE.csv] [--limit N]",
+     "Run one sample forward and print the outputs; --rows FILE (- = standard input): one sample per line,\n"
+     "  printed as single predictions are (remotely in as few requests as the server's max_frame allows);\n"
+     "  with --data FILE (and no --sample): every row of the file, one line each with 9 significant digits,\n"
+     "  to --out FILE or standard output (remotely: a job on the server; --detach, --queue-batch B).\n"
+     "  Remotely the first prediction of a session says where it was computed (--quiet before the command: never)."},
     {"trace", cmd_trace_fwd, "trace (X1 ... Xn --target T... | --sample N [--data SPEC] | --text TEXT) [--at F,Y,X] [--unit J] [--json FILE] [--full]",
      "Run ONE sample forward and backward and print every value with its formula; conv layers show\n"
      "  the receptive-field patch, the kernel, the products and the sum at one output position\n"
@@ -2196,12 +2344,42 @@ static const cmd k_cmds[] = {
     {"exit", cmd_quit, "exit", NULL},
 };
 
+/* the server's own commands (cmd_server.c), for `help TOPIC` (C20) */
+static const struct {
+    const char *name, *usage, *help;
+} k_server_help[] = {
+    {"jobs", "jobs list [--state S] [--queue-batch B] [--all-projects] [--limit N] | jobs show|wait|cancel|retry|delete ID... | jobs output ID [--out FILE]",
+     "The jobs on the server (remote mode): training, predict (`predict --data`, `test --out`) and importance\n"
+     "  jobs. `list` shows the newest first with their type, state and progress (mini-batches, rows or passes);\n"
+     "  the count is of the jobs --state/--queue-batch let through. A job is queued, then preparing (reading\n"
+     "  the model and the data, with the time so far), then running, then succeeded, failed or cancelled.\n"
+     "  `show ID`: its record, the setup time and the result. `wait ID...`: follows each job to its end and\n"
+     "  prints its outcome as the command that made it would (a training summary, a predict job's rows, an\n"
+     "  importance ranking); the exit status is 0 only when every job succeeded. `output ID [--out FILE]`: a\n"
+     "  predict job's rows (CSV, %.9g). `cancel` stops a queued or running job, `retry` runs a failed,\n"
+     "  cancelled or interrupted one again, `delete` forgets finished jobs (a running one is refused: cancel\n"
+     "  it first). A project's trainers act on their own jobs, its owners on every job; readers only look.\n"
+     "  Submitting without waiting: `train ... --detach` (also test, predict --data, show importance) prints\n"
+     "  the job id and returns at once; --json gives it as \"job\"."},
+    {"batch", "batch create [LABEL] | batch list [--limit N] | batch show|cancel|delete B...",
+     "Batches group jobs on the server (one per file of a study, say) and add up their progress. `create`\n"
+     "  makes one and prints its id; `train ... --queue-batch B` (also test, predict --data, show importance)\n"
+     "  puts a job into it; `list` and `show progress-status` show each batch's jobs and mini-batches; `show B`\n"
+     "  lists its jobs; `cancel B` stops its queued and running jobs; `delete B` forgets a finished batch and\n"
+     "  its jobs. (--batch N is something else: the mini-batch size of training.)"},
+};
+
 void cli_print_help(const char *topic) {
     size_t i;
     if (topic) {
         for (i = 0; i < sizeof k_cmds / sizeof k_cmds[0]; i++)
             if (!strcmp(k_cmds[i].name, topic) && k_cmds[i].help) {
                 printf("usage: %s\n%s\n", k_cmds[i].usage, k_cmds[i].help);
+                return;
+            }
+        for (i = 0; i < sizeof k_server_help / sizeof k_server_help[0]; i++)
+            if (!strcmp(k_server_help[i].name, topic)) {
+                printf("usage: %s\n%s\n", k_server_help[i].usage, k_server_help[i].help);
                 return;
             }
         printf("No help for '%s'.\n", topic);
@@ -2226,7 +2404,8 @@ void cli_print_help(const char *topic) {
            "  Remote mode: new, load FILE (upload), save FILE (download), train, test, predict, generate,\n"
            "  trace and show run against the server; local data files are uploaded when needed.\n"
            "  The server's own commands:\n"
-           "    show server | show progress-status        jobs list|show|cancel|retry      models|datasets list|delete\n"
+           "    show server | show progress-status        jobs list|show|wait|output|cancel|retry|delete (help jobs)\n"
+           "    batch create|list|show|cancel|delete (help batch)    models|datasets list|delete\n"
            "    project create|list|show|delete|use       grant USER ROLE | revoke USER    (roles reader trainer owner)\n"
            "    user create|list|show|delete|passwd       token create|list|delete\n"
            "    quota show|set   retention show|set   settings show|set   (--user U | --project P | --system)\n"
@@ -2283,8 +2462,12 @@ static int run_command(cli_state *st, int argc, char **argv) {
         int handled = 0, r = cli_remote_run(st, argc, argv, &handled);
         if (handled) return r;
     } else { /* the server's own commands (users, projects, jobs, ...) need a server */
-        int handled = 0, r = cmd_server_local(st, argc, argv, &handled);
+        int handled = 0, r = cmd_server_local(st, argc, argv, &handled), k;
         if (handled) return r;
+        for (k = 1; k < argc; k++) /* the job options (C20): a local command runs to its end here */
+            if (!strcmp(argv[k], "--detach") || !strncmp(argv[k], "--queue-batch", 13))
+                return fail("%s is for jobs on a neuromz-server; in local mode a command runs here, to its end (use "
+                            "--profile NAME with a host, or --host HOST)", argv[k]);
     }
     for (i = 0; i < sizeof k_cmds / sizeof k_cmds[0]; i++)
         if (!strcmp(k_cmds[i].name, argv[0])) {

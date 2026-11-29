@@ -460,6 +460,31 @@ void cli_capture_end(char **out_text, char **err_text) {
     *err_text = release_one(1, stderr);
 }
 
+/* a line for the terminal's stderr even while --json captures stderr
+ * (NEUROMZ_TIMING, C24): the trace never goes into the JSON's messages */
+void cli_stderr_line(const char *line) {
+    size_t n = strlen(line);
+    if (g_cap[1] && g_saved[1] >= 0) {
+#if defined(_WIN32)
+        if (_write(g_saved[1], line, (unsigned)n) >= 0) return;
+#elif defined(NMZ_POSIX)
+        if (write(g_saved[1], line, n) >= 0) return;
+#endif
+    }
+    fputs(line, stderr);
+}
+
+void cli_sleep_ms(int ms) {
+#if defined(_WIN32)
+    Sleep((DWORD)ms);
+#else
+    struct timespec ts;
+    ts.tv_sec = ms / 1000;
+    ts.tv_nsec = (long)(ms % 1000) * 1000000L;
+    nanosleep(&ts, NULL);
+#endif
+}
+
 /* a file's size and modification time (ns), for the client's hash cache; 0 = ok */
 int cli_file_stamp(const char *path, long long *size, long long *mtime) {
 #if defined(_WIN32)

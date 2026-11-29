@@ -35,6 +35,10 @@ typedef struct cli_remote {
     void *client;      /* nmzp_client */
     void *info;        /* nmzp_val: `-m NAME`'s models.describe answer, for the command that follows (one use) */
     char info_model[96]; /* the model it describes */
+    int detach;          /* --detach: a job is submitted, its id printed, and the command returns (C20) */
+    char queue_batch[32]; /* --queue-batch B: the job joins batch B (C20) */
+    int shown_where;     /* the "(computed on ...)" line was printed in this session (C22) */
+    int quiet;           /* --quiet: no provenance lines (C22) */
 } cli_remote;
 
 typedef struct cli_state {
@@ -100,6 +104,12 @@ typedef struct cli_data_opts {
     int inputs_only; /* prediction: target columns are not needed */
     int want_names;  /* through a table, for the input names (importance groups) */
 } cli_data_opts;
+void cli_print_train_head(int cancelled, int converged, int early, long epochs, long best, double loss, double target);
+int cli_groups_arg(const char *spec, char **out);
+void cli_sleep_ms(int ms);
+void cli_print_outputs(const float *y, int n_out, int n_cls, const char *const *cls, int ce);
+int cli_read_rows(const char *path, int n_in, float **out, int *n_rows);
+void cli_stderr_line(const char *line);
 void cli_data_defaults(cli_data_opts *d);
 int cli_data_used(const cli_data_opts *d);
 int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d); /* 1 consumed, 0 not, -1 bad */
@@ -224,6 +234,7 @@ const char *fmt_num(char *buf, size_t n, double v);
  * `applied`: whether the update was really applied (step) or a preview. */
 void print_trace_all(const nmz_trace_recorder *rec, const print_opts *o, int applied);
 void print_matrix(const char *title, const nmz_tensor *t, int max_rows);
+void print_matrix_cols(const char *title, const nmz_tensor *t, int max_rows, int max_cols);
 
 /* print_conv.c */
 char heat_char(double v, double lo, double hi);

@@ -54,7 +54,7 @@ int main(int argc, char **argv) {
     const char *model = NULL;
     char **rest;
     const char *profile = NULL, *host = NULL, *token = NULL, *user = NULL, *project = NULL, *keep_alive = NULL;
-    int n_rest = 0, i, rc;
+    int n_rest = 0, i, rc, quiet = 0;
     memset(&st, 0, sizeof st);
     cli_timing_init(); /* NEUROMZ_TIMING=1 (C19) */
     cli_timing("main");
@@ -97,6 +97,8 @@ int main(int argc, char **argv) {
             cli_json_enable(1);
         } else if (!strcmp(a, "--echo") && n_rest == 0) {
             st.echo = 1;
+        } else if (!strcmp(a, "--quiet") && n_rest == 0) { /* no "(computed on ...)" lines (C22) */
+            quiet = 1;
         } else if ((!strcmp(a, "--device") || !strncmp(a, "--device=", 9)) &&
                    !(n_rest > 0 && !strcmp(rest[0], "set"))) { /* `set --device D` reports the device itself */
             const char *d = a[8] == '=' ? a + 9 : i + 1 < argc ? argv[++i] : NULL;
@@ -129,6 +131,7 @@ int main(int argc, char **argv) {
     }
     cli_timing("configuration read (%s)", st.remote.active ? cli_remote_where(&st) : "local");
     if (keep_alive) snprintf(st.remote.keep_alive, sizeof st.remote.keep_alive, "%s", keep_alive);
+    st.remote.quiet = quiet;
     if (st.remote.active && st.interactive == 0 && n_rest == 0 && cli_stdin_is_tty())
         printf("Remote mode: %s\n", cli_remote_where(&st));
     if (model) {

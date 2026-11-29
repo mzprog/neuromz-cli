@@ -133,29 +133,37 @@ static void title(const nmz_trace_event *ev, const char *what) {
     printf("\n[layer %d] %s\n", ev->layer, what);
 }
 
-void print_matrix(const char *name, const nmz_tensor *t, int max_rows) {
-    int rows, cols, i, j;
+void print_matrix(const char *name, const nmz_tensor *t, int max_rows) { print_matrix_cols(name, t, max_rows, 12); }
+
+/* max_cols 0: every column, in blocks of 12 (show weights --full, C23) */
+void print_matrix_cols(const char *name, const nmz_tensor *t, int max_rows, int max_cols) {
+    int rows, cols, i, j, j0, block = 12;
     if (!t) return;
     cols = nmz_tensor_cols(t);
     rows = (int)nmz_tensor_rows(t);
     if (name) printf("  %s  (%d x %d)\n", name, rows, cols);
-    printf("  %6s", "");
-    for (j = 0; j < cols && j < 12; j++) {
-        char h[16];
-        snprintf(h, sizeof h, "j=%d", j + 1);
-        printf(" %10s", h);
-    }
-    if (cols > 12) printf("  %s", S_DOTS);
-    printf("\n");
-    for (i = 0; i < rows; i++) {
-        if (max_rows > 0 && i >= max_rows) {
-            printf("    %s %d more row(s)\n", S_DOTS, rows - max_rows);
-            break;
+    for (j0 = 0; j0 < cols; j0 += block) {
+        int j1 = j0 + block < cols ? j0 + block : cols, more = max_cols > 0 && cols > max_cols;
+        if (max_cols > 0 && j0 >= max_cols) break;
+        if (max_cols == 0 && cols > block) printf("  columns j=%d..%d of %d\n", j0 + 1, j1, cols);
+        printf("  %6s", "");
+        for (j = j0; j < j1; j++) {
+            char h[16];
+            snprintf(h, sizeof h, "j=%d", j + 1);
+            printf(" %10s", h);
         }
-        printf("  i=%-4d", i + 1);
-        for (j = 0; j < cols && j < 12; j++) printf(" %10s", num(t->data[(size_t)i * cols + j]));
-        if (cols > 12) printf("  %s", S_DOTS);
+        if (more) printf("  %s (%d more columns: --full shows them, --csv FILE writes them)", S_DOTS, cols - max_cols);
         printf("\n");
+        for (i = 0; i < rows; i++) {
+            if (max_rows > 0 && i >= max_rows) {
+                printf("    %s %d more row(s)\n", S_DOTS, rows - max_rows);
+                break;
+            }
+            printf("  i=%-4d", i + 1);
+            for (j = j0; j < j1; j++) printf(" %10s", num(t->data[(size_t)i * cols + j]));
+            if (more) printf("  %s", S_DOTS);
+            printf("\n");
+        }
     }
 }
 

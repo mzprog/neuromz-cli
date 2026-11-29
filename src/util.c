@@ -215,6 +215,131 @@ static int check_fit(cli_state *st, const char *spec, int inputs_only, nmz_datas
     return 0;
 }
 
+/* the first words of a training summary, the same locally and remotely
+ * (C24): "Early stop" only when patience ended the run before the epoch
+ * limit; a run that reaches the limit says so, with the epoch it kept.
+ * target: the loss target (NaN: not known, 0: none). */
+void cli_print_train_head(int cancelled, int converged, int early, long epochs, long best, double loss, double target) {
+    if (cancelled)
+        printf("Cancelled after %ld epoch(s): loss %.6g, ", epochs, loss);
+    else if (converged)
+        printf("Converged after %ld epoch(s): loss %.6g <= target %g, ", epochs, loss, target);
+    else if (early)
+        printf("Early stop after %ld epoch(s) (no better validation loss since epoch %ld): kept the weights of epoch %ld, "
+               "loss %.6g, ", epochs, best, best, loss);
+    else if (best > 0 && best < epochs)
+        printf("Finished %ld epoch(s) (the epoch limit): kept the weights of epoch %ld (best validation loss), loss %.6g, ",
+               epochs, best, loss);
+    else if (target > 0)
+        printf("Stopped at the epoch limit (%ld): loss %.6g > target %g, ", epochs, loss, target);
+    else
+        printf("Finished %ld epoch(s): loss %.6g, ", epochs, loss);
+}
+
+/* --groups SPEC or @FILE (one NAME=COLUMNS per line; blank lines and
+ * lines starting with # skipped): *out = the groups joined by ';' for a
+ * file, NULL for a spec given as it is (C26). 0 = ok */
+int cli_groups_arg(const char *spec, char **out) {
+    char *text, *p, *res;
+    size_t n = 0, len;
+    FILE *f;
+    *out = NULL;
+    if (spec[0] != '@') return 0;
+    if (!(f = cli_fopen(spec + 1, "rb"))) return cli_fail("--groups @FILE: cannot open '%s'", spec + 1);
+    fseek(f, 0, SEEK_END);
+    len = (size_t)ftell(f);
+    fseek(f, 0, SEEK_SET);
+    text = malloc(len + 1);
+    res = malloc(len + 2);
+    if (!text || !res || fread(text, 1, len, f) != len) {
+        fclose(f);
+        free(text);
+        free(res);
+        return cli_fail("--groups @FILE: cannot read '%s'", spec + 1);
+    }
+    fclose(f);
+    text[len] = '\0';
+    for (p = text; *p;) {
+        char *e = strchr(p, '\n'), *a = p, *b;
+        if (e) *e = '\0';
+        b = a + strlen(a);
+        while (*a == ' ' || *a == '\t') a++;
+        while (b > a && (b[-1] == ' ' || b[-1] == '\t' || b[-1] == '\r')) b--;
+        if (b > a && *a != '#') {
+            if (n) res[n++] = ';';
+            memcpy(res + n, a, (size_t)(b - a));
+            n += (size_t)(b - a);
+        }
+        p = e ? e + 1 : b + strlen(b);
+    }
+    res[n] = '\0';
+    free(text);
+    if (!n) {
+        free(res);
+        return cli_fail("--groups @FILE: '%s' has no groups (NAME=COLUMNS, one per line)", spec + 1);
+    }
+    *out = res;
+    return 0;
+}
+
+/* predict --rows FILE|-: rows of numbers, one sample per line (commas or
+ * spaces between them; blank lines skipped), each of n_in values (C23) */
+int cli_read_rows(const char *path, int n_in, float **out, int *n_rows) {
+    FILE *f = !strcmp(path, "-") ? stdin : cli_fopen(path, "r");
+    char *line;
+    float *x = NULL;
+    int n = 0, cap = 0, lineno = 0;
+    *out = NULL;
+    *n_rows = 0;
+    if (!f) return cli_fail("cannot open '%s'", path);
+    while ((line = cli_read_line(f)) != NULL) {
+        char *p = line, *end;
+        int k = 0;
+        lineno++;
+        while (*p == ' ' || *p == '\t' || *p == '\r') p++;
+        if (!*p) {
+            free(line);
+            continue;
+        }
+        if (n == cap) {
+            float *nx = realloc(x, (size_t)(cap = cap ? cap * 2 : 256) * (size_t)n_in * sizeof *nx);
+            if (!nx) {
+                free(line);
+                free(x);
+                if (f != stdin) fclose(f);
+                return cli_fail("out of memory for the rows of %s", path);
+            }
+            x = nx;
+        }
+        while (*p) {
+            double v = strtod(p, &end);
+            if (end == p || k == n_in) {
+                fprintf(stderr, "error: %s:%d: expected %d numbers on a line (the model's inputs)%s\n", path, lineno, n_in,
+                        end == p ? ", found something else" : ", found more");
+                free(line);
+                free(x);
+                if (f != stdin) fclose(f);
+                return 1;
+            }
+            x[(size_t)n * n_in + k++] = (float)v;
+            p = end;
+            while (*p == ' ' || *p == '\t' || *p == ',' || *p == ';' || *p == '\r') p++;
+        }
+        free(line);
+        if (k != n_in) {
+            fprintf(stderr, "error: %s:%d: %d numbers, the model takes %d\n", path, lineno, k, n_in);
+            free(x);
+            if (f != stdin) fclose(f);
+            return 1;
+        }
+        n++;
+    }
+    if (f != stdin) fclose(f);
+    *out = x;
+    *n_rows = n;
+    return 0;
+}
+
 /* ------------------------------------------- columns, windows, binary data */
 
 void cli_data_defaults(cli_data_opts *d) {
@@ -230,12 +355,14 @@ int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
     const char *a = argv[*i], *v;
     long n;
     if (!strcmp(a, "--inputs") || !strcmp(a, "--targets") || !strcmp(a, "--scale-columns") || !strcmp(a, "--scale-ref") ||
-        !strcmp(a, "--series")) {
+        !strcmp(a, "--series") || !strcmp(a, "--scale-only") || !strcmp(a, "--window-rows")) {
         if (!(v = cli_opt_value(argc, argv, i))) return -1;
         if (!strcmp(a, "--inputs")) d->inputs = v;
         else if (!strcmp(a, "--targets")) d->targets = v;
         else if (!strcmp(a, "--scale-columns")) d->win.scale_columns = v;
         else if (!strcmp(a, "--scale-ref")) d->win.scale_ref = v;
+        else if (!strcmp(a, "--scale-only")) d->win.scale_only = v; /* C27: divided by the window's scale, no shift */
+        else if (!strcmp(a, "--window-rows")) d->win.rows = v;      /* C27: the rows that end a window */
         else d->win.series = v;
         return 1;
     }
@@ -256,10 +383,26 @@ int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
         return 1;
     }
     if (!strcmp(a, "--window-scale")) {
+        char kind[16];
+        const char *colon;
         if (!(v = cli_opt_value(argc, argv, i))) return -1;
-        if (nmz_wscale_parse(v, &d->win.scale) != NMZ_OK) {
+        colon = strchr(v, ':');
+        snprintf(kind, sizeof kind, "%.*s", colon ? (int)(colon - v) : (int)strlen(v), v);
+        if (nmz_wscale_parse(kind, &d->win.scale) != NMZ_OK) {
             fprintf(stderr, "error: %s\n", nmz_last_error());
             return -1;
+        }
+        if (colon) { /* minmax:LO,HI, an output range (C27) */
+            char *end;
+            double lo = strtod(colon + 1, &end), hi;
+            if (d->win.scale != NMZ_WSCALE_MINMAX || end == colon + 1 || *end != ',' ||
+                (hi = strtod(end + 1, &end), *end != '\0') || !(hi > lo)) {
+                cli_fail("--window-scale minmax:LO,HI takes an output range with LO < HI (e.g. minmax:-1,1), not '%s'", v);
+                return -1;
+            }
+            d->win.has_range = 1;
+            d->win.range_lo = lo;
+            d->win.range_hi = hi;
         }
         return 1;
     }
@@ -268,8 +411,10 @@ int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
         if (!strcmp(v, "none")) d->win.scale_targets = 0;
         else if (!strcmp(v, "same")) d->win.scale_targets = 1;
         else if (!strcmp(v, "diff")) d->win.scale_targets = 2;
+        else if (strchr(v, ',')) d->win.target_modes = v; /* one per target (C27): the library checks them */
         else {
-            cli_fail("--scale-targets is none, same (like the inputs) or diff (the scale only), not '%s'", v);
+            cli_fail("--scale-targets is none, same (like the inputs) or diff (the scale only), or one of them per target "
+                     "(M,M,...), not '%s'", v);
             return -1;
         }
         return 1;
@@ -447,6 +592,10 @@ void cli_timing(const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(what, sizeof what, fmt, ap);
     va_end(ap);
-    fprintf(stderr, "timing: %.4f s (+%.4f) %s\n", now - g_t_start, now - g_t_last, what);
+    {
+        char line[400];
+        snprintf(line, sizeof line, "timing: %.4f s (+%.4f) %s\n", now - g_t_start, now - g_t_last, what);
+        cli_stderr_line(line); /* past --json's capture */
+    }
     g_t_last = now;
 }
