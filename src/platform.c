@@ -233,7 +233,20 @@ int cli_command_line(const char *cmd, char *out, size_t n) {
     size_t len;
     out[0] = '\0';
 #if defined(_WIN32)
-    p = _popen(cmd, "r");
+    {
+        /* _popen runs `cmd.exe /c CMD`, and cmd drops the first and the last quote of a line with
+         * more than two ("C:\Program Files\x.exe" "an argument" would lose both ends): one more
+         * pair around it, which cmd drops, passes the command as written */
+        size_t l = strlen(cmd);
+        char *q = malloc(l + 3);
+        if (!q) return -1;
+        q[0] = '"';
+        memcpy(q + 1, cmd, l);
+        q[l + 1] = '"';
+        q[l + 2] = '\0';
+        p = _popen(q, "r");
+        free(q);
+    }
 #elif defined(NMZ_POSIX)
     p = popen(cmd, "r");
 #else
