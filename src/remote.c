@@ -801,8 +801,31 @@ static int remote_data(cli_state *st, const char *spec, int want_test, int seque
         if (put_dataset(st, lab, "idx-labels", NULL, labname, sizeof labname)) return 1;
         return put_dataset(st, img, "idx-images", labname, out, n);
     }
-    if (!cli_file_exists(spec)) return cli_fail("no such file: %s", spec);
+    if (!cli_file_exists(spec)) { /* a dataset already on the server, by its name (`datasets upload`, C29) */
+        req r;
+        reply rp;
+        int ok;
+        if (!nmzp_name_valid(spec)) return cli_fail("no such file: %s", spec);
+        begin(&r, "datasets.describe");
+        nmzp_mw_kstr(&r.w, "name", spec);
+        ok = remote_call(st, &r, &rp) == 0;
+        if (rp.status < 0) {
+            int rc = server_error(st, &rp);
+            reply_free(&rp);
+            return rc;
+        }
+        reply_free(&rp);
+        if (!ok) return cli_fail("no such file here, and no dataset of that name on the server: %s", spec);
+        snprintf(out, n, "%s", spec);
+        return 0;
+    }
     return put_dataset(st, spec, sequence ? "text" : cli_is_nmzd(spec) ? "nmzd" : "csv", NULL, out, n);
+}
+
+/* datasets upload: one file as a dataset, no job (C29); format NULL = from the file */
+int remote_put_data(cli_state *st, const char *file, const char *format, char *out, size_t n) {
+    if (!cli_file_exists(file)) return cli_fail("no such file: %s", file);
+    return put_dataset(st, file, format ? format : cli_is_nmzd(file) ? "nmzd" : "csv", NULL, out, n);
 }
 
 /* the server's description of the current model */

@@ -2361,6 +2361,14 @@ static const struct {
      "  it first). A project's trainers act on their own jobs, its owners on every job; readers only look.\n"
      "  Submitting without waiting: `train ... --detach` (also test, predict --data, show importance) prints\n"
      "  the job id and returns at once; --json gives it as \"job\"."},
+    {"datasets", "datasets list | datasets upload FILE... [--format csv|nmzd|text] | datasets delete NAME...",
+     "The datasets on the server (remote mode). `upload` sends files without starting a job: a glob\n"
+     "  ('m*.csv') or @LIST works, each dataset is named after its file and its SHA-256 (printed, and in\n"
+     "  --json as \"datasets\": [{\"file\", \"name\"}]), and a file the server already has is not sent again\n"
+     "  (the program remembers each file's hash; an upload cut off resumes where the server is). Job\n"
+     "  commands take those names where they take a file: `train NAME`, `test NAME`, `predict --data NAME`,\n"
+     "  `show importance --data NAME`, `--val-file NAME` (a local file of the same name wins). `list` shows\n"
+     "  them, `delete` removes them (refused while a job reads one)."},
     {"batch", "batch create [LABEL] | batch list [--limit N] | batch show|cancel|delete B...",
      "Batches group jobs on the server (one per file of a study, say) and add up their progress. `create`\n"
      "  makes one and prints its id; `train ... --queue-batch B` (also test, predict --data, show importance)\n"
@@ -2405,7 +2413,7 @@ void cli_print_help(const char *topic) {
            "  trace and show run against the server; local data files are uploaded when needed.\n"
            "  The server's own commands:\n"
            "    show server | show progress-status        jobs list|show|wait|output|cancel|retry|delete (help jobs)\n"
-           "    batch create|list|show|cancel|delete (help batch)    models|datasets list|delete\n"
+           "    batch create|list|show|cancel|delete (help batch)    models list|delete   datasets list|upload|delete\n"
            "    project create|list|show|delete|use       grant USER ROLE | revoke USER    (roles reader trainer owner)\n"
            "    user create|list|show|delete|passwd       token create|list|delete\n"
            "    quota show|set   retention show|set   settings show|set   (--user U | --project P | --system)\n"

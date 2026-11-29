@@ -216,7 +216,7 @@ What works remotely:
 | `show device` | the server's devices, memory and version |
 | `step`, `gradcheck`, `compare`, `reinit`, `set` | local only: they say so (`save FILE`, then use the file locally) |
 | `show server`, `show progress-status` | the server's limits, settings and capabilities; the queue's progress, one line per batch and job |
-| `jobs list\|show\|wait\|output\|cancel\|retry\|delete`, `batch create\|list\|show\|cancel\|delete`, `models list\|delete`, `datasets list\|delete`, `new --overwrite` | the queue (read in pages; `help jobs`, `help batch`) and the store |
+| `jobs list\|show\|wait\|output\|cancel\|retry\|delete`, `batch create\|list\|show\|cancel\|delete`, `models list\|delete`, `datasets list\|upload\|delete`, `new --overwrite` | the queue (read in pages; `help jobs`, `help batch`) and the store; `datasets upload FILE...` sends data without a job (`help datasets`) |
 | `--detach`, `--queue-batch B` (train, test, predict --data, show importance) | submit a job without waiting / into a batch; `jobs wait ID` follows it |
 | `project`, `user`, `token`, `grant`, `revoke`, `quota`, `retention`, `settings` | projects, accounts, API tokens and settings on a server with user accounts |
 

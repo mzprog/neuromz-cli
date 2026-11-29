@@ -484,6 +484,16 @@ neuromz jobs list --state succeeded --queue-batch b4               # "3 with sta
 neuromz batch delete b4                                            # the batch and its finished jobs
 ```
 
+Data can go up first, without a job: `neuromz datasets upload 'shards/*.nmzd'`
+prints each dataset's name (`m01-nmzd-1a2b3c4d5e: shards/m01.nmzd`), and
+`train`, `test`, `predict --data`, `show importance --data` and `--val-file`
+take those names as they take files. Jobs on one model run in the order they
+were submitted: `train @months.txt --epochs 1 --detach --queue-batch b4`
+followed at once by `train @months.txt --shuffle-files --epochs 12 --detach
+--queue-batch b4` queues the second behind the first (`jobs show`: "waiting
+for j31"); if the first fails or is cancelled, the second is cancelled too,
+naming it.
+
 A job is `queued`, then `preparing` (reading its model and data; `jobs
 show` and `jobs list` show the time so far), then `running`, then
 `succeeded`, `failed` or `cancelled`. Progress counts mini-batches for

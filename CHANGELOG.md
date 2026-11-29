@@ -14,6 +14,11 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
 ### The remaining gaps of a study — 2026-11-29
 
+- **`datasets upload FILE...`** (C29): data on the server without a job
+  (dedup by SHA-256, the hash cache, resume, globs, @LIST), each dataset's
+  name printed and in `--json`; job commands take those names; `help
+  datasets`. Against a server with `model-queue`, a second job on a model
+  waits for the first instead of being refused.
 - **Jobs without waiting** (C20): `--detach` on train, test, predict
   --data and show importance prints the job id and returns (it reached the
   server as an unknown training option); `--queue-batch B` puts the job in

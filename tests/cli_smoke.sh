@@ -571,6 +571,20 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "Deleted job $JD" "$B" --profile srv jobs delete "$JD"
     check 1 "no job $JD" "$B" --profile srv jobs show "$JD"
     check 1 "for the commands that run as jobs" "$B" --profile srv -m sm-st predict 0.5 0.25 --detach
+    # data without a job (C29): names printed, and taken by the job commands
+    check 0 "^Dataset m1-csv-" "$B" --profile srv datasets upload "$T/m1.csv"
+    check 0 "3 of 3 file(s)" "$B" --profile srv datasets upload "$T/m*.csv"
+    check 0 '"datasets": \[{"file": ' "$B" --json --profile srv datasets upload @"$T/months.txt"
+    DS1=$("$B" --profile srv datasets upload "$T/m1.csv" 2>/dev/null | awk '/^Dataset/ {sub(":", "", $2); print $2; exit}')
+    check 0 "Training model sm-st" "$B" --profile srv -m sm-st train "$DS1" --epochs 1
+    check 0 "Tested on $DS1" "$B" --profile srv -m sm-st test "$DS1"
+    check 1 "no dataset of that name on the server" "$B" --profile srv -m sm-st test no-such-dataset
+    check 0 "usage: datasets list" "$B" help datasets
+    # jobs on one model queue in order (S44): both accepted, the second waits for the first
+    check 0 "detached" "$B" --profile srv -m sm-st train "$DS1" --epochs 3 --detach
+    check 0 "detached" "$B" --profile srv -m sm-st train "$DS1" --epochs 1 --detach
+    J2=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
+    check 0 "Job $J2 (train of sm-st" "$B" --profile srv jobs wait "$J2"
     check 0 "seeds of the repeats" "$B" --profile srv -m sm-st show importance --data "$T/m1.csv" --groups @"$T/groups.txt" --repeats 2
     check 0 "in this order for epoch 1" sh -c "'$B' --profile local -m '$T/smst.nmz' train '$T/m1.csv' '$T/m2.csv' --shuffle-files-from 2 --epochs 2"
     check 0 "Training model sm-st" "$B" --profile srv -m sm-st train "$T/m1.csv" "$T/m2.csv" --shuffle-files-from 2 --epochs 2

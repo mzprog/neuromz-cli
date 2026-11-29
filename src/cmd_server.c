@@ -784,7 +784,35 @@ static int c_store(cli_state *st, int argc, char **argv, int models) {
         }
         return rc;
     }
-    return cli_fail(models ? "usage: models list | models delete NAME...%s" : "usage: datasets list | datasets delete NAME...%s", "");
+    if (!models && !strcmp(sub, "upload")) { /* data on the server without a job (C29) */
+        const char *format = take(&argc, argv, "--format", 1);
+        char **files = NULL;
+        int nf = 0, k, rc = 0;
+        if (format && strcmp(format, "csv") && strcmp(format, "nmzd") && strcmp(format, "text"))
+            return cli_fail("--format is csv, nmzd or text, not '%s'", format);
+        if (argc < 3) return cli_fail("usage: datasets upload FILE... (globs and @LIST too) [--format csv|nmzd|text]%s", "");
+        if (cli_expand_files(argc - 2, argv + 2, &files, &nf)) return 1;
+        cli_json_begin_arr("datasets");
+        for (k = 0; k < nf; k++) {
+            char name[96];
+            if (remote_put_data(st, files[k], format, name, sizeof name)) {
+                rc = 1;
+                continue;
+            }
+            printf("Dataset %s: %s\n", name, files[k]);
+            cli_json_begin_obj(NULL);
+            cli_json_str("file", files[k]);
+            cli_json_str("name", name);
+            cli_json_end_obj();
+        }
+        cli_json_end_arr();
+        if (nf > 1 || rc) printf("%d of %d file(s) on %s; job commands take the names (train NAME ...)\n", nf - rc, nf,
+                                 cli_remote_where(st));
+        cli_free_files(files, nf);
+        return rc;
+    }
+    return cli_fail(models ? "usage: models list | models delete NAME...%s"
+                           : "usage: datasets list | datasets upload FILE... | datasets delete NAME...%s", "");
 }
 
 static int show_server(cli_state *st) {

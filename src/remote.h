@@ -37,6 +37,8 @@ int remote_remember_project(cli_state *st, const char *project);
 /* jobs wait ID... (0: every job succeeded) and jobs output ID [FILE] (remote.c, C20) */
 int remote_jobs_wait(cli_state *st, int n, char **ids);
 int remote_jobs_output(cli_state *st, const char *id, const char *path);
+/* datasets upload FILE: the dataset's name into out (C29) */
+int remote_put_data(cli_state *st, const char *file, const char *format, char *out, size_t n);
 
 /* cmd_server.c: users, projects, settings, tokens, jobs, datasets and models, the server.
  * *handled = 0 when argv is not one of them. */

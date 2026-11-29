@@ -346,3 +346,14 @@ C28. **A curriculum in one call**: `--shuffle-files-from N` (the listed
     order before epoch N, then shuffled), locally and with
     `train-curriculum` remotely; the run's line says which epochs keep the
     order.
+
+C29. **Data on the server without a job.** `datasets upload FILE...` sends
+    files (globs, @LIST) by the same path as a job's data — the name from
+    the file and its SHA-256, the hash cache, the skip when the server has
+    it, resumed uploads — and prints each dataset's name (`--json`:
+    `datasets: [{file, name}]`). Wherever a command takes a data file it
+    also takes such a name: a spec that is no local file and is a valid name
+    is looked up with `datasets.describe` (a local file of the same name
+    wins). `help datasets`. With the server's model queue (S44, P71) a
+    study submits its curriculum call and its shuffled call at once, into
+    one batch.
