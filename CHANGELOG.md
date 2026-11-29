@@ -12,6 +12,26 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### The field report's four CLI bugs — 2026-11-29
+
+- **`test` on a regression model** printed a confusion matrix (locally,
+  and from the server): it is for classifiers only now — where accuracy
+  is defined.
+- **`new --batch 128`, `--target-loss 0`** (and `--lr`, `--momentum`,
+  `--epochs`) showed `[yours]` with the default's reason; the reason now
+  describes your value (the library's explanation).
+- **`show sample` on a regression model** drew the outputs as class
+  percentages; it shows the outputs and the targets as numbers. Models
+  trained on 0/1 targets (multi-label, XOR) keep the probability bars,
+  following the library's rule for accuracy.
+- **`save --no-optimizer FILE` in remote mode** was refused (only
+  `save FILE --no-optimizer` was read, and the flag ignored): both orders
+  work, the server leaves the optimizer state out (`"optimizer": false`
+  on `models.download`), and with an older server the program strips it
+  from the downloaded file. The output says which.
+- `tests/cli_smoke.sh`: a check for each, local and remote, and
+  `check_not` for output that must not appear.
+
 ### Users, projects and the server's commands — 2026-11-29
 
 - **Password logins** (C9): `user = NAME` in a profile (or `--user`), the

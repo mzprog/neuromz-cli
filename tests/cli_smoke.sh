@@ -33,6 +33,20 @@ check() { # check WANT_RC PATTERN-or-"" CMD...
     fi
 }
 
+check_not() { # check_not WANT_RC PATTERN CMD...: the output must NOT contain PATTERN
+    want=$1; pat=$2; shift 2
+    count=$((count + 1))
+    "$@" >"$T/out" 2>"$T/err"
+    rc=$?
+    if [ "$rc" -ne "$want" ] || grep -q "Sanitizer\|runtime error" "$T/err" || grep -q -- "$pat" "$T/out" "$T/err"; then
+        echo "FAIL (rc=$rc, want $want, without '$pat'): $*"
+        head -20 "$T/out" "$T/err"
+        fails=$((fails + 1))
+    else
+        echo "ok   $* (without '$pat')"
+    fi
+}
+
 stdin_check() { # stdin_check WANT_RC PATTERN INPUT-FILE
     want=$1; pat=$2; in=$3
     check "$want" "$pat" sh -c "\"$B\" < \"$in\""
@@ -77,6 +91,22 @@ check 0 "softmax + cross-entropy" "$B" -m "$T/iris.nmz" trace 5.1 3.5 1.4 0.2 --
 check 0 "2 hidden" sh -c "\"$B\" new 2 3 3 1 && echo 2 hidden"
 check 0 "\[yours\]" "$B" new 2 6 2:sigmoid --loss mse -o "$T/xa.nmz"
 check 0 "Converged" "$B" -m "$T/xa.nmz" train examples/xor_and.csv
+
+# --- the field report's CLI bugs: regression is not classification, and a
+# value you set is explained as yours
+printf '0,0,0.1,0.9\n0,1,0.5,0.4\n1,0,0.6,0.3\n1,1,0.2,0.8\n0.5,0.5,0.3,0.3\n' >"$T/reg.csv"
+check 0 "Saved" "$B" new 2 6 2:sigmoid --loss mse --seed 4 -o "$T/reg.nmz"
+check 0 "Saved" "$B" -m "$T/reg.nmz" train "$T/reg.csv" --epochs 50 -o "$T/reg.nmz"
+check 0 "accuracy n/a" "$B" -m "$T/reg.nmz" test "$T/reg.csv"
+check_not 0 "confusion" "$B" -m "$T/reg.nmz" test "$T/reg.csv"
+check 0 "outputs: " "$B" -m "$T/reg.nmz" show sample 2 --data "$T/reg.csv"
+check 0 "targets: 0.5 0.4" "$B" -m "$T/reg.nmz" show sample 2 --data "$T/reg.csv"
+check_not 0 "%" "$B" -m "$T/reg.nmz" show sample 2 --data "$T/reg.csv"
+check 0 "prediction" "$B" -m "$T/xa.nmz" show sample 2 --data examples/xor_and.csv   # 0/1 targets: classes
+check 0 "\[yours\]   mini-batches of 128 " "$B" new 2 4 1 --batch 128
+check 0 "\[yours\]   0 = no loss target" "$B" new 2 4 1 --target-loss 0
+check 0 "\[yours\]   stop when the average 1/2\*error^2 <= 0.2" "$B" new 2 4 1 --target-loss 0.2
+check 0 "\[yours\]   at most 7 passes" "$B" new 2 4 1 --epochs 7
 
 # --- image layers on a tiny generated dataset (1x4x4 images, 2 classes)
 awk 'BEGIN { srand(7); for (i = 0; i < 40; i++) { c = i % 2; s = "";
@@ -399,6 +429,18 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "computed on server" "$B" --profile srv -m sm-xor predict 1 0
     check 0 "Saved model sm-xor" "$B" --profile srv -m sm-xor save "$T/sm.nmz"
     check 0 "accuracy 100.0%" "$B" --profile local -m "$T/sm.nmz" test examples/xor.csv   # the server's file, here
+    # save --no-optimizer, the option before or after the file: the server leaves the state out
+    check 0 "without the optimizer state;" "$B" --profile srv -m sm-xor save --no-optimizer "$T/slim.nmz"
+    check 0 "without the optimizer state;" "$B" --profile srv -m sm-xor save "$T/slim2.nmz" --no-optimizer
+    check 0 "" cmp "$T/slim.nmz" "$T/slim2.nmz"
+    check 0 "Saved" "$B" --profile local -m "$T/sm.nmz" save --no-optimizer "$T/slim-here.nmz"
+    check 0 "" cmp "$T/slim.nmz" "$T/slim-here.nmz"   # the same bytes as a local save
+    check 0 "smaller" sh -c "[ \$(wc -c <'$T/slim.nmz') -lt \$(wc -c <'$T/sm.nmz') ] && echo smaller"
+    check 0 "accuracy 100.0%" "$B" --profile local -m "$T/slim.nmz" test examples/xor.csv
+    check 1 "usage: save" "$B" --profile srv -m sm-xor save a b
+    check 0 "Uploaded" "$B" --profile srv load "$T/reg.nmz"
+    check 0 "accuracy n/a" "$B" --profile srv -m reg test "$T/reg.csv"
+    check_not 0 "confusion" "$B" --profile srv -m reg test "$T/reg.csv"
     check 0 "Uploaded" "$B" --profile srv load "$T/sm.nmz"
     check 0 "Using model sm" "$B" --profile srv load sm
     check 0 "TRACE computed on server" "$B" --profile srv -m sm-xor trace 1 1 --target 0 --json "$T/remote.jsonl"
