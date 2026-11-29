@@ -810,19 +810,29 @@ static int r_save(cli_state *st, int argc, char **argv) {
     reply rp;
     nmzp_buf data;
     FILE *f;
+    int i, slim = 0, stripped_here = 0, got_slim = 0;
+    const char *path = NULL;
     if (!need_model(st)) return 1;
-    if (argc > 2 && strcmp(argv[2], "--no-optimizer"))
-        return cli_fail("usage: save [FILE] (downloads the model from the server)%s", NULL);
-    if (argc >= 2 && strcmp(argv[1], "--no-optimizer")) snprintf(file, sizeof file, "%s", argv[1]);
+    for (i = 1; i < argc; i++) { /* save [FILE] [--no-optimizer], in any order (the field report's refused form) */
+        if (!strcmp(argv[i], "--no-optimizer")) slim = 1;
+        else if (!path && !cli_is_option(argv[i])) path = argv[i];
+        else return cli_fail("usage: save [FILE] [--no-optimizer] (downloads the model from the server)%s", NULL);
+    }
+    if (path) snprintf(file, sizeof file, "%s", path);
     else snprintf(file, sizeof file, "%s.nmz", st->remote.model);
     nmzp_buf_init(&data);
     begin(&r, "models.download");
     nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    if (slim) nmzp_mw_kbool(&r.w, "optimizer", 0); /* the server leaves the optimizer state out: a smaller download */
     if (remote_download(st, &r, &data, &rp) != 0) {
         int rc = server_error(st, &rp);
         reply_free(&rp);
         nmzp_buf_free(&data);
         return rc;
+    }
+    { /* an older server ignores "optimizer": it says nothing, and the file has the state */
+        int has = 1;
+        got_slim = nmzp_get_bool(rp.v, "optimizer", &has) && !has;
     }
     reply_free(&rp);
     f = cli_fopen(file, "wb");
@@ -832,8 +842,29 @@ static int r_save(cli_state *st, int argc, char **argv) {
         return cli_fail("cannot write %s", file);
     }
     fclose(f);
-    printf("Saved model %s from %s to %s (%lu bytes; the same file on every device).\n", st->remote.model,
-           cli_remote_where(st), file, (unsigned long)data.len);
+    if (slim && !got_slim) { /* leave it out here, then */
+        nmz_net *net = NULL;
+        if (nmz_net_load(&net, file) != NMZ_OK || nmz_net_save_ex(net, file, NMZ_SAVE_NO_OPTIMIZER) != NMZ_OK) {
+            nmz_net_free(net);
+            nmzp_buf_free(&data);
+            return cli_fail("cannot write %s without the optimizer state", file);
+        }
+        nmz_net_free(net);
+        stripped_here = 1;
+    }
+    {
+        long long size = 0;
+        FILE *g = cli_fopen(file, "rb");
+        if (g) {
+            fseek(g, 0, SEEK_END);
+            size = ftell(g);
+            fclose(g);
+        }
+        printf("Saved model %s from %s to %s (%lld bytes%s; the same file on every device).\n", st->remote.model,
+               cli_remote_where(st), file, size,
+               !slim ? "" : stripped_here ? ", without the optimizer state (left out here: the server sent it)"
+                                          : ", without the optimizer state");
+    }
     nmzp_buf_free(&data);
     return 0;
 }

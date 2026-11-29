@@ -94,7 +94,9 @@ How remote work is organised:
   `save=client` gives the result a new name, `NAME.jID`, and leaves the
   stored one unchanged. `save=server` keeps models in the server's store.
 * `save FILE` downloads the current model: the same `.nmz` works locally on
-  any device (`neuromz -m FILE ...`).
+  any device (`neuromz -m FILE ...`). `save FILE --no-optimizer` downloads
+  it without the optimizer state, as the local `save` does (smaller; the
+  server leaves the state out, or the program does with an older server).
 * `--device cpu|cuda|auto` asks the server for a device.
 * The server's limits apply: upload size (`max_upload_mb`), model size,
   epochs, queue length; errors come back as `error: ... server ...: NAME:
