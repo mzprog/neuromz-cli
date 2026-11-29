@@ -146,7 +146,24 @@ static int show_sample(cli_state *st, long idx, const char *spec, int header) {
     if (st->net) {
         int n = nmz_net_output_size(st->net), k, best, ncls = nmz_net_class_count(st->net);
         float *y = malloc(sizeof(float) * (size_t)n);
-        if (y && nmz_net_predict(st->net, x, y) == NMZ_OK) {
+        int ok = y && nmz_net_predict(st->net, x, y) == NMZ_OK, classes = nmz_net_loss_kind(st->net) == NMZ_LOSS_CROSS_ENTROPY;
+        if (!classes && ds->y) { /* the library's rule for accuracy: targets that are all 0 or 1 are classes too */
+            size_t t, nt = (size_t)ds->n_samples * (size_t)ds->n_outputs;
+            classes = 1;
+            for (t = 0; t < nt && classes; t++) classes = ds->y[t] == 0.0f || ds->y[t] == 1.0f;
+        }
+        if (ok && !classes) {
+            /* regression (and squared error in general): the values, beside the sample's targets */
+            printf("  outputs:");
+            for (k = 0; k < n && k < 32; k++) printf(" %g", (double)y[k]);
+            printf(n > 32 ? " ...\n" : "\n");
+            if (ds->y && ds->n_outputs == n) {
+                const float *t = ds->y + (size_t)(idx - 1) * (size_t)n;
+                printf("  targets:");
+                for (k = 0; k < n && k < 32; k++) printf(" %g", (double)t[k]);
+                printf(n > 32 ? " ...\n" : "\n");
+            }
+        } else if (ok) { /* class probabilities */
             best = argmax(y, n);
             printf("  prediction: %s (%.1f%%)\n", ncls == n ? nmz_net_class_name(st->net, best) : "", 100.0 * y[best]);
             for (k = 0; k < n && n <= 20; k++) {
