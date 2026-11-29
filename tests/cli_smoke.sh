@@ -373,7 +373,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     TOK=smoke-admin-token-0123456789abcdef
     printf 'admin admin %s\n' "$TOK" >"$S/tokens.conf"
     "$NMZ_SERVER" --port 0 --port-file "$S/port" --models-dir "$S/models" --datasets-dir "$S/datasets" \
-        --tokens-file "$S/tokens.conf" --log-file "$S/server.log" >"$S/out" 2>&1 &
+        --tokens-file "$S/tokens.conf" --log-file "$S/server.log" --set "auth.accounts_file=$S/accounts.json" \
+        --set "jobs.dir=$S/jobs" --set "logging.audit_file=$S/audit.log" >"$S/out" 2>&1 &
     SRV_PID=$!
     i=0
     while [ ! -s "$S/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
@@ -418,8 +419,91 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     printf 'new 2 3 1 --name sm-shell\ntrain examples/xor.csv --epochs 20\nshow device\nsave %s/shell.nmz\n' "$T" >"$T/rs1"
     check 0 "Saved model sm-shell" sh -c "NEUROMZ_CLIENT_CONFIG='$T/client2.conf' '$B' < '$T/rs1'"
     check 0 "event=job" cat "$S/server.log"
+    # the server's own commands (DESIGN C10, C11), in tokens mode
+    check 0 "Limits (the server's)" "$B" --profile srv show server
+    check 0 "persistent-jobs" "$B" --profile srv show server
+    check 0 "project default" "$B" --profile srv show server   # every command names the project
+    check 0 "sm-xor " "$B" --profile srv models list
+    check 1 "--overwrite. replaces it" "$B" --profile srv new 2 4 1 --name sm-xor
+    check 0 "built on server" "$B" --profile srv new 2 4 1 --name sm-xor --overwrite
+    check 0 "Datasets in" "$B" --profile srv datasets list
+    check 0 "succeeded" "$B" --profile srv jobs list
+    check 0 "Jobs on server 127.0.0.1" "$B" --profile srv jobs list --state succeeded --limit 2
+    check 0 "Progress on server" "$B" --profile srv show progress-status
+    check 1 "no job j999999" "$B" --profile srv jobs show j999999
+    check 1 "jobs show j999999" "$B" --profile srv jobs show j999999   # the error names the job
+    check 0 "quota_mb" "$B" --profile srv quota show
+    check 0 "client_model_retention" "$B" --profile srv retention show
+    check 0 "from system" "$B" --profile srv settings show
+    check 0 "default" "$B" --profile srv project list
+    check 1 "mode users or both" "$B" --profile srv user list
+    check 0 "Deleted model sm-xor2" "$B" --profile srv models delete sm-xor2
+    DSN=$("$B" --profile srv datasets list 2>/dev/null | awk '/xor-csv/ {print $1; exit}')
+    check 0 "Deleted dataset $DSN" "$B" --profile srv datasets delete "$DSN"
+    check 1 "is a command of a neuromz-server" "$B" --profile local jobs list
     kill "$SRV_PID" 2>/dev/null
     wait "$SRV_PID" 2>/dev/null
+    # --- users mode: an admin made with --create-admin, users, projects, tokens (DESIGN S28, C9)
+    U="$T/usr"
+    mkdir -p "$U"
+    UFLAGS="--models-dir $U/models --datasets-dir $U/datasets --tokens-file $U/tokens.conf --set auth.mode=users"
+    UFLAGS="$UFLAGS --set auth.accounts_file=$U/accounts.json --set jobs.dir=$U/jobs --set logging.audit_file=$U/audit.log"
+    UFLAGS="$UFLAGS --set auth.password_iterations=4096"
+    printf 'root password 1234\n' >"$U/pw"
+    check 2 "create-admin" sh -c "'$NMZ_SERVER' $UFLAGS --port 0 --log-file '$U/fail.log'"
+    check 0 "admin root is ready" sh -c "'$NMZ_SERVER' $UFLAGS --create-admin root < '$U/pw'"
+    # shellcheck disable=SC2086
+    "$NMZ_SERVER" $UFLAGS --port 0 --port-file "$U/port" --log-file "$U/server.log" >"$U/out" 2>&1 &
+    USR_PID=$!
+    i=0
+    while [ ! -s "$U/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    UPORT=$(tr -d '\r\n' <"$U/port")
+    printf '[root]\nhost = 127.0.0.1:%s\nuser = root\npassword_env = SMOKE_ROOT_PW\n[alice]\nhost = 127.0.0.1:%s\nuser = alice\npassword_env = SMOKE_ALICE_PW\n[bad]\nhost = 127.0.0.1:%s\nuser = root\npassword = plain\n' \
+        "$UPORT" "$UPORT" "$UPORT" >"$T/client3.conf"
+    NEUROMZ_CLIENT_CONFIG="$T/client3.conf"
+    SMOKE_ROOT_PW="root password 1234"
+    SMOKE_ALICE_PW="alice password 1"
+    export NEUROMZ_CLIENT_CONFIG SMOKE_ROOT_PW SMOKE_ALICE_PW
+    check 2 "never kept in client.conf" "$B" --profile bad show server
+    check 0 "user root, project default" "$B" --profile root show server
+    check 0 "password" "$B" --profile root show server
+    check 0 "Created user alice" sh -c "printf 'alice password 1\n' | '$B' --profile root user create alice --password-stdin"
+    check 0 "alice" "$B" --profile root user list
+    check 1 "at least 8" sh -c "printf 'short\n' | '$B' --profile root user create bob --password-stdin"
+    check 0 "user alice, project alice" "$B" --profile alice show server
+    check 0 "built on server" "$B" --profile alice new 2 4 1 --name um
+    check 0 "Converged" "$B" --profile alice -m um train examples/xor.csv --lr 0.5
+    check 0 "Progress on server" "$B" --profile alice show progress-status
+    check 0 "Created project shared" "$B" --profile alice project create shared
+    check 0 "Using project shared" "$B" --profile alice project use shared
+    check 0 "project shared" "$B" --profile alice models list
+    check 0 "user's default project" "$B" --profile alice project use -
+    check 0 "Models in shared" "$B" --profile alice --project shared models list
+    check 0 "root is reader of project shared" "$B" --profile alice grant root reader --project shared
+    check 0 "no longer a member" "$B" --profile alice revoke root --project shared
+    check 0 "project:shared" "$B" --profile alice quota set 5 --project shared
+    check 1 "may only tighten" "$B" --profile alice settings set max_epochs 20000 --project shared   # system 10000
+    check 1 "may only tighten" "$B" --profile alice retention set client-models downloaded --project shared   # drops ttl:24
+    check 0 "downloaded,ttl:12" "$B" --profile alice retention set client-models downloaded,ttl:12 --project shared
+    check 0 "client_model_retention" "$B" --profile alice retention show --project shared
+    check 0 "Models in alice" "$B" --profile root --project alice models list   # an admin sees every project
+    "$B" --profile alice token create ci --scope read >"$T/tok.out" 2>&1
+    check 0 "Created API token ci" cat "$T/tok.out"
+    CI_TOK=$(awk '/^  nmz_/ {print $1; exit}' "$T/tok.out")
+    check 0 "um " "$B" --host "127.0.0.1:$UPORT" --token "$CI_TOK" models list
+    check 1 "forbidden" "$B" --host "127.0.0.1:$UPORT" --token "$CI_TOK" -m um train examples/xor.csv
+    check 0 "ci " "$B" --profile alice token list
+    check 0 "Deleted API token ci" "$B" --profile alice token delete ci
+    check 1 "unauthorized" "$B" --host "127.0.0.1:$UPORT" --token "$CI_TOK" models list
+    check 0 "Changed the password of alice" sh -c "printf 'alice password 2\n' | '$B' --profile alice user passwd --password-stdin"
+    check 1 "user name or the password" "$B" --profile alice show server   # the old one
+    SMOKE_ALICE_PW="alice password 2"
+    check 0 "user alice" "$B" --profile alice show server
+    check 0 "Deleted user alice" "$B" --profile root user delete alice
+    check 0 "action=user_created" cat "$U/audit.log"
+    kill "$USR_PID" 2>/dev/null
+    wait "$USR_PID" 2>/dev/null
+    unset SMOKE_ROOT_PW SMOKE_ALICE_PW
     NEUROMZ_CLIENT_CONFIG="$T/no-client.conf"
 else
     echo "     (no NMZ_SERVER: the remote checks are skipped)"
