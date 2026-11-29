@@ -29,6 +29,7 @@ typedef struct cli_remote {
     char project[65];  /* the project requests act in ("" = the server's default for the user) */
     char project_from[48]; /* where project came from: "--project", "NEUROMZ_PROJECT", "project use", "profile" */
     char save[8];      /* server | client */
+    char keep_alive[24]; /* --keep-alive DURATION: the GPU stays loaded after each request (S38) */
     char model[80];    /* the current model on the server, "" = none */
     long fetched;      /* version of the copy in st->net (display commands), 0 = none */
     void *client;      /* nmzp_client */

@@ -666,7 +666,8 @@ static int show_server(cli_state *st) {
     size_t i;
     begin(&r, "server.info");
     if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
-    printf("Server %s: %s %s, protocol %s, library %s, up %lld s; authentication %s\n", cli_remote_where(st),
+    printf("%c%s: %s %s, protocol %s, library %s, up %lld s; authentication %s\n", /* "Server 127.0.0.1:...", once */
+           cli_remote_where(st)[0] == 's' ? 'S' : cli_remote_where(st)[0], cli_remote_where(st) + 1,
            str_or(rp.v, "name", "?"), str_or(rp.v, "version", "?"), str_or(rp.v, "protocol", "?"), str_or(rp.v, "library", "?"),
            int_or(rp.v, "uptime_s", 0), str_or(rp.v, "mode", "?"));
     {
