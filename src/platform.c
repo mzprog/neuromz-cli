@@ -432,3 +432,31 @@ void cli_capture_end(char **out_text, char **err_text) {
     *out_text = release_one(0, stdout);
     *err_text = release_one(1, stderr);
 }
+
+/* a file's size and modification time (ns), for the client's hash cache; 0 = ok */
+int cli_file_stamp(const char *path, long long *size, long long *mtime) {
+#if defined(_WIN32)
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    wchar_t *w = widen(path);
+    int ok = w && GetFileAttributesExW(w, GetFileExInfoStandard, &a);
+    free(w);
+    if (!ok || (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return -1;
+    *size = (long long)(((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow);
+    *mtime = (long long)((((unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime) * 100ull);
+    return 0;
+#elif defined(NMZ_POSIX)
+    struct stat sb;
+    if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode)) return -1;
+    *size = (long long)sb.st_size;
+#if defined(__APPLE__)
+    *mtime = (long long)sb.st_mtimespec.tv_sec * 1000000000LL + sb.st_mtimespec.tv_nsec;
+#else
+    *mtime = (long long)sb.st_mtim.tv_sec * 1000000000LL + sb.st_mtim.tv_nsec;
+#endif
+    return 0;
+#else
+    (void)path;
+    *size = *mtime = 0;
+    return -1;
+#endif
+}

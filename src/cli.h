@@ -127,6 +127,8 @@ int cli_env_utf8(const char *name, char *out, size_t n);
 void cli_console_init(int *argc, char ***argv);
 FILE *cli_fopen(const char *path, const char *mode); /* UTF-8 file names everywhere */
 int cli_file_exists(const char *path);               /* a regular file */
+/* a file's size and modification time (ns), for the client's hash cache; 0 = ok */
+int cli_file_stamp(const char *path, long long *size, long long *mtime);
 int cli_has_wildcard(const char *s);
 /* the files a pattern matches, sorted bytewise (malloc'd); 0 = ok, also with none */
 int cli_glob(const char *pattern, char ***out, int *n);

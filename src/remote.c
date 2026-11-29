@@ -535,16 +535,83 @@ static char *read_all(const char *path, size_t *n) {
     return buf;
 }
 
+/* client.hashes beside client.state: "SIZE MTIME SHA256 PATH" lines, so a
+ * file the server has already is not read and hashed again on every call
+ * (DESIGN C17: 0.3 s for 60 MB) */
+static void hashes_path(char *out, size_t n) {
+    char st[1100];
+    size_t k;
+    state_path(st, sizeof st);
+    k = strlen(st);
+    if (k >= 12 && !strcmp(st + k - 12, "client.state")) st[k - 12] = '\0';
+    snprintf(out, n, "%sclient.hashes", st);
+}
+
+static int hash_lookup(const char *abs, long long size, long long mtime, char hex[65]) {
+    char path[1200], *line;
+    FILE *f;
+    int found = 0;
+    hashes_path(path, sizeof path);
+    if (!(f = cli_fopen(path, "rb"))) return 0;
+    while (!found && (line = cli_read_line(f)) != NULL) {
+        long long s2, m2;
+        char h[65];
+        int off = 0;
+        if (sscanf(line, "%lld %lld %64s %n", &s2, &m2, h, &off) == 3 && off > 0 && s2 == size && m2 == mtime &&
+            !strcmp(line + off, abs) && strlen(h) == 64) {
+            memcpy(hex, h, 65);
+            found = 1;
+        }
+        free(line);
+    }
+    fclose(f);
+    return found;
+}
+
+static void hash_store(const char *abs, long long size, long long mtime, const char *hex) {
+    char path[1200], tmp[1300], *line;
+    FILE *f, *g;
+    int kept = 0;
+    hashes_path(path, sizeof path);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    if (!(g = cli_fopen(tmp, "wb"))) return; /* no place to remember it: hashed again next time */
+    fprintf(g, "%lld %lld %s %s\n", size, mtime, hex, abs);
+    if ((f = cli_fopen(path, "rb")) != NULL) { /* the newest 500 other entries */
+        while (kept < 500 && (line = cli_read_line(f)) != NULL) {
+            long long s2, m2;
+            char h[65];
+            int off = 0;
+            if (sscanf(line, "%lld %lld %64s %n", &s2, &m2, h, &off) == 3 && off > 0 && strcmp(line + off, abs)) {
+                fprintf(g, "%s\n", line);
+                kept++;
+            }
+            free(line);
+        }
+        fclose(f);
+    }
+    if (fclose(g) != 0 || (remove(path), rename(tmp, path)) != 0) remove(tmp);
+}
+
 /* upload a local file as a dataset (once: named by its content); the name into out */
 static int put_dataset(cli_state *st, const char *file, const char *format, const char *labels, char *out, size_t n) {
-    char hex[65], base[48];
-    size_t len, i, w = 0;
-    char *data = read_all(file, &len);
+    char hex[65], base[48], *abs = cli_abspath(file);
+    size_t len = 0, i, w = 0;
+    char *data = NULL;
     const char *b = file;
+    long long fsize = 0, mtime = 0;
+    int stamped = cli_file_stamp(file, &fsize, &mtime) == 0, known;
     req r;
     reply rp;
-    if (!data) return fprintf(stderr, "error: cannot read %s\n", file), 1;
-    nmzp_sha256_hex(data, len, hex);
+    known = stamped && abs && hash_lookup(abs, fsize, mtime, hex);
+    if (!known) {
+        if (!(data = read_all(file, &len))) {
+            free(abs);
+            return fprintf(stderr, "error: cannot read %s\n", file), 1;
+        }
+        nmzp_sha256_hex(data, len, hex);
+        if (stamped && abs && (long long)len == fsize) hash_store(abs, fsize, mtime, hex);
+    }
+    free(abs);
     for (i = 0; file[i]; i++)
         if (file[i] == '/' || file[i] == '\\') b = file + i + 1;
     for (i = 0; b[i] && w < 32; i++) {
@@ -567,6 +634,7 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
         return 1;
     }
     reply_free(&rp);
+    if (!data && !(data = read_all(file, &len))) return fprintf(stderr, "error: cannot read %s\n", file), 1;
     begin(&r, "datasets.upload");
     nmzp_mw_kstr(&r.w, "name", out);
     nmzp_mw_kstr(&r.w, "format", format);
@@ -615,7 +683,7 @@ static int remote_data(cli_state *st, const char *spec, int want_test, int seque
         return put_dataset(st, img, "idx-images", labname, out, n);
     }
     if (!cli_file_exists(spec)) return cli_fail("no such file: %s", spec);
-    return put_dataset(st, spec, sequence ? "text" : "csv", NULL, out, n);
+    return put_dataset(st, spec, sequence ? "text" : cli_is_nmzd(spec) ? "nmzd" : "csv", NULL, out, n);
 }
 
 /* the server's description of the current model */
