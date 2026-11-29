@@ -226,6 +226,25 @@ int cli_read_password(const char *prompt, char *out, size_t n) {
     return 0;
 }
 
+int cli_env_utf8(const char *name, char *out, size_t n) {
+#if defined(_WIN32)
+    /* getenv gives the ANSI code page's bytes (1256, 1252, ...): a password's UTF-8 is in the wide value */
+    wchar_t *wn = widen(name), *wv = wn ? _wgetenv(wn) : NULL;
+    int k = wv && *wv ? WideCharToMultiByte(CP_UTF8, 0, wv, -1, out, (int)n, NULL, NULL) : 0;
+    free(wn);
+    if (k <= 0) out[0] = '\0';
+    return k > 1 ? 0 : -1;
+#else
+    const char *v = getenv(name);
+    if (!v || !*v) {
+        out[0] = '\0';
+        return -1;
+    }
+    snprintf(out, n, "%s", v);
+    return 0;
+#endif
+}
+
 /* the first line a command prints (password_command): 0 = it ran and exited 0 */
 int cli_command_line(const char *cmd, char *out, size_t n) {
     FILE *p;

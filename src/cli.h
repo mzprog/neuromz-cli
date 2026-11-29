@@ -102,6 +102,8 @@ int cli_term_width(void);   /* columns of the terminal (80 if unknown) */
 int cli_read_password(const char *prompt, char *out, size_t n);
 /* the first line a shell command prints (password_command); 0 = it exited 0 */
 int cli_command_line(const char *cmd, char *out, size_t n);
+/* an environment variable as UTF-8 (Windows: not the ANSI code page); 0 = set and not empty */
+int cli_env_utf8(const char *name, char *out, size_t n);
 /* Windows: UTF-8 console output and UTF-8 argv; elsewhere nothing */
 void cli_console_init(int *argc, char ***argv);
 FILE *cli_fopen(const char *path, const char *mode); /* UTF-8 file names everywhere */

@@ -356,7 +356,7 @@ const char *remote_project(const cli_state *st) {
 /* the password of a password login: password_command, the variable, or a prompt; 0 = got it */
 static int password_for(cli_state *st) {
     cli_remote *r = &st->remote;
-    const char *var = r->password_env[0] ? r->password_env : "NEUROMZ_PASSWORD", *v;
+    const char *var = r->password_env[0] ? r->password_env : "NEUROMZ_PASSWORD";
     if (r->password[0]) return 0;
     if (r->password_command[0]) {
         if (cli_command_line(r->password_command, r->password, sizeof r->password) || !r->password[0]) {
@@ -365,10 +365,7 @@ static int password_for(cli_state *st) {
         }
         return 0;
     }
-    if ((v = getenv(var)) != NULL && *v) {
-        snprintf(r->password, sizeof r->password, "%s", v);
-        return 0;
-    }
+    if (!cli_env_utf8(var, r->password, sizeof r->password)) return 0;
     if (cli_stdin_is_tty()) {
         char prompt[400];
         snprintf(prompt, sizeof prompt, "password for %s on %s:%d: ", r->user, r->host, r->port);
