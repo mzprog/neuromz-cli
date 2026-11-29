@@ -56,6 +56,8 @@ int main(int argc, char **argv) {
     const char *profile = NULL, *host = NULL, *token = NULL, *user = NULL, *project = NULL, *keep_alive = NULL;
     int n_rest = 0, i, rc;
     memset(&st, 0, sizeof st);
+    cli_timing_init(); /* NEUROMZ_TIMING=1 (C19) */
+    cli_timing("main");
     cli_console_init(&argc, &argv);
     rest = calloc((size_t)argc + 1, sizeof *rest);
     if (!rest) return 2;
@@ -125,6 +127,7 @@ int main(int argc, char **argv) {
         free(rest);
         return 2;
     }
+    cli_timing("configuration read (%s)", st.remote.active ? cli_remote_where(&st) : "local");
     if (keep_alive) snprintf(st.remote.keep_alive, sizeof st.remote.keep_alive, "%s", keep_alive);
     if (st.remote.active && st.interactive == 0 && n_rest == 0 && cli_stdin_is_tty())
         printf("Remote mode: %s\n", cli_remote_where(&st));
@@ -154,5 +157,6 @@ int main(int argc, char **argv) {
     cli_remote_free(&st);
     cli_state_free(&st);
     free(rest);
+    cli_timing("exit %d", rc);
     return rc;
 }

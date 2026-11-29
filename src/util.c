@@ -4,6 +4,7 @@
 
 #include <errno.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -422,4 +423,30 @@ const char *cli_fmt_output(float v) {
     char *b = buf[k++ & 3];
     snprintf(b, sizeof buf[0], "%.6g", (double)v);
     return b;
+}
+
+/* ------------------------------------------------------------ timing (C19) */
+
+static int g_timing = -1;
+static double g_t_start, g_t_last;
+
+void cli_timing_init(void) {
+    char v[8];
+    g_timing = !cli_env_utf8("NEUROMZ_TIMING", v, sizeof v) && strcmp(v, "0");
+    if (g_timing) g_t_start = g_t_last = cli_now();
+}
+
+int cli_timing_on(void) { return g_timing > 0; }
+
+void cli_timing(const char *fmt, ...) {
+    char what[300];
+    va_list ap;
+    double now;
+    if (g_timing <= 0) return;
+    now = cli_now();
+    va_start(ap, fmt);
+    vsnprintf(what, sizeof what, fmt, ap);
+    va_end(ap);
+    fprintf(stderr, "timing: %.4f s (+%.4f) %s\n", now - g_t_start, now - g_t_last, what);
+    g_t_last = now;
 }

@@ -1007,6 +1007,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
     d.seq_len = o.seq_len;
     for (k = 0; k < n_files; k++) {
         if (cli_load_data_ex(st, files[k], 0, &d, &parts[k])) goto out;
+        cli_timing("%s: read and parsed (%d samples)", files[k], parts[k]->n_samples);
         total += parts[k]->n_samples;
     }
     if (val_file) {
@@ -1086,10 +1087,12 @@ static int train_body(cli_state *st, int argc, char **argv) {
                "last batch)\n",
                pr.has_val ? "training set (loss) and validation set (val)" : "training set");
     cli_json_begin_arr("history"); /* --json: every epoch (on_epoch) */
+    cli_timing("training starts");
     if (n_files == 1 && !po.shuffle_parts)
         s = nmz_net_train_val(st->net, parts[0], vds, &o, &res);
     else
         s = nmz_net_train_parts(st->net, (const nmz_dataset *const *)parts, n_files, vds, &o, &po, &res);
+    cli_timing("training done (%d epoch(s))", res.epochs);
     cli_json_end_arr();
     clear_line(&pr);
     st->dirty = 1;
@@ -1924,6 +1927,7 @@ static int cmd_save(cli_state *st, int argc, char **argv) {
     if (!path) path = st->path;
     if (!path) return fail("no file name yet: use `save FILE`%s", NULL);
     if (nmz_net_save_ex(st->net, path, flags) != NMZ_OK) return lib_fail("save");
+    cli_timing("%s: model written", path);
     if (path != st->path) cli_set_path(st, path);
     st->dirty = 0;
     printf("Saved to %s\n", st->path);
@@ -1934,6 +1938,7 @@ static int cmd_load(cli_state *st, int argc, char **argv) {
     nmz_net *net = NULL;
     if (argc != 2) return fail("usage: load FILE%s", NULL);
     if (nmz_net_load(&net, argv[1]) != NMZ_OK) return lib_fail("load");
+    cli_timing("%s: model read", argv[1]);
     cli_replace_net(st, net, argv[1]);
     if (st->oneshot) return 0; /* -m FILE: stay quiet */
     printf("Loaded %s: %d input(s) %s %d output(s), %zu parameters\n", argv[1], nmz_net_input_size(net),

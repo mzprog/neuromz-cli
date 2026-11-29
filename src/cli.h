@@ -33,6 +33,8 @@ typedef struct cli_remote {
     char model[80];    /* the current model on the server, "" = none */
     long fetched;      /* version of the copy in st->net (display commands), 0 = none */
     void *client;      /* nmzp_client */
+    void *info;        /* nmzp_val: `-m NAME`'s models.describe answer, for the command that follows (one use) */
+    char info_model[96]; /* the model it describes */
 } cli_remote;
 
 typedef struct cli_state {
@@ -113,6 +115,11 @@ const char *cli_char_label(uint32_t cp, char *buf, size_t n);
 
 /* platform.c — the only file that talks to the operating system */
 double cli_now(void);       /* seconds, monotonic where available */
+/* NEUROMZ_TIMING=1: where a call's time goes, one line per step on stderr
+ * ("timing: 0.0123 s (+0.0040) what"; DESIGN C19). Off: nothing is measured. */
+void cli_timing_init(void);
+int cli_timing_on(void);
+void cli_timing(const char *fmt, ...);
 int cli_stdout_is_tty(void);
 int cli_stdin_is_tty(void);
 /* client.conf's default place (%APPDATA%, $XDG_CONFIG_HOME or ~/.config) */

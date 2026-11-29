@@ -69,6 +69,8 @@ check 0 "no network" "$B" clear
 # --- quick mode, training, prediction, persistence
 check 0 "\[default\]" "$B" new 2 4 1 -o "$T/xor.nmz"
 check 0 "Converged" "$B" -m "$T/xor.nmz" train examples/xor.csv -o "$T/xor.nmz"
+check 0 "examples/xor.csv: read and parsed (4 samples)" env NEUROMZ_TIMING=1 "$B" -m "$T/xor.nmz" train examples/xor.csv --epochs 1
+check_not 0 "timing:" "$B" -m "$T/xor.nmz" train examples/xor.csv --epochs 1
 check 0 "output" "$B" -m "$T/xor.nmz" predict 1 0
 check 0 "accuracy 100.0%" "$B" -m "$T/xor.nmz" test examples/xor.csv
 check 0 "dense 2->4" "$B" -m "$T/xor.nmz" show weights
@@ -478,6 +480,15 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 1 "layer spec" "$B" --profile srv new 2 x 1 --name sm-bad
     check 0 "uploaded" "$B" --profile srv -m sm-xor train examples/xor.csv
     check 0 "Converged" "$B" --profile srv -m sm-xor train examples/xor.csv --lr 0.5
+    # NEUROMZ_TIMING (C19): on stderr only; `-m NAME train` describes the model once; the known file is not read
+    NEUROMZ_TIMING=1 "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 2 >"$T/tm.out" 2>"$T/tm.err"
+    check 0 "epoch(s): loss" cat "$T/tm.out"
+    check 0 "client.hashes hit (the file is not read)" cat "$T/tm.err"
+    check 0 "jobs.train: answered" cat "$T/tm.err"
+    check 0 "^1$" grep -c "models.describe: answered" "$T/tm.err"
+    check 0 "event end succeeded" cat "$T/tm.err"
+    check_not 0 "timing:" cat "$T/tm.out"
+    check_not 0 "timing:" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1
     check 0 "running on device cpu" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 3 --device cpu
     check 1 "--lr needs a positive number" "$B" --profile srv -m sm-xor train examples/xor.csv --lr -1
     check 0 "accuracy 100.0%" "$B" --profile srv -m sm-xor test examples/xor.csv

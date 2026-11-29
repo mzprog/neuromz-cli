@@ -10,6 +10,7 @@
 typedef struct req {
     nmzp_buf b;
     nmzp_mw w;
+    char op[40]; /* its operation (NEUROMZ_TIMING) */
 } req;
 
 typedef struct reply {

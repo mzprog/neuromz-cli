@@ -328,6 +328,8 @@ void cli_remote_free(cli_state *st) {
         free(st->remote.client);
     }
     st->remote.client = NULL;
+    nmzp_val_free((nmzp_val *)st->remote.info);
+    st->remote.info = NULL;
 }
 
 const char *cli_remote_where(const cli_state *st) {
@@ -391,12 +393,18 @@ nmzp_client *remote_client(cli_state *st) {
         snprintf(c->version, sizeof c->version, "%s", NMZ_CLI_VERSION);
         c->timeout_ms = 600000; /* inference on a big model may take a while */
         st->remote.client = c;
+        if (cli_timing_on()) { /* connect now, to time it apart (else the first request does) */
+            nmzp_error e;
+            int r = nmzp_client_connect(c, &e);
+            cli_timing("connected to %s:%d (TCP, greeting, authentication)%s", c->host, c->port, r ? ": failed" : "");
+        }
     }
     return c;
 }
 
 /* a request map being written: "op" first, then the project (where it applies) */
 nmzp_mw *remote_begin(cli_state *st, req *r, const char *op) {
+    snprintf(r->op, sizeof r->op, "%s", op);
     nmzp_buf_init(&r->b);
     nmzp_mw_init(&r->w, &r->b);
     nmzp_mw_map(&r->w);
@@ -493,8 +501,10 @@ int remote_call(cli_state *st, req *r, reply *rp) {
         snprintf(rp->e.message, sizeof rp->e.message, "out of memory");
         return -1;
     }
+    cli_timing("%s: request built", r->op);
     rp->status = nmzp_call(c, &r->b, &rp->v, &rp->e);
     nmzp_buf_free(&r->b);
+    cli_timing("%s: answered (round trip)", r->op);
     return rp->status;
 }
 
@@ -503,8 +513,10 @@ static int upload(cli_state *st, req *r, const void *data, size_t n, reply *rp) 
     memset(rp, 0, sizeof *rp);
     nmzp_mw_kint(&r->w, "size", (long long)n);
     nmzp_mw_end_map(&r->w);
+    cli_timing("%s: request built", r->op);
     rp->status = c ? nmzp_call_upload_mem(c, &r->b, data, n, &rp->v, &rp->e) : -1;
     nmzp_buf_free(&r->b);
+    cli_timing("%s: %.1f MiB sent, answered", r->op, (double)n / 1048576.0);
     return rp->status;
 }
 
@@ -513,8 +525,10 @@ int remote_download(cli_state *st, req *r, nmzp_buf *out, reply *rp) {
     nmzp_client *c = remote_client(st);
     memset(rp, 0, sizeof *rp);
     nmzp_mw_end_map(&r->w);
+    cli_timing("%s: request built", r->op);
     rp->status = c ? nmzp_call_download(c, &r->b, &rp->v, nmzp_write_to_buf, out, &rp->e) : -1;
     nmzp_buf_free(&r->b);
+    cli_timing("%s: %.1f MiB received", r->op, (double)out->len / 1048576.0);
     return rp->status;
 }
 
@@ -649,14 +663,19 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
     int stamped = cli_file_stamp(file, &fsize, &mtime) == 0, known;
     req r;
     reply rp;
+    cli_timing("%s: size and time read", file);
     known = stamped && abs && hash_lookup(abs, fsize, mtime, hex);
+    cli_timing("%s: client.hashes %s", file, known ? "hit (the file is not read)" : "miss");
     if (!known) {
         if (!(data = read_all(file, &len))) {
             free(abs);
             return fprintf(stderr, "error: cannot read %s\n", file), 1;
         }
+        cli_timing("%s: read (%.1f MiB)", file, (double)len / 1048576.0);
         nmzp_sha256_hex(data, len, hex);
+        cli_timing("%s: SHA-256", file);
         if (stamped && abs && (long long)len == fsize) hash_store(abs, fsize, mtime, hex);
+        cli_timing("%s: client.hashes written", file);
     }
     free(abs);
     for (i = 0; file[i]; i++)
@@ -738,6 +757,13 @@ static int remote_data(cli_state *st, const char *spec, int want_test, int seque
 /* the server's description of the current model */
 static int model_info(cli_state *st, reply *rp) {
     req r;
+    if (st->remote.info && !strcmp(st->remote.info_model, st->remote.model)) { /* `-m NAME` described it a moment
+                                                                                  * ago, in this call: not asked again */
+        memset(rp, 0, sizeof *rp);
+        rp->v = (nmzp_val *)st->remote.info;
+        st->remote.info = NULL;
+        return 0;
+    }
     begin(&r, "models.describe");
     nmzp_mw_kstr(&r.w, "name", st->remote.model);
     if (remote_call(st, &r, rp) == 0) return 0;
@@ -915,6 +941,13 @@ static int r_load(cli_state *st, int argc, char **argv) {
         nmzp_get_int(rp.v, "version", &v);
         printf("Using model %s on %s (%lld parameters, version %lld).\n", argv[1], cli_remote_where(st), p, v);
     }
+    nmzp_val_free((nmzp_val *)st->remote.info);
+    st->remote.info = NULL;
+    if (st->oneshot && !st->interactive) { /* `-m NAME CMD`: CMD's own describe would ask the same a moment later */
+        st->remote.info = rp.v;
+        snprintf(st->remote.info_model, sizeof st->remote.info_model, "%s", st->remote.model);
+        rp.v = NULL;
+    }
     reply_free(&rp);
     return 0;
 }
@@ -1005,6 +1038,12 @@ static double num_or_nan(const nmzp_val *j, const char *k) {
 static int on_event(void *user, const char *event, long long seq, const nmzp_val *j) {
     follow *s = (follow *)user;
     (void)seq;
+    if (cli_timing_on()) {
+        const char *state = nmzp_get_str(j, "state");
+        long long ep = 0;
+        nmzp_get_int(j, "epoch", &ep);
+        cli_timing("event %s%s%s (epoch %lld)", event, state ? " " : "", state ? state : "", ep);
+    }
     if (!strcmp(event, "end")) {
         const nmzp_val *res = nmzp_get(j, "result"), *err = nmzp_get(j, "error");
         snprintf(s->state, sizeof s->state, "%s", nmzp_get_str(j, "state") ? nmzp_get_str(j, "state") : "?");
@@ -1132,6 +1171,7 @@ static int follow_job(cli_state *st, const char *jid, follow *s) {
     begin(&r, "jobs.subscribe");
     nmzp_mw_kstr(&r.w, "id", jid);
     nmzp_mw_end_map(&r.w);
+    cli_timing("%s: subscribed", r.op);
     st2 = nmzp_call_events(remote_client(st), &r.b, NULL, on_event, s, &e);
     nmzp_buf_free(&r.b);
     if (st2 != 0) {
@@ -1316,6 +1356,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
     nmzp_mw_kstr(&r.w, "id", jid);
     nmzp_mw_end_map(&r.w);
     cli_json_begin_arr("history");
+    cli_timing("%s: subscribed", r.op);
     {
         nmzp_error e;
         int st2 = nmzp_call_events(remote_client(st), &r.b, NULL, on_event, &s, &e);
