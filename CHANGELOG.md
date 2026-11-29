@@ -12,6 +12,33 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### Studies: data, files, windows, every row, importance, --json — 2026-11-29
+
+- **`train DATA...`**: several files, globs, `@LIST` — one run with one
+  schedule, one validation and one early stopping (`--shuffle-files
+  --seed N`); `--lr-steps`; `--normalize-from FILE`, `--normalize-groups`,
+  and a warning when the normalisation was fitted on few rows.
+- **Columns and windows** (`--inputs`, `--targets`, `--window`,
+  `--stride`, `--horizon`, `--series`, `--window-scale`, `--scale-columns`,
+  `--scale-ref`, `--scale-targets`) for train, test, predict and importance;
+  `.nmzd` files; **`pack`**.
+- **`predict --data FILE [--out FILE]`** and **`test --out FILE`**: every
+  row, 9 digits; remotely as server jobs whose rows are downloaded.
+- **`show importance`**: permutation importance with intervals, weights,
+  "no measurable effect"; remotely a job.
+- **`--json`** for every command; **`--echo`** (a piped shell no longer
+  echoes); outputs format alike locally and remotely.
+- Remote: **`release`**, **`--keep-alive`**, `show device` says what the
+  server holds; capability checks; messages name your files; file hashes
+  remembered (`client.hashes`): a call on a known 60 MB file went from
+  1.35 s to 0.10–0.15 s with the server's dataset cache.
+- `show server` no longer prints "Server server"; a connection that
+  cannot be made says why within 10 s (the protocol library).
+- `trace`, `step` and `gradcheck` read the targets the loss reads; `test`
+  shows heads models' per-head metrics.
+- The guide: number forms, columns, `pack`, windows, a time series end to
+  end, `--json` schemas.
+
 ### Windows fixes — 2026-11-29
 
 - **`password_command` with quotes**: `cmd /c` dropped the first and the

@@ -2081,7 +2081,7 @@ static const cmd k_cmds[] = {
      "           --weight-decay X --decay-all --warmup N (batches)\n"
      "           --schedule constant|step|cosine|warmup-cosine --step-size N --gamma X --min-lr X\n"
      "           --batch N --epochs N --target-loss X --no-shuffle --device auto|cpu|cuda"},
-    {"show", cmd_show, "show [weights | filters | vocab | params | device | gates [--text T | --data FILE] | attention [--text T | --data FILE] | sample N [--data SPEC]]",
+    {"show", cmd_show, "show [weights | filters | vocab | params | device | gates [--text T | --data FILE] | attention [--text T | --data FILE] | sample N [--data SPEC] | importance --data FILE [--groups SPEC] [--repeats N] [--seed N]]",
      "Describe the network; `weights` prints every parameter, `filters` draws the conv kernels as\n"
      "  ASCII heatmaps, `sample N` draws sample N (default from mnist:test) with the prediction,\n"
      "  `vocab` lists a text model's characters. `gates` runs a text (--text, or --data FILE with\n"
@@ -2093,10 +2093,19 @@ static const cmd k_cmds[] = {
      "  --data), in windows of the context length. Without --text/--data, gates and attention use the\n"
      "  first 2000 characters of the file the model was trained on. `params`: parameters per layer and\n"
      "  per component. `device`: where networks compute (CPU or GPU), why, the GPU's memory, and which\n"
-     "  devices this build can use (no network needed)."},
-    {"train", cmd_train, "train DATA [options]",
+     "  devices this build can use (no network needed). `importance`: permutation importance of the inputs on\n"
+     "  --data FILE, ranked with 95% intervals and the first layer's weights; --groups inputs|features|ages[:N]|\n"
+     "  NAME=COLS;NAME=COLS (remotely: a job on the server)."},
+    {"train", cmd_train, "train DATA... [options]",
      "Train. DATA is a CSV file (first INPUTS columns are inputs, the rest targets; a text label column\n"
-     "  is one-hot encoded), `mnist` (the training set, after `cmake --build build --target data`) or an IDX images file.\n"
+     "  is one-hot encoded), a .nmzd file (`pack`), `mnist` (the training set, after `cmake --build build --target data`)\n"
+     "  or an IDX images file. Several files, a glob ('m*.csv') or @LIST (a file of paths) are one run: each epoch\n"
+     "  goes through them in turn (--shuffle-files --seed N: a new order every epoch), with one schedule, one\n"
+     "  validation and one early stopping; the best epoch is kept. --lr-steps 1e-3x3,3e-4x3: a rate per run of\n"
+     "  epochs. Columns: --inputs/--targets SPEC (index, A-B, NAME, NAME..NAME). Windows of a series: --window N\n"
+     "  [--stride S] [--horizon H] [--series COL] [--window-scale none|minmax|zscore|last] [--scale-columns SPEC]\n"
+     "  [--scale-ref COL] [--scale-targets none|same|diff]. Normalisation: --normalize-from FILE, --normalize-groups\n"
+     "  feature|channel (a warning when it was fitted on few rows).\n"
      "  Options override the stored config for this run only (use `set` to change it):\n"
      "  --limit N (first N samples) --epochs N --batch N --lr X --optimizer sgd|adam --schedule ...\n"
      "  --every N --quiet --header/--no-header. A live progress line is shown on terminals.\n"
@@ -2105,10 +2114,12 @@ static const cmd k_cmds[] = {
      "  AdamW: --weight-decay X --decay-all; per-batch schedule: --schedule warmup-cosine --warmup N.\n"
      "  --device auto|cpu|cuda: where this run computes (default: the session's, see `show device`); on a\n"
      "  GPU the line after training reports the GPU memory used. Out of GPU memory: try a smaller --batch."},
-    {"test", cmd_test, "test DATA [--limit N]",
-     "Loss and accuracy on a dataset (`mnist` = the 10 000 test images), with a confusion matrix."},
-    {"predict", cmd_predict, "predict X1 ... Xn  |  predict --sample N [--data SPEC]",
-     "Run one sample forward and print the outputs."},
+    {"test", cmd_test, "test DATA [--limit N] [--out FILE.csv] [--inputs/--targets/--window ...]",
+     "Loss and accuracy on a dataset (`mnist` = the 10 000 test images), a confusion matrix for a classifier,\n"
+     "  each head's loss for a heads model; --out FILE: every row's predictions beside its targets (%.9g)."},
+    {"predict", cmd_predict, "predict X1 ... Xn  |  predict --sample N [--data SPEC]  |  predict --data FILE [--out FILE.csv] [--limit N]",
+     "Run one sample forward and print the outputs; with --data FILE (and no --sample): every row of the file,\n"
+     "  one line each with 9 significant digits, to --out FILE or standard output (remotely: a job on the server)."},
     {"trace", cmd_trace_fwd, "trace (X1 ... Xn --target T... | --sample N [--data SPEC] | --text TEXT) [--at F,Y,X] [--unit J] [--json FILE] [--full]",
      "Run ONE sample forward and backward and print every value with its formula; conv layers show\n"
      "  the receptive-field patch, the kernel, the products and the sum at one output position\n"
@@ -2199,6 +2210,9 @@ void cli_print_help(const char *topic) {
     printf("\nOne-shot use from the shell:  neuromz [-m MODEL] COMMAND ARGS... [-o MODEL]\n"
            "  -m FILE  load a model before the command     -o FILE  save the model after it\n"
            "  --ascii  plain ASCII formulas (no Greek letters)\n"
+           "  --json   one JSON object per command (stable fields, full precision; docs/USING-NEUROMZ.md section 8)\n"
+           "  --echo   a piped shell prints each line it reads (\"> ...\"; by default it prints only the results)\n"
+           "  --keep-alive DURATION  remote: the server keeps its GPU loaded this long after each request (30s, 10m, 2h)\n"
            "  --device auto|cpu|cuda  where networks compute (auto: the GPU when this build has CUDA and one\n"
            "           is usable, else the CPU; `show device` says which and why)\n"
            "  --profile NAME  use a profile of client.conf (a neuromz-server, or mode = local)\n"
@@ -2212,6 +2226,7 @@ void cli_print_help(const char *topic) {
            "    project create|list|show|delete|use       grant USER ROLE | revoke USER    (roles reader trainer owner)\n"
            "    user create|list|show|delete|passwd       token create|list|delete\n"
            "    quota show|set   retention show|set   settings show|set   (--user U | --project P | --system)\n"
+           "    release (admin: give the server's GPU memory back now)\n"
            "  Every command names the server, the user and the project it acted on.\n"
            "Without a command, neuromz starts an interactive shell. `help COMMAND` for details.\n");
 }

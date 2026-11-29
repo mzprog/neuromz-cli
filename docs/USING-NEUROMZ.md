@@ -165,6 +165,8 @@ These need a server; in local mode they say so.
 | DATA | what it is |
 |---|---|
 | `FILE.csv` (any other name) | comma-separated numbers, see below |
+| `FILE.nmzd` | the same table in binary (`pack`, below): read by its magic, whatever its name |
+| several files, `'m*.csv'`, `@LIST` | `train` only: one run over all of them (section 5); `@LIST` is a file of paths, one per line (blank lines and `#` comments skipped), relative to where you run the program |
 | `PATH/xxx-images-idx3-ubyte` | IDX images; the labels file is found by name (`xxx-labels-idx1-ubyte` next to it) |
 | `mnist`, `mnist:train`, `mnist:test` | MNIST in `$NEUROMZ_DATA` (default `./data`); `mnist` = the training set for `train`, the test set for `test` |
 | `cifar10`, `cifar10:train`, `cifar10:test` | CIFAR-10's binary batches in `$NEUROMZ_DATA/cifar-10-batches-bin/` |
@@ -172,9 +174,16 @@ These need a server; in local mode they say so.
 
 ### CSV
 
-* Delimiter `,` only. **No quoting**: a field cannot contain a comma or
-  quotes. Fields are trimmed; empty lines and lines starting with `#` are
-  skipped.
+* Delimiter `,` only. **No quoting**: a field cannot contain a comma (one
+  pair of surrounding double quotes is dropped, `"1.5"` is `1.5`). Fields
+  are trimmed of spaces, tabs and a CR; empty lines and lines starting
+  with `#` are skipped.
+* **Numbers**: what C's `strtod` reads whole, in the "C" locale — an
+  optional `+`/`-`, digits with an optional `.` (`.5`, `-.25`, `3.`, `007`),
+  an optional exponent (`1e3`, `2.5E-4`, `-1e+2`), and C's hexadecimal
+  floats (`0x1p3`). Finite and within ±3·10^38 (float32). **Not numbers**:
+  `nan`, `inf`, an empty field, `1e39`, `1,5` (a decimal comma), `1 000`.
+  Short decimals like `-.123` save about 20 % of a large file.
 * **Columns**: the first *INPUTS* columns are inputs, where *INPUTS* is the
   model's input size (`new 4 ...` → 4); all remaining columns are targets.
   The program checks the counts against the model and says what it found.
@@ -203,6 +212,53 @@ sepal_length,sepal_width,petal_length,petal_width,species
 x1,x2,y
 0.1,0.7,0.82
 ```
+
+### Choosing columns: one file, many experiments
+
+`--inputs SPEC` and `--targets SPEC` (for `train`, `test`, `predict --data`
+and `show importance`, locally and remotely) pick the columns of a CSV or
+`.nmzd` file. A SPEC is a comma list of items: an index (0-based), a range
+`A-B` of indices, a column name, or a range of names `NAME..NAME`. With
+one of the two, the other is every remaining column. Names need a header
+(a `.nmzd` always has one; a CSV whose first row names the columns).
+
+```sh
+neuromz -m m.nmz train data.csv --inputs 0-1999 --targets 2000-2004
+neuromz -m m.nmz train data.csv --inputs open..close,atr --targets d1,d2
+```
+
+### Binary: `pack`
+
+```sh
+neuromz pack data.csv                     # data.nmzd beside it (--out FILE)
+```
+
+`.nmzd` holds the same float32 numbers with the shape and column names (a
+label column keeps its class names) and a CRC; it is read about ten
+times faster than the CSV (0.09 s against 1.1 s for 3,500 × 2,005) and is
+uploaded as it is in remote mode (half the bytes of short decimals, a
+third of long ones). The header is decided as `train` decides it, unless
+`--header`/`--no-header`.
+
+### Windows of a series
+
+A forecaster on candles reads windows of the last N rows. Instead of
+writing every window as a CSV row (each row then repeats ~N times), keep
+one row per time step and let NeuroMZ cut the windows — on the server,
+in remote mode:
+
+| option | meaning |
+|---|---|
+| `--window N` | rows per window; the sample is `[N, inputs]` (a sequence net reads `NxF`, a flat net N·F inputs) |
+| `--stride S` | rows between window starts (default 1) |
+| `--horizon H` | the targets of the row H after the window's last (default 0: the last row's own) |
+| `--series COL` | a window never crosses a change of this column (a symbol) |
+| `--window-scale none\|minmax\|zscore\|last` | each window on its own: `(x−min)/(max−min)`, `(x−mean)/sd`, or `x/ref−1` |
+| `--scale-columns SPEC` | the columns sharing those statistics (default every input: OHLC scale together) |
+| `--scale-ref COL` | `last`'s reference (default the last scale column) |
+| `--scale-targets none\|same\|diff` | scale the targets like the inputs, or by the scale only (for differences) |
+
+`--window` needs `--inputs` and `--targets`.
 
 ### Images (IDX, CIFAR-10)
 
@@ -300,6 +356,18 @@ neuromz --device cuda -m m.nmz train mnist --epochs 3 --batch 64 -o m.nmz
 | `--quiet`, `--every N` | fewer progress lines (no per-epoch lines / every N-th epoch) |
 | `--header`, `--no-header` | CSV header |
 | text models: `--seq-len N`, `--carry/--no-carry`, `--clip X` | windows, state carried between batches, gradient clipping |
+| `train A.csv B.csv ...`, `'m*.csv'`, `@LIST` | **one run over several files**: each epoch goes through them in turn, with one schedule, one validation and one early stopping over the whole run; the best epoch's weights are kept |
+| `--shuffle-files --seed N` | a new order of the files every epoch (rows are shuffled within each file as always) |
+| `--lr-steps 1e-3x3,3e-4x3,1e-4` | a rate per run of epochs (the last one lasts to the end) |
+| `--val F` with several files | the last fraction F of **each** file |
+| `--normalize-from FILE` | fit the input normalisation on FILE before the run (not on the first training data) |
+| `--normalize-groups feature\|channel` | one statistic per input value, or per channel (the default: per channel of `CxHxW`, per feature column of `NxF`) |
+| `--inputs`, `--targets`, `--window`, ... | columns and windows (section 3) |
+
+The normalisation is fitted on the first data it trains on. With one file
+per call, that is the first file alone: the program warns when it was
+fitted on fewer than 1,000 rows. Fit it on a representative file
+(`--normalize-from`), or train on all the files in one run.
 
 **One-shot commands keep nothing unless told**: `neuromz -m F train ...`
 without `-o F` trains, prints the result and exits with the file unchanged.
@@ -321,13 +389,29 @@ neuromz import-gpt2 gpt2/ -o gpt2.nmz             # a Hugging Face GPT-2 checkpo
 neuromz -m F show                                 # layers, normalisation, parameters, stored config
 ```
 
-`predict` takes one sample per command. For many samples, feed one process
-from standard input (the interactive shell reads commands line by line):
+**Every row of a file**:
 
 ```sh
-{ echo "load iris.nmz"; while IFS=, read -r a b c d _; do echo "predict $a $b $c $d"; done < rows.csv; } \
-  | neuromz | grep -E '^(output|predicted class):'
+neuromz -m m.nmz predict --data rows.csv --out pred.csv [--limit N]   # one line per row, %.9g
+neuromz -m m.nmz test val.csv --out val_rows.csv                      # predictions beside the targets, and the metrics
 ```
+
+The first line names the columns (`out0`, ...; `p_CLASS` for a classifier;
+`mean0`, ..., `sd0`, ... for a Gaussian NLL; then `target0`, ... for
+`test --out`); every number has 9 significant digits, which read back as
+the same float32. Without `--out`, `predict --data` writes to standard
+output. In remote mode it is a job on the server (on its GPU, when it has
+one), and the rows are downloaded like a model; they are the same numbers
+the program computes locally. A file without target columns is fine for
+`predict`.
+
+`show importance --data FILE [--groups SPEC] [--repeats N] [--seed N]`
+measures **permutation importance**: how much the loss grows when a group
+of inputs is shuffled between the samples, with a 95 % interval over the
+repeats, ranked, with the first layer's weight norms beside it and the
+groups that have no measurable effect. Groups: `inputs` (each value),
+`features` (a window's feature over every step), `ages:N` (N steps of a
+window, from the end), or `NAME=COLS;NAME=COLS`. Remotely it is a job too.
 
 ## 7. What runs remotely
 
@@ -335,7 +419,10 @@ from standard input (the interactive shell reads commands line by line):
 |---|---|
 | `new ... --name NAME` | built on the server |
 | `-m NAME`, `load NAME` / `load FILE` | a stored model / upload a file |
-| `train`, `test`, `predict`, `generate`, `trace` | run on the server (data uploaded once); `train` shows the epochs live |
+| `train`, `test`, `predict`, `generate`, `trace` | run on the server (data uploaded once; the program remembers each file's hash, so a known file is not even read again); `train` shows the epochs live |
+| `predict --data`, `test --out`, `show importance` | jobs on the server; the rows (or the ranking) come back |
+| `train` with several files, columns, windows | one job; windows are cut on the server from the series you upload |
+| `release` (admin), `--keep-alive DURATION` | give the server's GPU back now; keep it loaded after each request |
 | `save FILE` | downloads the model |
 | `show device` | the server's devices and memory |
 | `show server`, `show progress-status`, `jobs`, `models`, `datasets`, `project`, `user`, `token`, `grant`, `revoke`, `quota`, `retention`, `settings` | the server's own (above) |
@@ -352,10 +439,39 @@ unknown command); `2` a start-up error (a bad global option such as
 `--device foo`, `-m` without a file, an unusable profile). Errors go to
 standard error as `error: ...` lines, results to standard output.
 
-**There is no machine-readable output mode yet** (except
-`trace ... --json FILE`, which writes the library's trace events as JSON
-lines). The result lines below are stable and safe to parse; progress and
-explanation lines are not.
+**`--json`**: every command prints one JSON object on one line (after
+the command, instead of its text), in the shell one per command line:
+
+```json
+{"command": "train", "ok": true, "history": [{"epoch": 1, "loss": 0.0294, "accuracy": null, "val_loss": null,
+ "val_accuracy": null, "lr": 0.5, "improved": false}], "files": 3, "samples": 600, "epochs": 2, "loss": 0.0289,
+ "accuracy": null, "val_loss": null, "val_accuracy": null, "best_epoch": 0, "converged": false,
+ "norm_fit_rows": 0, "output": ["Training on 3 files: ..."], "messages": []}
+```
+
+Always: `command`, `ok`, `output` (the lines the command printed),
+`messages` (its standard-error lines) and, when `ok` is false, `error`.
+The fields of each command (numbers in full precision: floats `%.9g`,
+doubles `%.17g`; NaN is `null`):
+
+| command | fields |
+|---|---|
+| `train` | `history` (`epoch`, `loss`, `accuracy`, `val_loss`, `val_accuracy`, `lr`, `improved`), `files`, `samples`, `epochs`, `loss`, `accuracy`, `val_loss`, `val_accuracy`, `best_epoch`, `converged`, `norm_fit_rows`; remotely also `job` |
+| `test` | `samples`, `loss`, `accuracy`, `perplexity`?, `heads`? (`kind`, `first`, `count`, `weight`, `loss`, `accuracy`), `confusion`?, `out`? |
+| `predict` | `outputs` (one sample); with `--data`: `rows`, `out` |
+| `show importance` | `samples`, `repeats`, `base_loss`, `scale_ratio`, `groups` (`rank`, `name`, `inputs`, `delta`, `ci95`, `weight_rms`, `no_effect`) |
+| `pack` | `in`, `out`, `rows`, `cols`, `bytes_in`, `bytes_out`, `columns` |
+| `release` | `freed_mb`, `held_mb`, `context_released` |
+| any other | `output` and `messages` |
+
+**A piped shell does not echo**: `{ echo "load m.nmz"; echo "predict 1 0"; } | neuromz`
+prints only the results (as the shell promises: no prompt when standard
+input is not a terminal); `--echo` prints each line read as `> ...`.
+
+Without `--json`, the result lines below are stable and safe to parse;
+progress and explanation lines are not. Output values print with 6
+significant digits, the same locally and remotely; `--json` and `--out`
+files have all of them.
 
 | command | line (regex) |
 |---|---|
@@ -382,63 +498,88 @@ output:  setosa 0.9923  versicolor 0.0077  virginica 0.0000
 predicted class: setosa (99.2%)
 ```
 
-Use `--ascii` for plain ASCII output. **Suggested improvement** (not
-implemented): a `--json` mode that prints one JSON object per result
-(`train`, `test`, `predict`), so scripts need no regexes.
+Use `--ascii` for plain ASCII output.
+
+## 9. A time series, end to end
+
+Four months of M30 candles of two symbols (`time,symbol,open,high,low,close,next_move`,
+`next_move` the next bar's change in %), a GPU server as the `gpu` profile:
+
+```sh
+for m in 01 02 03 04; do neuromz pack 2024-$m.csv; done      # 2024-MM.nmzd: half the bytes, read 10x faster
+printf '2024-01.nmzd\n2024-02.nmzd\n2024-03.nmzd\n' > months.txt
+neuromz new 32x4 lstm:16 last 1 --name candles                # numbers in sequence: [32 steps, 4 features]
+DATA="--window 32 --stride 4 --inputs open..close --targets next_move --series symbol --window-scale last --scale-ref close"
+neuromz -m candles train @months.txt --shuffle-files --seed 1 --val-file 2024-04.nmzd \
+        --patience 3 --lr-steps 3e-3x6,1e-3 --epochs 30 --target-loss 0 $DATA
+```
+
+```text
+Training model candles on server ... (profile gpu), user laptop, project default: job j1, 3 datasets (2024-01-nmzd-954572c1f6 ... ), a new order every epoch
+  running on device cpu: adam lr 0.003 ..., rate steps 0.003 x6, 0.001, batch 32, max epochs 30, target loss 0, ...
+  epoch      1   loss 0.00036216  val 0.00035762 *  val accuracy n/a   lr 0.003       0.4s
+  ...
+  epoch      6   loss 0.00022596  val 0.00017789 *  val accuracy n/a   lr 0.003       2.3s
+  epoch      7   loss 0.0002215   val 0.00019288    val accuracy n/a   lr 0.001       2.6s
+  ...
+Early stop after 9 epoch(s), kept epoch 6: loss 0.000225962, accuracy n/a on the training set, 3.5s (on server ...)
+  validation: loss 0.000177886
+```
+
+The series is uploaded once (each bar once, not once per window); the
+windows, their scaling (each window relative to its last close) and the
+symbol boundaries are the server's work; the three months are one run
+with one schedule and one early stopping, and the best epoch is what the
+server keeps. Then every bar of the holdout month, as a job on the GPU:
+
+```sh
+neuromz -m candles predict --data 2024-04.nmzd --out pred.csv $DATA     # out0 per window, %.9g
+neuromz -m candles test 2024-04.nmzd --out test.csv $DATA               # predictions beside the targets
+neuromz -m candles show importance --data 2024-04.nmzd --groups features --repeats 3 $DATA
+neuromz -m candles show importance --data 2024-04.nmzd --groups ages:8 --repeats 3 $DATA
+```
+
+```text
+Input importance on 2024-04.nmzd: 186 samples, 4 group(s), 3 permutation(s) each; loss with nothing permuted 0.00035775
+  rank  group                    inputs  loss increase (95% interval) weight RMS
+     1  high                         32  3.847e-05 [3.725e-05, 3.97e-05] 2.507
+     2  low                          32  3.175e-05 [1.411e-05, 4.938e-05] 2.568
+     3  open                         32  1.157e-05 [-2.328e-05, 4.642e-05] 2.543  no measurable effect
+     4  close                        32  3.035e-06 [3.406e-07, 5.73e-06] 2.604
+```
+
+(`features` groups a column over every step of the window; `ages:8` groups
+the window's steps by their age, the newest first.) A forecast with a
+spread trains with `--loss gauss` (a mean and a log-variance per target;
+`predict` gives the mean and the standard deviation), and a direction
+beside regression outputs with heads, e.g. `--loss "mse:0-1,bce:2"`
+(library decisions 190–195).
 
 ## Limitations
 
 Stated as they are on `2.0.0-dev`:
 
-* **Recurrent and Transformer layers take token ids only.** `rnn`, `lstm`,
-  `gru`, `block`, `attn` need the `text` input, which is a character
-  vocabulary or a BPE tokenizer followed by `embed`; `new 30x4 lstm:16 1` is
-  refused ("embed/rnn/lstm/gru layers need the `text` input"). A sequence of
-  **numeric** feature vectors (e.g. OHLC candles) cannot be fed to them, and
-  these models predict the next token at every step, not one value per
-  sequence. (The C library's LSTM accepts any `[steps, features]` input, but
-  that path is not exposed by the program and not tested.)
-  **Workaround — a flattened window as CSV columns** (checked on 400
-  synthetic windows of 30 candles: 91 % and 94 % validation accuracy):
-
-  ```csv
-  c0_open,c0_high,c0_low,c0_close,...,c29_close,target     # 120 inputs + a label (up/down)
-  ```
-
-  ```sh
-  neuromz new 120 32:relu 2:softmax --normalize zscore -o mlp.nmz                       # an MLP on the window
-  neuromz new 1x30x4 conv:8:3:relu:pad=same flatten 16:relu 2:softmax --normalize zscore -o cnn.nmz
-  ```
-
-  The second treats the window as a 1×30×4 image (rows = time steps,
-  columns = features; kernels are square, so a 3×3 kernel also mixes
-  neighbouring features). For regression use one numeric target and
-  `1:linear --loss mse`. Build the windows (and avoid look-ahead) outside
-  NeuroMZ.
+* **Numbers in sequence** (`new 32x4 lstm:16 last 1`) feed recurrent and
+  Transformer layers (with `proj:D` before a `pos`/`block`); text models
+  still take token ids. New layers (`pool2d`, `bn`, `res(...)`, `last`,
+  `tmean`) and losses (`huber`, `gauss`, heads) run as host code on a
+  GPU: correct, slower than they could be.
 * **`--val F` takes the last fraction of the file, unshuffled.** Shuffle the
   rows first (sorted data gives a meaningless validation set), or pass
   `--val-file`. For time series that is what you want; for i.i.d. data it is
   not.
-* **No batch prediction command**: `predict` is one sample per command; pipe
-  commands into one process (section 6), or use `test` for aggregate
-  metrics. `test` prints no per-sample outputs.
-* **CSV**: comma only, no quoted fields, numeric class ids are a regression
-  target, at most 10 000 classes.
-* **No machine-readable output** except `trace --json`; parse the stable
-  lines of section 8.
-* **Layers**: dense, convolution (square kernels), max pooling, dropout,
-  embedding, RNN/LSTM/GRU, Transformer blocks. No batch normalisation,
-  average pooling, residual connections outside Transformer blocks, or
-  custom losses (MSE and cross-entropy only). Float32 only.
+* **CSV**: comma only (or another delimiter for `pack --delimiter`), no
+  quoted commas, numeric class ids are a regression target, at most 10 000
+  classes. Windows are built in memory (the server bounds them with
+  `max_dataset_memory_mb`).
+* **Float32 only.**
 * **Speed**: the GPU backend is im2col + cuBLAS: about 3× slower than
   PyTorch/cuDNN on a VGG-sized CNN, 1.4× slower on a small Transformer,
   faster than PyTorch eager on very small nets. The CPU is several times
   slower than PyTorch's (oneDNN). GPU memory for Transformers is about twice
   PyTorch's (measured in neuromz-experiments).
-* **Remote mode**: no TLS (trusted networks or a tunnel only); the program
-  cannot cancel a server job or delete a stored model or dataset (the
-  protocol has `jobs.cancel` and `models.delete`; not exposed yet); one GPU
-  per server; datasets and models must fit the server's upload limits.
+* **Remote mode**: no TLS (trusted networks or a tunnel only); one GPU per
+  server; datasets and models must fit the server's upload limits.
 * **Options of `train` do not persist**: they apply to one run; use `set`.
 * **The default target loss** (0.07 for cross-entropy, 0.001 for MSE) can
   end training early; pass `--target-loss 0` when you want all epochs.

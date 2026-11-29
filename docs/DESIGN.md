@@ -189,3 +189,55 @@ C11. **The server's own commands, each naming the server, the user and the
     as every remote message has named the server since 161; an error about
     a job names the job and how to ask about it, and a lost connection is
     reported as lost (the protocol's heartbeat), not as a slow server.
+
+C12. **Data comes through tables when it can say more than the old split.**
+    `--inputs`, `--targets`, `--window` and `.nmzd` files go through the
+    library's tables (columns by name, windows cut from a series); every
+    other call reads CSV as before, so local results are byte for byte
+    what they were. `pack` writes `.nmzd` (`--out`: the program's `-o`
+    saves a model). Several files, globs (the portability layer's
+    `cli_glob`: POSIX `glob`, Windows `FindFirstFileW`, sorted bytewise on
+    both) and `@LIST` files make one `train` run.
+
+C13. **`--json`: one object per command, every command.** The command runs
+    as always with its standard output and error captured (temporary
+    files, `dup`/`_dup` in the portability layer); then one line of JSON
+    holds `command`, `ok`, the command's own fields (train, test, predict,
+    importance, pack, release: stable names, full precision), its
+    `output` lines, its `messages` and `error`. Commands without fields
+    still answer in JSON, so a script never parses text to learn that one
+    failed; remote commands fill the same fields as local ones.
+
+C14. **The normalisation is fitted where you say, and you are told where.**
+    `--normalize-from FILE` fits it before the run; `--normalize-groups`
+    chooses per value or per channel; a run that fitted it on fewer than
+    1,000 rows says so (the field report's first shard was one symbol's
+    few dozen rows).
+
+C15. **Every row, in full precision, locally and as a server job.**
+    `predict --data FILE [--out FILE]` and `test --out FILE` write a line
+    per row with 9 significant digits (a float32 reads back the same); a
+    header names the columns. Remotely they are `jobs.predict` and the
+    rows are downloaded with `jobs.output`: the same numbers as local (the
+    smoke test compares them byte for byte). Interactive output keeps 6
+    digits, formatted by one function in both modes.
+
+C16. **Importance is permutation importance, with intervals.** Weight norms
+    alone mislead when inputs are not on one scale (the program says so);
+    shuffling a group's columns measures what the model uses. The ranked
+    table marks groups whose interval reaches 0 as "no measurable effect".
+    Remotely it is `jobs.importance`.
+
+C17. **Remote calls on known files cost nothing on the client either.** A
+    file's SHA-256 is kept with its size and modification time in
+    `client.hashes` beside `client.state`: a 60 MB file is not read again
+    (0.34 s). Every new kind of request first checks the server's
+    capability, so an older server fails with a clear message instead of
+    ignoring an argument; server messages name the user's own files, not
+    the dataset names they became.
+
+C18. **A piped shell prints results only.** The guide always said the
+    prompt is shown only on a terminal; the echo of every script line
+    (`> predict -.886 ...`, 2,000 numbers) doubled what a script read
+    back. `--echo` brings it back for sessions that read like a log.
+
