@@ -46,6 +46,10 @@
 
 /* ------------------------------------------------------------ config */
 
+/* client.conf's cpu_kernels (top level, or the chosen profile's), "" = not set (C30) */
+static char g_conf_kernels[16];
+const char *cli_conf_cpu_kernels(void) { return g_conf_kernels; }
+
 static void config_path(char *out, size_t n) {
     /* UTF-8 (on Windows getenv gives the ANSI code page's bytes: a folder named in Arabic was not found) */
     if (cli_env_utf8("NEUROMZ_CLIENT_CONFIG", out, n)) cli_client_config_path(out, n); /* the platform's place */
@@ -110,10 +114,15 @@ static int read_profile(const char *want, cli_remote *r, int *is_local) {
             if ((hash = strstr(v, " #")) != NULL) *hash = '\0', v = trim(v);
             if (pass == 0) {
                 if (!section[0] && !strcmp(k, "default")) snprintf(def, sizeof def, "%s", v);
+                if (!section[0] && !strcmp(k, "cpu_kernels")) snprintf(g_conf_kernels, sizeof g_conf_kernels, "%s", v);
                 continue;
             }
             if (strcmp(section, chosen)) continue;
             found = 1;
+            if (!strcmp(k, "cpu_kernels")) { /* this profile's (C30): wins over the top-level one */
+                snprintf(g_conf_kernels, sizeof g_conf_kernels, "%s", v);
+                continue;
+            }
             if (!strcmp(k, "mode")) {
                 if (strcmp(v, "local") && strcmp(v, "remote")) {
                     fprintf(stderr, "error: %s:%d: mode is local or remote\n", path, line_no);
@@ -2181,7 +2190,13 @@ static int show_device_remote(cli_state *st) {
                 }
             }
         } else {
-            printf("  %-6s ready: %s\n", nmzp_get_str(x, "name"), nmzp_get_str(x, "device"));
+            const char *ck = nmzp_get_str(x, "cpu_kernels");
+            printf("  %-6s ready: %s", nmzp_get_str(x, "name"), nmzp_get_str(x, "device"));
+            if (ck) { /* the server's CPU kernels (its S45; the library's decision 208) */
+                printf(", CPU kernels %s (%s)", ck, nmzp_get_str(x, "cpu_isa") ? nmzp_get_str(x, "cpu_isa") : "?");
+                cli_json_str("server_cpu_kernels", ck);
+            }
+            printf("\n");
         }
         { /* what the server holds on the GPU (S38) */
             const nmzp_val *h = nmzp_get(x, "holding");

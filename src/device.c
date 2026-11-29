@@ -91,6 +91,14 @@ int cli_show_device(cli_state *st) {
         printf("  requested: %s%s; how it was chosen: %s\n", requested(st), st->device_set ? "" : " (the default)",
                di.note);
     }
+    { /* which CPU code runs (C30; the library's decision 208) */
+        int fast = nmz_cpu_kernels_get() == NMZ_CPU_FAST, t = nmz_threads();
+        printf("CPU kernels: %s (%s, %d thread%s)%s\n", fast ? "fast" : "reference",
+               fast ? nmz_cpu_fast_isa() : "the reference loops, bit for bit", t, t == 1 ? "" : "s",
+               fast ? "; --cpu-kernels reference for the reference loops (trace, step and gradcheck always use them)" : "");
+        cli_json_str("cpu_kernels", fast ? "fast" : "reference");
+        cli_json_str("cpu_isa", fast ? nmz_cpu_fast_isa() : "reference");
+    }
     printf("Devices:\n");
     backend_line("cpu");
     backend_line("cuda");

@@ -107,6 +107,7 @@ typedef struct cli_data_opts {
 void cli_print_train_head(int cancelled, int converged, int early, long epochs, long best, double loss, double target);
 int cli_groups_arg(const char *spec, char **out);
 void cli_sleep_ms(int ms);
+const char *cli_conf_cpu_kernels(void);
 void cli_print_outputs(const float *y, int n_out, int n_cls, const char *const *cls, int ce);
 int cli_read_rows(const char *path, int n_in, float **out, int *n_rows);
 void cli_stderr_line(const char *line);

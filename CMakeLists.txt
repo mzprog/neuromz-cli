@@ -34,7 +34,7 @@ set(NMZ_LOCAL_PATH "" CACHE PATH "Use a local checkout of the library instead of
 option(NMZ_USE_INSTALLED "Use an installed NeuroMZ (find_package) instead of fetching it" OFF)
 option(NMZ_CLI_WERROR "Treat compiler warnings in the CLI as errors" ON)
 option(NMZ_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
-option(NMZ_OPENMP "Multi-threaded matrix products and attention heads in the library (OpenMP)" OFF)
+option(NMZ_OPENMP "Multi-threaded CPU kernels in the library (OpenMP, when the compiler has it; the fast kernels' threads)" ON)
 option(NMZ_CUDA "Build the library's CUDA backend: --device cuda trains on an NVIDIA GPU" OFF)
 set(NMZP_REF "2038a4ad799d02116a1330760bbdbf50e7a474ca" CACHE STRING
     "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 1.0.0-dev; a branch or tag to try one)")

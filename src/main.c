@@ -55,6 +55,7 @@ int main(int argc, char **argv) {
     char **rest;
     const char *profile = NULL, *host = NULL, *token = NULL, *user = NULL, *project = NULL, *keep_alive = NULL;
     int n_rest = 0, i, rc, quiet = 0;
+    const char *kernels = NULL;
     memset(&st, 0, sizeof st);
     cli_timing_init(); /* NEUROMZ_TIMING=1 (C19) */
     cli_timing("main");
@@ -99,6 +100,13 @@ int main(int argc, char **argv) {
             st.echo = 1;
         } else if (!strcmp(a, "--quiet") && n_rest == 0) { /* no "(computed on ...)" lines (C22) */
             quiet = 1;
+        } else if ((!strcmp(a, "--cpu-kernels") || !strncmp(a, "--cpu-kernels=", 14)) && n_rest == 0) { /* C30 */
+            kernels = a[13] == '=' ? a + 14 : i + 1 < argc ? argv[++i] : NULL;
+            if (!kernels) {
+                fprintf(stderr, "error: --cpu-kernels needs fast or reference\n");
+                free(rest);
+                return 2;
+            }
         } else if ((!strcmp(a, "--device") || !strncmp(a, "--device=", 9)) &&
                    !(n_rest > 0 && !strcmp(rest[0], "set"))) { /* `set --device D` reports the device itself */
             const char *d = a[8] == '=' ? a + 9 : i + 1 < argc ? argv[++i] : NULL;
@@ -132,6 +140,16 @@ int main(int argc, char **argv) {
     cli_timing("configuration read (%s)", st.remote.active ? cli_remote_where(&st) : "local");
     if (keep_alive) snprintf(st.remote.keep_alive, sizeof st.remote.keep_alive, "%s", keep_alive);
     st.remote.quiet = quiet;
+    { /* the CPU kernels (C30, the library's decision 208): --cpu-kernels, else client.conf's cpu_kernels, else fast */
+        const char *want = kernels ? kernels : cli_conf_cpu_kernels()[0] ? cli_conf_cpu_kernels() : "fast";
+        nmz_cpu_kernels k;
+        if (nmz_cpu_kernels_parse(want, &k) != NMZ_OK) {
+            fprintf(stderr, "error: %s%s\n", kernels ? "--cpu-kernels: " : "client.conf: ", nmz_last_error());
+            free(rest);
+            return 2;
+        }
+        nmz_cpu_kernels_set(k);
+    }
     if (st.remote.active && st.interactive == 0 && n_rest == 0 && cli_stdin_is_tty())
         printf("Remote mode: %s\n", cli_remote_where(&st));
     if (model) {

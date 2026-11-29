@@ -2479,8 +2479,14 @@ static int run_command(cli_state *st, int argc, char **argv) {
     }
     for (i = 0; i < sizeof k_cmds / sizeof k_cmds[0]; i++)
         if (!strcmp(k_cmds[i].name, argv[0])) {
+            int rc, ref = !strcmp(argv[0], "trace") || !strcmp(argv[0], "step") || !strcmp(argv[0], "gradcheck") ||
+                          !strcmp(argv[0], "compare");
             if (!st->remote.active && computes(argv[0]) && cli_device_apply(st)) return 1;
-            return k_cmds[i].fn(st, argc, argv);
+            /* the teaching views compute with the reference loops, whatever --cpu-kernels says (C30) */
+            if (ref) nmz_cpu_kernels_set_thread(NMZ_CPU_REFERENCE);
+            rc = k_cmds[i].fn(st, argc, argv);
+            if (ref) nmz_cpu_kernels_set_thread(-1);
+            return rc;
         }
     fprintf(stderr, "error: unknown command '%s' (type `help`)\n", argv[0]);
     return 1;
