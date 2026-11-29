@@ -12,6 +12,29 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### Where a call's time goes — 2026-11-29
+
+- **`NEUROMZ_TIMING=1`** (C19): one line per step on stderr (configuration,
+  connection, each request's round trip, the hash cache's hit or miss,
+  reading and hashing a file, uploads, the job's events, local parsing and
+  training), each with the time since `main` and since the step before.
+  Off by default; nothing is measured then.
+- **One round trip fewer**: `neuromz -m NAME CMD` described the model
+  twice (once for `-m`, once for the command); the command now uses the
+  first answer.
+- **The per-call figure, measured again**: a whole call on a known 60 MB
+  CSV (one epoch of a tiny model) takes 0.08–0.09 s against a server on
+  the same machine (0.07 s of it is the epoch; the program's own part is
+  under 1 ms: the file is not read), and 0.09–0.32 s against a GPU server
+  over a LAN (process start 8–10 ms, connecting 11 ms, three round trips
+  of 3–10 ms, the job's setup ~10 ms, the rest the epoch). Locally, without
+  a server, the same call is 1.0 s, of which 0.95 s is parsing the CSV:
+  `pack` it once and the call is 0.17 s.
+- `show device` on a server whose GPU was released says "free not asked:
+  released" (it printed "0 free").
+- GCC: `NEUROMZ_DATA`'s buffer leaves room for the file names after it
+  (`-Wformat-truncation` under `-Werror` stopped the build).
+
 ### The server's per-thread GPU states; Windows — 2026-11-29
 
 - `show device` (remote) prints the server's per-thread GPU states and
@@ -44,8 +67,9 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
   echoes); outputs format alike locally and remotely.
 - Remote: **`release`**, **`--keep-alive`**, `show device` says what the
   server holds; capability checks; messages name your files; file hashes
-  remembered (`client.hashes`): a call on a known 60 MB file went from
-  1.35 s to 0.10–0.15 s with the server's dataset cache.
+  remembered (`client.hashes`): a whole call on a known 60 MB file (one
+  epoch included) went from 1.35 s to 0.08–0.15 s with the server's
+  dataset cache (measured precisely in "Where a call's time goes").
 - `show server` no longer prints "Server server"; a connection that
   cannot be made says why within 10 s (the protocol library).
 - `trace`, `step` and `gradcheck` read the targets the loss reads; `test`

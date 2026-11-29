@@ -430,6 +430,39 @@ window, from the end), or `NAME=COLS;NAME=COLS`. Remotely it is a job too.
 | `step`, `gradcheck`, `compare`, `reinit`, `set` | local only: refused with "runs locally only" |
 | `chat`, `import-gpt2` | local only (download the model, use `--profile local`) |
 
+### Where a call's time goes
+
+`NEUROMZ_TIMING=1` prints one line per step on stderr, with the time since
+the start and since the step before; stdout (and `--json`) stay as they
+are:
+
+```sh
+NEUROMZ_TIMING=1 neuromz -m bm train m1.csv --epochs 1
+```
+
+```
+timing: 0.0004 s (+0.0003) connected to 127.0.0.1:32847 (TCP, greeting, authentication)
+timing: 0.0004 s (+0.0001) models.describe: answered (round trip)
+timing: 0.0005 s (+0.0000) m1.csv: client.hashes hit (the file is not read)
+timing: 0.0006 s (+0.0001) datasets.describe: answered (round trip)
+timing: 0.0008 s (+0.0002) jobs.train: answered (round trip)
+timing: 0.0068 s (+0.0059) event state running (epoch 0)
+timing: 0.0787 s (+0.0569) event epoch (epoch 1)
+timing: 0.0794 s (+0.0007) event end succeeded (epoch 0)
+```
+
+That is a call on a known 60 MB CSV (3,500 × 2,005) against a server on
+the same machine: 0.08 s, of which the epoch is 0.07 s. Against a GPU
+server over a LAN the same call took 0.09–0.32 s: starting the program
+8–10 ms, connecting ~11 ms, three round trips of 3–10 ms, the job's setup
+~10 ms, the rest the epoch. A file the program has not seen is read and
+hashed first (0.5 s for 57 MiB) and uploaded once (15 s at 3.9 MiB/s).
+The server logs its own split per job (`event=job message=timing`).
+
+Locally (`--profile local`) there is no cache: every call reads the CSV
+again (0.95 s of a 1.0 s call on that file). `pack` it once and train on
+the `.nmzd`: 0.10 s to read, 0.17 s for the whole call.
+
 ## 8. Scripting: exit codes and output
 
 **Exit codes**: `0` the command succeeded (including a training run that
@@ -561,9 +594,10 @@ Stated as they are on `2.0.0-dev`:
 
 * **Numbers in sequence** (`new 32x4 lstm:16 last 1`) feed recurrent and
   Transformer layers (with `proj:D` before a `pos`/`block`); text models
-  still take token ids. New layers (`pool2d`, `bn`, `res(...)`, `last`,
-  `tmean`) and losses (`huber`, `gauss`, heads) run as host code on a
-  GPU: correct, slower than they could be.
+  still take token ids. On a GPU the new layers (`pool2d`, `bn`,
+  `res(...)`, `last`, `tmean`) have device kernels; the losses (`huber`,
+  `gauss`, heads) compute on the host (measured: the transfer is small
+  beside the step).
 * **`--val F` takes the last fraction of the file, unshuffled.** Shuffle the
   rows first (sorted data gives a meaningless validation set), or pass
   `--val-file`. For time series that is what you want; for i.i.d. data it is

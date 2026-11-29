@@ -241,3 +241,20 @@ C18. **A piped shell prints results only.** The guide always said the
     (`> predict -.886 ...`, 2,000 numbers) doubled what a script read
     back. `--echo` brings it back for sessions that read like a log.
 
+C19. **Where a call's time goes is measured, not guessed.** The changelog
+    gave 0.10–0.15 s for a call on a known dataset; a Windows client
+    measured 0.46–0.52 s, and nothing could split the difference.
+    `NEUROMZ_TIMING=1` prints one line per step on stderr (the time since
+    `main` and since the step before): the configuration, the connection
+    (made at once to time it apart), every request's round trip by its
+    operation, the hash cache's hit or miss, reading and hashing a file,
+    uploads and downloads, the job's events, and locally the reading,
+    parsing and training. An environment variable rather than an option:
+    it reaches every command and script unchanged, and stdout (and
+    `--json`'s object) stay as they are. Measuring it found a needless
+    round trip: `-m NAME CMD` described the model for `-m` and again for
+    the command; the first answer is kept for the command (one use, only
+    in a one-shot call, only for the same model name). The figures are in
+    the changelog; the server's own split is its `message=timing` line
+    (S40).
+
