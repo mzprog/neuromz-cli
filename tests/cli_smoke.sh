@@ -512,7 +512,11 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         --targets next --series sym --window-scale last --scale-ref close --scale-targets same --epochs 1
     printf 'a,b,y\n1,2,3\n4,5\n' >"$T/bad.csv"
     check 1 "bad.csv:3: expected 3 columns, found 2" "$B" --profile srv -m sm-st train "$T/bad.csv" --epochs 1
-    check 1 "no usable GPU" "$B" --profile srv release
+    if "$B" --profile srv show device 2>/dev/null | grep -q "^  cuda   ready"; then
+        check 0 "Released the GPU" "$B" --profile srv release   # a CUDA build on a machine with a GPU
+    else
+        check 1 "no usable GPU" "$B" --profile srv release
+    fi
     check 0 "computed on server" "$B" --profile srv --keep-alive 1m -m sm-st predict 0.5 0.25
     check 1 "keep_alive" "$B" --profile srv --keep-alive soon -m sm-st predict 0.5 0.25
     check 0 '"command": "predict", "ok": true, "outputs"' "$B" --json --profile srv -m sm-st predict 0.5 0.25
