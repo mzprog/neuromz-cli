@@ -216,7 +216,8 @@ What works remotely:
 | `show device` | the server's devices, memory and version |
 | `step`, `gradcheck`, `compare`, `reinit`, `set` | local only: they say so (`save FILE`, then use the file locally) |
 | `show server`, `show progress-status` | the server's limits, settings and capabilities; the queue's progress, one line per batch and job |
-| `jobs list\|show\|cancel\|retry`, `models list\|delete`, `datasets list\|delete`, `new --overwrite` | the queue (read in pages) and the store |
+| `jobs list\|show\|wait\|output\|cancel\|retry\|delete`, `batch create\|list\|show\|cancel\|delete`, `models list\|delete`, `datasets list\|delete`, `new --overwrite` | the queue (read in pages; `help jobs`, `help batch`) and the store |
+| `--detach`, `--queue-batch B` (train, test, predict --data, show importance) | submit a job without waiting / into a batch; `jobs wait ID` follows it |
 | `project`, `user`, `token`, `grant`, `revoke`, `quota`, `retention`, `settings` | projects, accounts, API tokens and settings on a server with user accounts |
 
 Data files named on the command line are uploaded when a command needs
@@ -432,7 +433,7 @@ $ ./build/neuromz -m names.nmz train examples/names_en.txt -o names.nmz
   ...
   epoch     12   loss 1.942      (ppl   6.97)  val 2.1177    (ppl   8.31) *  val accuracy  33.5%   lr 0.003      21.0s
   ...
-Early stop after 15 epoch(s): kept the weights of epoch 12 (best validation loss), loss 1.942, accuracy  37.7% on the training set (re-evaluated with the kept weights), 26.2s
+Early stop after 15 epoch(s) (no better validation loss since epoch 12): kept the weights of epoch 12, loss 1.942, accuracy  37.7% on the training set (re-evaluated with the kept weights), 26.2s
   validation (last 10% of the data): loss 2.11767, perplexity 8.312, accuracy 33.5%
 
 $ ./build/neuromz -m names.nmz generate --count 10

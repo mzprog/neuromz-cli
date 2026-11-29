@@ -12,6 +12,41 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### The remaining gaps of a study — 2026-11-29
+
+- **Jobs without waiting** (C20): `--detach` on train, test, predict
+  --data and show importance prints the job id and returns (it reached the
+  server as an unknown training option); `--queue-batch B` puts the job in
+  a batch; `jobs wait ID...` follows jobs to their end (exit 0 only if all
+  succeeded), `jobs output ID --out FILE` fetches a predict job's rows,
+  `jobs delete ID...`; `batch create|list|show|cancel|delete`; `help jobs`,
+  `help batch`.
+- **`jobs list --state S` says what it counts** ("N with state S"), and
+  progress names its unit: mini-batches, rows, passes (C21); a preparing
+  job shows its setup time.
+- **`show weights --full` and `--csv FILE`** (C23): every column, every
+  parameter at full precision; the help says so.
+- **`predict --rows FILE|-`** (C23): many samples in one call, remotely in
+  requests split by the server's `max_frame`.
+- **The remote "(computed on ...)" line once a session**, none with
+  `neuromz --quiet`; `predict`'s output is the same function locally and
+  remotely (C22).
+- **The training summary** (C24): "Early stop" only when patience stopped
+  the run; a run that reached `--epochs` says "(the epoch limit)" and which
+  epoch it kept, locally and remotely alike.
+- **Fixed: `NEUROMZ_TIMING=1` with `--json`** printed only three steps;
+  every step goes to the terminal's stderr now (C24).
+- **Fixed: `--host H --token T` used the default profile** too (its token,
+  and its name in errors); now only the command line's settings (C24).
+- **Uploads resume** after a lost link, from what the server received, and
+  a lost link is reported within about 10 s while sending (C25).
+- **`show importance`** (C26): `--groups @FILE`, overlapping groups, an
+  error for an empty group, the seed of each repeat, the change of each
+  target's loss term.
+- **Window options** (C27): `--window-scale minmax:LO,HI`, `--scale-only`,
+  `--scale-targets M,M,...`, `--window-rows COL`.
+- **`--shuffle-files-from N`** (C28): a curriculum, then shuffled epochs.
+
 ### Where a call's time goes — 2026-11-29
 
 - **`NEUROMZ_TIMING=1`** (C19): one line per step on stderr (configuration,

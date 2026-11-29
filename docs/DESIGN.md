@@ -258,3 +258,91 @@ C19. **Where a call's time goes is measured, not guessed.** The changelog
     the changelog; the server's own split is its `message=timing` line
     (S40).
 
+### The remaining gaps of a study (2026-11-29, evening)
+
+C20. **Jobs without waiting, batches from the program.** `--detach` on the
+    commands that run as jobs (train, test, predict --data, show
+    importance) submits the job, prints its id (`--json`: `"job"`,
+    `"detached": true`) and returns; `--queue-batch B` puts it into batch B.
+    Both are the program's options, taken out of the arguments before a
+    command sees them: `--detach` used to reach the server as an unknown
+    training option, and `--batch` is the mini-batch size (hence the
+    longer name). Locally they are an error that says why (a command runs
+    to its end here). `jobs wait ID...` follows each job on one connection
+    and prints its outcome as the command that made it would (the training
+    summary, a predict job's row count, an importance ranking); the exit
+    status is 0 only when all succeeded. `jobs output ID [--out FILE]`
+    fetches a predict job's rows; `jobs delete ID...` and `batch delete B`
+    forget finished ones (the server's S42); `batch create|list|show|
+    cancel`. `help jobs` and `help batch` describe the server's commands,
+    which had no help.
+
+C21. **Lists say what they count, in units that cannot be confused.** `jobs
+    list --state S` printed "102 in all": the server's count was of the
+    filtered jobs, but the header did not say so; it says "N with state S
+    in batch B" now. Each job's progress names its unit — mini-batches,
+    rows or passes (the server's P64) — and a batch's line says
+    "mini-batches", so "batch" means the queue's batch only. A preparing
+    job shows its setup time so far.
+
+C22. **The provenance line, once.** "(computed on SERVER ...)" after every
+    remote `predict` doubled a piped shell's output for 2,000 rows. It is
+    printed once a session (the first prediction), never with `neuromz
+    --quiet` (before the command; `train --quiet` keeps its meaning).
+    `predict`'s `output:` line is one function for local and remote
+    (`cli_print_outputs`).
+
+C23. **Every parameter and many rows.** `show weights` printed 12 of 240
+    columns while its help said "every parameter". `--full` prints every
+    column in blocks of 12, `--csv FILE` writes `layer,tensor,shape,index,
+    value` with `%.9g` (a float32 reads back exactly); the help says what
+    each does. `predict --rows FILE|-` reads one sample per line; remotely
+    the rows go in `models.predict` requests split by the server's
+    `max_frame` and the answers' `max_frame_out` (P65): 700 rows of 4,000
+    inputs went in 3 requests of at most 261 and printed what the local
+    program prints, byte for byte.
+
+C24. **The same summary everywhere; timing past `--json`; `--host` alone.**
+    The training summary's first words are one function
+    (`cli_print_train_head`) for local and remote runs: "Early stop" only
+    when patience ended the run before `--epochs` (the library's
+    `early_stopped`, the server's result; for an older server, a run that
+    ended before its epochs), "Finished N epoch(s) (the epoch limit): kept
+    the weights of epoch B" when it ran its epochs and kept an earlier one;
+    the remote line also says "(re-evaluated with the kept weights)". With
+    `--json`, stderr is captured into the object's `messages`, so the
+    `NEUROMZ_TIMING` trace vanished there: it is written to the terminal's
+    stderr past the capture (`cli_stderr_line`). `--host H` without
+    `--profile` read the default profile anyway — its token went to
+    another server, and errors named "(profile gpu)": it now takes only the
+    command line's settings.
+
+C25. **Uploads that survive a dropped link.** Against a server with
+    `upload-resume` (P67) every upload is resumable: the program asks how
+    many bytes the server holds (`datasets.upload_offset`) and sends the
+    rest; when the connection is lost during the upload (the protocol
+    library notices within 10 s that nothing can be sent, P66) it waits 2,
+    5 and 10 s and resumes from the server's byte, and says that the same
+    command later resumes too. An older server gets a whole upload, as
+    before.
+
+C26. **Importance for studies.** `--groups @FILE` (one `NAME=COLUMNS` per
+    line; the program joins them with `;`, which every server takes);
+    overlapping groups, each permuted on its own pass, and an error for an
+    empty one (the library's decision 206); the seeds of the repeats
+    printed and in `--json` (`seeds`, each group's `repeats`); with several
+    targets a table of each target's term. Locally and remotely the numbers
+    are the same, bit for bit (both read the same table and run the same
+    library). Against an older server a note says that there an input
+    belongs to one group.
+
+C27. **Window options for a study's own rule** (the library's decision
+    207): `--window-scale minmax:LO,HI`, `--scale-only COLS`,
+    `--scale-targets M,M,...` (a mode per target) and `--window-rows COL`,
+    the same locally and on a server with `data-windows-2`; an older server
+    is told clearly that it cannot.
+
+C28. **A curriculum in one call**: `--shuffle-files-from N` (the listed
+    order before epoch N, then shuffled), locally and with
+    `train-curriculum` remotely; the run's line says which epochs keep the
+    order.

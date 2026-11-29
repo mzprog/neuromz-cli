@@ -257,8 +257,14 @@ in remote mode:
 | `--scale-columns SPEC` | the columns sharing those statistics (default every input: OHLC scale together) |
 | `--scale-ref COL` | `last`'s reference (default the last scale column) |
 | `--scale-targets none\|same\|diff` | scale the targets like the inputs, or by the scale only (for differences) |
+| `--scale-targets diff,diff,none` | a mode per target column, in their order (one mode: every target) |
+| `--window-scale minmax:LO,HI` | minmax to the range [LO, HI] instead of [0, 1], e.g. `minmax:-1,1`: `LO + (x−min)·(HI−LO)/(max−min)` |
+| `--scale-only SPEC` | input columns divided by the window's scale **without** the shift (`x·mul`): an ATR in units of the window's range; not also in `--scale-columns` |
+| `--window-rows COL` | only rows where COL is nonzero end a window: every 8th bar, a seeded offset per symbol, the training split's bars only — whatever the column says (the stride stays 1) |
 
-`--window` needs `--inputs` and `--targets`.
+`--window` needs `--inputs` and `--targets`. Every scaling is
+`x' = (x − off)·mul` per window (`+ LO` with a range); a scale-only column is
+`x·mul`, a `diff` target `y·mul`.
 
 ### Images (IDX, CIFAR-10)
 
@@ -358,11 +364,20 @@ neuromz --device cuda -m m.nmz train mnist --epochs 3 --batch 64 -o m.nmz
 | text models: `--seq-len N`, `--carry/--no-carry`, `--clip X` | windows, state carried between batches, gradient clipping |
 | `train A.csv B.csv ...`, `'m*.csv'`, `@LIST` | **one run over several files**: each epoch goes through them in turn, with one schedule, one validation and one early stopping over the whole run; the best epoch's weights are kept |
 | `--shuffle-files --seed N` | a new order of the files every epoch (rows are shuffled within each file as always) |
+| `--shuffle-files-from N` | the listed order for the epochs before N, then a new order every epoch: a curriculum pass and the shuffled epochs in one run (`--shuffle-files-from 2`: epoch 1 in calendar order) |
 | `--lr-steps 1e-3x3,3e-4x3,1e-4` | a rate per run of epochs (the last one lasts to the end) |
 | `--val F` with several files | the last fraction F of **each** file |
 | `--normalize-from FILE` | fit the input normalisation on FILE before the run (not on the first training data) |
 | `--normalize-groups feature\|channel` | one statistic per input value, or per channel (the default: per channel of `CxHxW`, per feature column of `NxF`) |
 | `--inputs`, `--targets`, `--window`, ... | columns and windows (section 3) |
+| `--detach`, `--queue-batch B` | remotely: submit the job and return / put it into batch B (section 7) |
+
+The summary says how the run ended: `Converged` (the loss target),
+`Early stop after N epoch(s) (no better validation loss since epoch B)`
+(patience ended it before `--epochs`), `Finished N epoch(s) (the epoch
+limit): kept the weights of epoch B` (it ran its epochs; with `--patience`
+or a validation the best epoch is kept), or `Finished`/`Stopped at the
+epoch limit`. Locally and on a server the words are the same.
 
 The normalisation is fitted on the first data it trains on. With one file
 per call, that is the first file alone: the program notes when it was
@@ -405,13 +420,36 @@ one), and the rows are downloaded like a model; they are the same numbers
 the program computes locally. A file without target columns is fine for
 `predict`.
 
-`show importance --data FILE [--groups SPEC] [--repeats N] [--seed N]`
+**Many rows without a dataset**: `predict --rows FILE` (`-` = standard
+input) reads one sample per line (numbers separated by commas or spaces)
+and prints each as a single `predict` does. Remotely they go in as few
+requests as the server's frame limit allows (about 260 rows of 4,000 inputs
+in a 4 MiB frame), the same numbers as locally; for a whole file,
+`predict --data` (a job) is faster still. In a remote shell the first
+prediction says where it was computed — once a session; `neuromz --quiet`
+(before the command) never.
+
+**Every parameter**: `show weights` prints the first 12 columns of each
+matrix; `show weights --full` every column (in blocks of 12) and
+`show weights --csv FILE` every parameter as `layer,tensor,shape,index,value`
+(index 0-based, row after row: a dense `W[i][j]` is `i·columns + j`; 9
+significant digits).
+
+`show importance --data FILE [--groups SPEC|@FILE] [--repeats N] [--seed N]`
 measures **permutation importance**: how much the loss grows when a group
 of inputs is shuffled between the samples, with a 95 % interval over the
 repeats, ranked, with the first layer's weight norms beside it and the
 groups that have no measurable effect. Groups: `inputs` (each value),
 `features` (a window's feature over every step), `ages:N` (N steps of a
-window, from the end), or `NAME=COLS;NAME=COLS`. Remotely it is a job too.
+window, from the end), `NAME=COLS;NAME=COLS`, or `@FILE` with one
+`NAME=COLS` per line (blank lines and `#` comments skipped). Groups may
+**overlap** (ages 26–500 beside ages 51–500): each is permuted on its own
+pass; a group without inputs is an error. Repeat r uses seed `--seed` + r
+(printed, and in `--json`'s `seeds`): one row order per repeat, the same for
+every group, so the groups are compared on the same draws and a repeat can
+be run alone. With several targets a table shows the increase of **each
+target's own loss term** (they add up to the group's increase): which
+output a group matters for. Remotely it is a job too.
 
 ## 7. What runs remotely
 
@@ -421,6 +459,9 @@ window, from the end), or `NAME=COLS;NAME=COLS`. Remotely it is a job too.
 | `-m NAME`, `load NAME` / `load FILE` | a stored model / upload a file |
 | `train`, `test`, `predict`, `generate`, `trace` | run on the server (data uploaded once; the program remembers each file's hash, so a known file is not even read again); `train` shows the epochs live |
 | `predict --data`, `test --out`, `show importance` | jobs on the server; the rows (or the ranking) come back |
+| `--detach` (train, test, predict --data, show importance) | the job is submitted, its id printed, and the command returns (`jobs wait`) |
+| `--queue-batch B` | the job joins batch B (`batch create LABEL`) |
+| `jobs wait\|output\|delete`, `batch create\|list\|show\|cancel\|delete` | follow jobs to their end, fetch a predict job's rows, forget finished jobs and batches (below) |
 | `train` with several files, columns, windows | one job; windows are cut on the server from the series you upload |
 | `release` (admin), `--keep-alive DURATION` | give the server's GPU back now; keep it loaded after each request |
 | `save FILE` | downloads the model |
@@ -430,11 +471,45 @@ window, from the end), or `NAME=COLS;NAME=COLS`. Remotely it is a job too.
 | `step`, `gradcheck`, `compare`, `reinit`, `set` | local only: refused with "runs locally only" |
 | `chat`, `import-gpt2` | local only (download the model, use `--profile local`) |
 
+### Jobs without waiting, batches
+
+```sh
+neuromz batch create "monthly shards"                             # Created batch b4 ...
+for m in 01 02 03; do neuromz -m M train 2024-$m.nmzd --epochs 5 --detach --queue-batch b4; done
+neuromz show progress-status                                      # batch b4: jobs 1/3 finished, 72/360+ mini-batches
+neuromz jobs wait j21 j22 j23                                      # each job's summary; exit 0 only if all succeeded
+neuromz -m M predict --data big.nmzd --detach                     # Job j24 (predict) is queued ...
+neuromz jobs wait j24 && neuromz jobs output j24 --out pred.csv
+neuromz jobs list --state succeeded --queue-batch b4               # "3 with state succeeded in batch b4"
+neuromz batch delete b4                                            # the batch and its finished jobs
+```
+
+A job is `queued`, then `preparing` (reading its model and data; `jobs
+show` and `jobs list` show the time so far), then `running`, then
+`succeeded`, `failed` or `cancelled`. Progress counts mini-batches for
+training, rows for predict jobs and passes over the data for importance
+jobs. `jobs delete ID...` and `batch delete B` forget finished jobs (a
+running one is refused: `jobs cancel` it first); a project's trainers
+delete their own jobs, its owners every job, readers none. `help jobs`,
+`help batch`. (`--batch N` is something else: the mini-batch size.)
+
+**Uploads survive a dropped link.** Against a server with `upload-resume`
+the program sends a file so that the server keeps what arrived: when the
+link goes (noticed within ten seconds: nothing could be sent), it tries
+again three times, from the server's byte, and later the same command
+resumes there too (the server keeps the bytes for 24 hours). The whole
+file is checked against its SHA-256 at the end.
+
+`--host HOST --token T` uses only what the command line says, not the
+default profile (its token is for its own server), and errors name no
+profile.
+
 ### Where a call's time goes
 
 `NEUROMZ_TIMING=1` prints one line per step on stderr, with the time since
 the start and since the step before; stdout (and `--json`) stay as they
-are:
+are — with `--json` the steps still go to the terminal's stderr, not into
+the JSON's `messages`:
 
 ```sh
 NEUROMZ_TIMING=1 neuromz -m bm train m1.csv --epochs 1
@@ -446,7 +521,8 @@ timing: 0.0004 s (+0.0001) models.describe: answered (round trip)
 timing: 0.0005 s (+0.0000) m1.csv: client.hashes hit (the file is not read)
 timing: 0.0006 s (+0.0001) datasets.describe: answered (round trip)
 timing: 0.0008 s (+0.0002) jobs.train: answered (round trip)
-timing: 0.0068 s (+0.0059) event state running (epoch 0)
+timing: 0.0010 s (+0.0002) event state preparing (epoch 0)
+timing: 0.0068 s (+0.0058) event state running (epoch 0)
 timing: 0.0787 s (+0.0569) event epoch (epoch 1)
 timing: 0.0794 s (+0.0007) event end succeeded (epoch 0)
 ```
@@ -555,7 +631,7 @@ Training model candles on server ... (profile gpu), user laptop, project default
   epoch      6   loss 0.00022596  val 0.00017789 *  val accuracy n/a   lr 0.003       2.3s
   epoch      7   loss 0.0002215   val 0.00019288    val accuracy n/a   lr 0.001       2.6s
   ...
-Early stop after 9 epoch(s), kept epoch 6: loss 0.000225962, accuracy n/a on the training set, 3.5s (on server ...)
+Early stop after 9 epoch(s) (no better validation loss since epoch 6): kept the weights of epoch 6, loss 0.000225962, accuracy n/a on the training set (re-evaluated with the kept weights), 3.5s (on server ...)
   validation: loss 0.000177886
 ```
 
@@ -582,7 +658,27 @@ Input importance on 2024-04.nmzd: 186 samples, 4 group(s), 3 permutation(s) each
 ```
 
 (`features` groups a column over every step of the window; `ages:8` groups
-the window's steps by their age, the newest first.) A forecast with a
+the window's steps by their age, the newest first.)
+
+**A study's own window rule.** A study that scales each window to [−1, 1]
+on its price range, gives the ATR in units of that range, predicts two
+price moves (differences) and a direction (as it is), and trains only on
+every 8th bar of its training split states all of it in the data and the
+options — one row per bar uploaded, instead of one row per window:
+
+```sh
+# bars: symbol,open,high,low,close,atr,d1,d2,dir,end   (end = 1 on the bars that end a window)
+W="--window 500 --series symbol --inputs open..close,atr --targets d1,d2,dir --window-scale minmax:-1,1
+   --scale-columns open..close --scale-only atr --scale-targets diff,diff,none --window-rows end"
+neuromz -m f train @months.txt --shuffle-files-from 2 --seed 42 --epochs 12 --patience 3 --val-file val.nmzd $W
+neuromz -m f show importance --data val.nmzd --groups @groups.txt --repeats 3 --seed 42 $W
+```
+
+`--shuffle-files-from 2` makes the calendar-order pass epoch 1 of the same
+run; `groups.txt` may name overlapping groups (`age1-5=...`, `tail26-500=...`),
+and the importance table shows, per group, which of d1, d2 and dir it moves.
+
+A forecast with a
 spread trains with `--loss gauss` (a mean and a log-variance per target;
 `predict` gives the mean and the standard deviation), and a direction
 beside regression outputs with heads, e.g. `--loss "mse:0-1,bce:2"`
