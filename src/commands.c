@@ -1102,9 +1102,8 @@ static int train_body(cli_state *st, int argc, char **argv) {
             printf("  (input normalization was fitted on the %d training rows of all %d files and is now part of the "
                    "model)\n", res.norm_fit_rows, n_files);
         if (res.norm_fit_rows > 0 && res.norm_fit_rows < 1000)
-            printf("  warning: the normalization was fitted on %d rows only. If more data comes in later calls (a file "
-                   "per call), its statistics are this file's: fit them on a representative file (--normalize-from "
-                   "FILE) or train on all the files in one run\n", res.norm_fit_rows);
+            printf("  (note: fitted on %d rows only; with more data in later calls, fit it on a representative file: "
+                   "--normalize-from FILE)\n", res.norm_fit_rows);
     }
     if (s != NMZ_OK) {
         lib_fail("training stopped");

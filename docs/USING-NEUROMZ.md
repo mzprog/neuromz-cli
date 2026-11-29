@@ -365,7 +365,7 @@ neuromz --device cuda -m m.nmz train mnist --epochs 3 --batch 64 -o m.nmz
 | `--inputs`, `--targets`, `--window`, ... | columns and windows (section 3) |
 
 The normalisation is fitted on the first data it trains on. With one file
-per call, that is the first file alone: the program warns when it was
+per call, that is the first file alone: the program notes when it was
 fitted on fewer than 1,000 rows. Fit it on a representative file
 (`--normalize-from`), or train on all the files in one run.
 
