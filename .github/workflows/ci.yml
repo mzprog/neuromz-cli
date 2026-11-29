@@ -32,7 +32,7 @@ permissions:
 
 env:
   # neuromz-server's pinned commit: a full SHA on its 2.0.0-dev (DESIGN C4)
-  NMZ_SERVER_REF: ${{ inputs.server_ref != '' && inputs.server_ref || '17e411bb19af77ed4733fb3e0b9e336b50f352e6' }}
+  NMZ_SERVER_REF: ${{ inputs.server_ref != '' && inputs.server_ref || '00dd7f58d8f072a1733e75dc697fa7b78e1e1626' }}
   # with protocol_ref: the protocol from a checkout, for the program and the server alike
   NMZP_ARG: ${{ inputs.protocol_ref != '' && format('-DNMZP_LOCAL_PATH={0}/protocol', github.workspace) || '' }}
 
