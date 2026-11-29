@@ -47,9 +47,8 @@
 /* ------------------------------------------------------------ config */
 
 static void config_path(char *out, size_t n) {
-    const char *env = getenv("NEUROMZ_CLIENT_CONFIG");
-    if (env && *env) snprintf(out, n, "%s", env);
-    else cli_client_config_path(out, n); /* the platform's place (platform.c) */
+    /* UTF-8 (on Windows getenv gives the ANSI code page's bytes: a folder named in Arabic was not found) */
+    if (cli_env_utf8("NEUROMZ_CLIENT_CONFIG", out, n)) cli_client_config_path(out, n); /* the platform's place */
 }
 
 static char *trim(char *s) {
@@ -637,7 +636,7 @@ static void hash_store(const char *abs, long long size, long long mtime, const c
         }
         fclose(f);
     }
-    if (fclose(g) != 0 || (remove(path), rename(tmp, path)) != 0) remove(tmp);
+    if (fclose(g) != 0 || cli_replace_file(tmp, path) != 0) cli_remove_file(tmp);
 }
 
 /* upload a local file as a dataset (once: named by its content); the name into out */
@@ -718,7 +717,8 @@ static int remote_data(cli_state *st, const char *spec, int want_test, int seque
                 return cli_fail("cannot guess the labels file for '%s' (expected a name like train-images-idx3-ubyte)", spec);
             memcpy(p, "labels-idx1-ubyte", 17);
         } else {
-            const char *dir = getenv("NEUROMZ_DATA");
+            char dirb[1024];
+            const char *dir = cli_env_utf8("NEUROMZ_DATA", dirb, sizeof dirb) ? NULL : dirb; /* UTF-8 */
             int test = !strcmp(spec, "mnist:test") || (!strcmp(spec, "mnist") && want_test);
             if (!dir || !*dir) dir = "data";
             snprintf(img, sizeof img, "%s/%s-images-idx3-ubyte", dir, test ? "t10k" : "train");
@@ -781,12 +781,13 @@ static int fetch(cli_state *st) {
     }
     reply_free(&file);
     {
-        const char *t = getenv("TEMP"), *t2 = getenv("TMPDIR");
+        char t[600]; /* UTF-8 (on Windows getenv gives the ANSI code page's bytes) */
         unsigned char rb[4];
         char hex[9];
+        if (cli_env_utf8("TEMP", t, sizeof t) && cli_env_utf8("TMPDIR", t, sizeof t)) snprintf(t, sizeof t, ".");
         nmzp_random(rb, sizeof rb);
         nmzp_hex(rb, sizeof rb, hex);
-        snprintf(tmp, sizeof tmp, "%s/neuromz-remote-%s.nmz", t ? t : t2 ? t2 : ".", hex);
+        snprintf(tmp, sizeof tmp, "%s/neuromz-remote-%s.nmz", t, hex);
     }
     f = cli_fopen(tmp, "wb");
     if (!f || fwrite(data.data, 1, data.len, f) != data.len) {
@@ -797,10 +798,10 @@ static int fetch(cli_state *st) {
     fclose(f);
     nmzp_buf_free(&data);
     if (nmz_net_load(&net, tmp) != NMZ_OK) {
-        remove(tmp);
+        cli_remove_file(tmp);
         return cli_lib_fail("the downloaded model");
     }
-    remove(tmp);
+    cli_remove_file(tmp);
     nmz_net_free(st->net);
     st->net = net;
     st->remote.fetched = (long)v;

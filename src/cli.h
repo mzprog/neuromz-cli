@@ -128,6 +128,8 @@ int cli_env_utf8(const char *name, char *out, size_t n);
 void cli_console_init(int *argc, char ***argv);
 FILE *cli_fopen(const char *path, const char *mode); /* UTF-8 file names everywhere */
 int cli_file_exists(const char *path);               /* a regular file */
+int cli_replace_file(const char *tmp, const char *path); /* tmp becomes path, in one step; 0 = ok */
+int cli_remove_file(const char *path);               /* 0 = removed */
 /* a file's size and modification time (ns), for the client's hash cache; 0 = ok */
 int cli_file_stamp(const char *path, long long *size, long long *mtime);
 int cli_has_wildcard(const char *s);

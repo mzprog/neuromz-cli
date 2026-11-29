@@ -140,6 +140,33 @@ FILE *cli_fopen(const char *path, const char *mode) {
 #endif
 }
 
+/* tmp replaces path (both UTF-8, the same directory): in one step where the
+ * system can (MoveFileExW on Windows, which rename() is not: it fails when
+ * the target exists, and the CRT's reads the path in the ANSI code page).
+ * 0 = ok */
+int cli_replace_file(const char *tmp, const char *path) {
+#if defined(_WIN32)
+    wchar_t *wt = widen(tmp), *wp = widen(path);
+    int ok = wt && wp && MoveFileExW(wt, wp, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    free(wt);
+    free(wp);
+    return ok ? 0 : -1;
+#else
+    return rename(tmp, path) == 0 ? 0 : -1;
+#endif
+}
+
+int cli_remove_file(const char *path) { /* UTF-8; 0 = removed */
+#if defined(_WIN32)
+    wchar_t *wp = widen(path);
+    int ok = wp && _wremove(wp) == 0;
+    free(wp);
+    return ok ? 0 : -1;
+#else
+    return remove(path) == 0 ? 0 : -1;
+#endif
+}
+
 int cli_file_exists(const char *path) {
 #if defined(_WIN32)
     struct _stat st;
@@ -444,7 +471,11 @@ int cli_file_stamp(const char *path, long long *size, long long *mtime) {
     free(w);
     if (!ok || (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return -1;
     *size = (long long)(((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow);
-    *mtime = (long long)((((unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime) * 100ull);
+    { /* ns since 1970 like the POSIX stamp: a FILETIME counts 100 ns since 1601, and times 100 it passed
+       * LLONG_MAX (the stamp came out negative) */
+        unsigned long long ft = ((unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
+        *mtime = ft >= 116444736000000000ull ? (long long)((ft - 116444736000000000ull) * 100ull) : 0;
+    }
     return 0;
 #elif defined(NMZ_POSIX)
     struct stat sb;
