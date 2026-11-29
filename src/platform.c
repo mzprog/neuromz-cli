@@ -438,7 +438,9 @@ int cli_file_stamp(const char *path, long long *size, long long *mtime) {
 #if defined(_WIN32)
     WIN32_FILE_ATTRIBUTE_DATA a;
     wchar_t *w = widen(path);
-    int ok = w && GetFileAttributesExW(w, GetFileExInfoStandard, &a);
+    int ok;
+    memset(&a, 0, sizeof a); /* set by GetFileAttributesExW when ok (MSVC C4701 cannot see that) */
+    ok = w && GetFileAttributesExW(w, GetFileExInfoStandard, &a);
     free(w);
     if (!ok || (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return -1;
     *size = (long long)(((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow);
