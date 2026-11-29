@@ -1932,13 +1932,15 @@ static int show_device_remote(cli_state *st) {
         if (!av) {
             printf("  %-6s not usable: %s\n", nmzp_get_str(x, "name"), nmzp_get_str(x, "reason"));
         } else if (nmzp_get_num(x, "memory_total_mb", &tot)) {
-            nmzp_get_num(x, "memory_free_mb", &fr);
+            char free_s[48];
             nmzp_get_num(x, "memory_used_mb", &used);
             nmzp_get_num(x, "memory_limit_mb", &lim);
-            printf("  %-6s ready: %s, compute capability %s, %.0f MiB (%.0f free; jobs hold %.1f MiB, may hold %.0f)\n",
+            if (nmzp_get_num(x, "memory_free_mb", &fr)) snprintf(free_s, sizeof free_s, "%.0f free", fr);
+            else snprintf(free_s, sizeof free_s, "free not asked: released"); /* nil: asking would start it again (S38) */
+            printf("  %-6s ready: %s, compute capability %s, %.0f MiB (%s; jobs hold %.1f MiB, may hold %.0f)\n",
                    nmzp_get_str(x, "name"), nmzp_get_str(x, "device"),
-                   nmzp_get_str(x, "compute_capability") ? nmzp_get_str(x, "compute_capability") : "?", tot, fr, used,
-                   lim);
+                   nmzp_get_str(x, "compute_capability") ? nmzp_get_str(x, "compute_capability") : "?", tot, free_s,
+                   used, lim);
             { /* the server's per-thread GPU states (S39): as many as compute at once, never one per request */
                 long long ns = 0, nb = 0;
                 double smb = 0;
