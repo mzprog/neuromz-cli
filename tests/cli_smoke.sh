@@ -108,6 +108,61 @@ check 0 "\[yours\]   0 = no loss target" "$B" new 2 4 1 --target-loss 0
 check 0 "\[yours\]   stop when the average 1/2\*error^2 <= 0.2" "$B" new 2 4 1 --target-loss 0.2
 check 0 "\[yours\]   at most 7 passes" "$B" new 2 4 1 --epochs 7
 
+# --- studies (DESIGN C12-C17): binary data, several files, columns,
+# windows, batch predict, per-row tests, importance, --json, the shell
+for k in 1 2 3; do
+    awk -v s=$k 'BEGIN { srand(s); print "a,b,y"; for (i = 0; i < 60; i++) { a = rand(); b = rand();
+        printf "%.4f,%.4f,%.4f\n", a, b, 0.5 * a - 0.3 * b } }' >"$T/m$k.csv"
+done
+printf '%s/m1.csv\n# a comment\n%s/m2.csv\n' "$T" "$T" >"$T/months.txt"
+check 0 "Packed" "$B" pack "$T/m1.csv" --out "$T/m1.nmzd"
+check 0 "60 rows x 3 columns" "$B" pack "$T/m2.csv"
+check 0 "Saved" "$B" new 2 6 1 --seed 3 -o "$T/st.nmz"
+check 0 "loss " "$B" -m "$T/st.nmz" test "$T/m1.nmzd"
+"$B" -m "$T/st.nmz" test "$T/m1.csv" 2>&1 | grep "loss" >"$T/l_csv"
+"$B" -m "$T/st.nmz" test "$T/m1.nmzd" 2>&1 | grep "loss" >"$T/l_bin"
+check 0 "" cmp "$T/l_csv" "$T/l_bin"   # the same numbers from CSV and from .nmzd
+check 0 "Training on 3 files: 180 samples" "$B" -m "$T/st.nmz" train "$T/m1.csv" "$T/m2.csv" "$T/m3.csv" --epochs 2
+check 0 "in a new order every epoch" "$B" -m "$T/st.nmz" train "$T/m*.csv" --shuffle-files --seed 4 --epochs 2
+check 0 "Training on 2 files" "$B" -m "$T/st.nmz" train @"$T/months.txt" --epochs 2 --val-file "$T/m3.csv" --patience 1
+check 1 "no file matches" "$B" -m "$T/st.nmz" train "$T/nothing*.csv"
+check 0 "rate steps 0.1 x2, 0.01" "$B" -m "$T/st.nmz" train "$T/m1.csv" --lr-steps 0.1x2,0.01 --epochs 3
+check 1 "lr-steps" "$B" -m "$T/st.nmz" train "$T/m1.csv" --lr-steps 0.1,0.01x2
+check 0 "Training on" "$B" -m "$T/st.nmz" train "$T/m1.csv" --inputs a,b --targets y --epochs 1
+check 1 "no column named 'z'" "$B" -m "$T/st.nmz" train "$T/m1.csv" --inputs a,z --targets y
+check 0 "Predicted 5 rows" "$B" -m "$T/st.nmz" predict --data "$T/m2.csv" --out "$T/p.csv" --limit 5
+check 0 "" sh -c "[ \$(wc -l <'$T/p.csv') -eq 6 ] && head -1 '$T/p.csv' | grep -q '^out0$'"
+check 0 "^out0" "$B" -m "$T/st.nmz" predict --data "$T/m2.csv" --limit 2
+check 0 "per-row predictions and targets" "$B" -m "$T/st.nmz" test "$T/m1.csv" --out "$T/t.csv"
+check 0 "Input importance" "$B" -m "$T/st.nmz" show importance --data "$T/m1.csv" --repeats 2
+check 0 "group" "$B" -m "$T/st.nmz" show importance --data "$T/m1.csv" --groups "both=a,b" --repeats 2
+check 0 '"command": "train", "ok": true' "$B" --json -m "$T/st.nmz" train "$T/m1.csv" --epochs 1
+check 0 '"history": \[{"epoch": 1' "$B" --json -m "$T/st.nmz" train "$T/m1.csv" --epochs 1
+check 0 '"command": "predict", "ok": true, "outputs": \[' "$B" --json -m "$T/st.nmz" predict 0.5 0.25
+check 0 '"ok": false' sh -c "\"$B\" --json -m '$T/st.nmz' train '$T/none.csv'; true"
+printf 'new 2 3 1\nshow\n' >"$T/piped"
+check_not 0 "^> new" sh -c "\"$B\" < '$T/piped'"   # a piped shell does not echo (the guide's promise)
+check 0 "^> new" sh -c "\"$B\" --echo < '$T/piped'"
+check 0 "Saved" "$B" new 2 4 1 --normalize zscore -o "$T/nz.nmz"
+check 0 "fitted on $T/m2.csv: 60 rows" "$B" -m "$T/nz.nmz" train "$T/m1.csv" --normalize-from "$T/m2.csv" --epochs 1
+check 0 "Saved" "$B" new 2 4 1 --normalize zscore -o "$T/nz2.nmz"
+check 0 "fitted on 60 rows only" "$B" -m "$T/nz2.nmz" train "$T/m1.csv" --epochs 1
+check 0 "Saved" "$B" new 2 4 1 --normalize minmax -o "$T/nz3.nmz"
+check 0 "Training on" "$B" -m "$T/nz3.nmz" train "$T/m1.csv" --normalize-groups feature --epochs 1
+# windows cut from a series, and numbers in sequence for a recurrent net
+awk 'BEGIN { srand(7); p = 100; print "sym,open,close,next"; for (i = 0; i < 120; i++) { s = i < 60 ? "A" : "B";
+    o = p; p = p + rand() - 0.5; printf "%s,%.4f,%.4f,%.4f\n", s, o, p, p + 0.1 } }' >"$T/ser.csv"
+check 0 "Saved" "$B" new 6x2 lstm:6 last 1 -o "$T/w.nmz"
+check 0 "windows of 6 rows x 2 features" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6 --stride 2 --inputs open,close \
+    --targets next --series sym --window-scale last --scale-ref close --scale-targets same --epochs 2
+check 0 "Tested on" "$B" -m "$T/w.nmz" test "$T/ser.csv" --window 6 --inputs open,close --targets next --series sym \
+    --window-scale last --scale-ref close --scale-targets same
+check 1 "--window needs the columns" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6
+check 0 "groups" sh -c "\"$B\" --json -m '$T/w.nmz' show importance --data '$T/ser.csv' --window 6 --inputs open,close --targets next --series sym --window-scale last --scale-ref close --scale-targets same --groups features --repeats 2"
+# the losses and layers of this phase, through the program
+check 0 "head 1" sh -c "\"$B\" new 2 6 3 --loss 'mse:0,bce:1,huber:2' -o '$T/h.nmz' && printf 'a,b,y,c,z\n1,0,0.5,1,0.2\n0,1,0.1,0,0.4\n1,1,0.9,1,0.1\n0,0,0.2,0,0.3\n' >'$T/h.csv' && \"$B\" -m '$T/h.nmz' train '$T/h.csv' --epochs 3 >/dev/null && \"$B\" -m '$T/h.nmz' test '$T/h.csv'"
+check 0 "Saved" "$B" new 1x8x4 conv:2:3:relu:pad=same pool:2x1 bn res\(conv:2:3:pad=same\) avgpool:2x2 2 -o "$T/cv.nmz"
+
 # --- image layers on a tiny generated dataset (1x4x4 images, 2 classes)
 awk 'BEGIN { srand(7); for (i = 0; i < 40; i++) { c = i % 2; s = "";
     for (p = 0; p < 16; p++) { x = int(rand() * 60); if ((c == 0 && p % 4 == 1) || (c == 1 && int(p / 4) == 2)) x += 180;
@@ -441,6 +496,27 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "Uploaded" "$B" --profile srv load "$T/reg.nmz"
     check 0 "accuracy n/a" "$B" --profile srv -m reg test "$T/reg.csv"
     check_not 0 "confusion" "$B" --profile srv -m reg test "$T/reg.csv"
+    # studies on the server (DESIGN C12-C17, S36-S38)
+    check 0 "built on server" "$B" --profile srv new 2 6 1 --seed 3 --name sm-st --overwrite
+    check 0 "3 datasets" "$B" --profile srv -m sm-st train "$T/m1.csv" "$T/m3.csv" "$T/m2.nmzd" --epochs 2 --shuffle-files --seed 2
+    check 0 "Training model sm-st" "$B" --profile srv -m sm-st train @"$T/months.txt" --epochs 1 --lr-steps 0.1x1,0.01
+    check 0 "Training model sm-st" "$B" --profile srv -m sm-st train "$T/m1.csv" --inputs a,b --targets y --epochs 1
+    check 0 "Predicted 5 rows" "$B" --profile srv -m sm-st predict --data "$T/m2.csv" --out "$T/rp.csv" --limit 5
+    check 0 "Saved model sm-st" "$B" --profile srv -m sm-st save "$T/smst.nmz"
+    check 0 "Predicted 5 rows" "$B" --profile local -m "$T/smst.nmz" predict --data "$T/m2.csv" --out "$T/lp.csv" --limit 5
+    check 0 "" cmp "$T/rp.csv" "$T/lp.csv"   # the server's rows are the program's, bit for bit
+    check 0 "per-row predictions and targets" "$B" --profile srv -m sm-st test "$T/m1.csv" --out "$T/rt.csv"
+    check 0 "Input importance" "$B" --profile srv -m sm-st show importance --data "$T/m1.csv" --repeats 2
+    check 0 "built on server" "$B" --profile srv new 6x2 lstm:6 last 1 --name sm-w --overwrite
+    check 0 "Training model sm-w" "$B" --profile srv -m sm-w train "$T/ser.csv" --window 6 --stride 2 --inputs open,close \
+        --targets next --series sym --window-scale last --scale-ref close --scale-targets same --epochs 1
+    printf 'a,b,y\n1,2,3\n4,5\n' >"$T/bad.csv"
+    check 1 "bad.csv:3: expected 3 columns, found 2" "$B" --profile srv -m sm-st train "$T/bad.csv" --epochs 1
+    check 1 "no usable GPU" "$B" --profile srv release
+    check 0 "computed on server" "$B" --profile srv --keep-alive 1m -m sm-st predict 0.5 0.25
+    check 1 "keep_alive" "$B" --profile srv --keep-alive soon -m sm-st predict 0.5 0.25
+    check 0 '"command": "predict", "ok": true, "outputs"' "$B" --json --profile srv -m sm-st predict 0.5 0.25
+    check_not 0 "Server server" "$B" --profile srv show server
     check 0 "Uploaded" "$B" --profile srv load "$T/sm.nmz"
     check 0 "Using model sm" "$B" --profile srv load sm
     check 0 "TRACE computed on server" "$B" --profile srv -m sm-xor trace 1 1 --target 0 --json "$T/remote.jsonl"

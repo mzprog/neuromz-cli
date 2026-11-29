@@ -343,7 +343,7 @@ static int cmd_pack(cli_state *st, int argc, char **argv) {
     (void)st;
     for (i = 1; i < argc; i++) {
         if (parse_header_opt(argv[i], &header)) continue;
-        if (!strcmp(argv[i], "--out") || !strcmp(argv[i], "-o")) {
+        if (!strcmp(argv[i], "--out")) { /* not -o: the program's -o saves the model afterwards */
             if (!(out = cli_opt_value(argc, argv, &i))) return 1;
         } else if (!strcmp(argv[i], "--delimiter")) {
             const char *v = cli_opt_value(argc, argv, &i);
@@ -351,12 +351,12 @@ static int cmd_pack(cli_state *st, int argc, char **argv) {
             if (strlen(v) != 1 && strcmp(v, "\\t")) return fail("--delimiter is one character (or \\t), got '%s'", v);
             to.delimiter = !strcmp(v, "\\t") ? '\t' : v[0];
         } else if (cli_is_option(argv[i]) || in) {
-            return fail("usage: pack FILE.csv [-o FILE.nmzd] [--header|--no-header] [--delimiter C]%s", NULL);
+            return fail("usage: pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C]%s", NULL);
         } else {
             in = argv[i];
         }
     }
-    if (!in) return fail("usage: pack FILE.csv [-o FILE.nmzd] [--header|--no-header] [--delimiter C]%s", NULL);
+    if (!in) return fail("usage: pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C]%s", NULL);
     if (!out) {
         const char *dot = strrchr(in, '.'), *slash = strrchr(in, '/');
         size_t n = dot && (!slash || dot > slash) ? (size_t)(dot - in) : strlen(in);
@@ -1164,9 +1164,10 @@ static void output_name(cli_state *st, int k, char *buf, size_t n) {
 
 /* one line per row: the predictions (and the targets), every number as
  * %.9g, which a float reads back exactly (DESIGN C15). path "-" = stdout. */
-int cli_write_predictions(cli_state *st, const char *path, const nmz_dataset *ds, const float *y, int header) {
+int cli_write_predictions(cli_state *st, const char *path, const nmz_dataset *ds, const float *y, int header,
+                          int with_targets) {
     FILE *f = !strcmp(path, "-") ? stdout : cli_fopen(path, "wb");
-    int n_out = nmz_net_output_size(st->net), r, k, nt = ds->n_outputs;
+    int n_out = nmz_net_output_size(st->net), r, k, nt = with_targets ? ds->n_outputs : 0;
     char nm[96];
     if (!f) return fail("cannot write '%s'", path);
     if (header) {
@@ -1304,7 +1305,7 @@ static int cmd_test(cli_state *st, int argc, char **argv) {
             lib_fail("test --out");
             goto out;
         }
-        if (cli_write_predictions(st, out_path, ds, y, 1)) goto out;
+        if (cli_write_predictions(st, out_path, ds, y, 1, 1)) goto out;
         if (strcmp(out_path, "-")) printf("  per-row predictions and targets: %s (%d rows)\n", out_path, ds->n_samples);
         cli_json_str("out", out_path);
     }
@@ -1354,7 +1355,7 @@ static int predict_file(cli_state *st, int argc, char **argv) {
         lib_fail("predict");
         goto out;
     }
-    if (cli_write_predictions(st, out_path ? out_path : "-", ds, y, header)) goto out;
+    if (cli_write_predictions(st, out_path ? out_path : "-", ds, y, header, 0)) goto out; /* targets: test --out */
     if (out_path) {
         double dt = cli_now() - t0;
         printf("Predicted %d rows of %s into %s (%.2fs, %.0f rows/s)\n", ds->n_samples, data, out_path, dt,
@@ -2155,7 +2156,7 @@ static const cmd k_cmds[] = {
      "  position directly (the text must fit the context window)."},
     {"gradcheck", cmd_gradcheck, "gradcheck (X1 ... Xn --target T... | --sample N [--data SPEC] | --text TEXT)",
      "Compare every backprop gradient with a numerical derivative (L(w+e)-L(w-e))/2e."},
-    {"pack", cmd_pack, "pack FILE.csv [-o FILE.nmzd] [--header|--no-header] [--delimiter C]",
+    {"pack", cmd_pack, "pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C]",
      "Convert a CSV file to .nmzd (binary float32 with the shape and column names, docs/DESIGN.md of the\n"
      "  library section 7.1): read in a fraction of the time, smaller than long decimals, and uploaded as it\n"
      "  is in remote mode. A column of labels keeps its class names. The header is decided as `train`\n"

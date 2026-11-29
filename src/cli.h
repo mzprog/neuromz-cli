@@ -138,7 +138,8 @@ int cli_capture_begin(void);
 void cli_capture_end(char **out_text, char **err_text);
 
 /* commands.c: every row's predictions as CSV (%.9g), "-" = stdout */
-int cli_write_predictions(cli_state *st, const char *path, const nmz_dataset *ds, const float *y, int header);
+int cli_write_predictions(cli_state *st, const char *path, const nmz_dataset *ds, const float *y, int header,
+                          int with_targets);
 /* commands.c: an importance result, printed and in --json (local and remote) */
 void cli_print_importance(const nmz_importance *imp, const char *data);
 /* util.c: an output value as both modes print it (%.6g; JSON and files: full precision) */
