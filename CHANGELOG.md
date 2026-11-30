@@ -12,6 +12,16 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### The Windows check of the 2.0.0 items — 2026-11-30
+
+- **MSVC builds again** (C37): a streamed `generate` reported an
+  uninitialized error when it had no client (out of memory, or no
+  password); MSVC's C4701 under `/WX` stopped the build. It now says "out
+  of memory", as every other call does.
+- **The smoke test's GPT-2 checks on Windows**: the continuations are
+  compared without the CRs of Windows' text-mode output (they were
+  PyTorch's, but none matched).
+
 ### 2.0.0 items — 2026-11-30
 
 - **Generation for a demo** (C37): `generate` streams one text as it is
