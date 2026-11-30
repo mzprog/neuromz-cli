@@ -124,6 +124,23 @@ check 0 "loss " "$B" -m "$T/st.nmz" test "$T/m1.nmzd"
 "$B" -m "$T/st.nmz" test "$T/m1.csv" 2>&1 | grep "loss" >"$T/l_csv"
 "$B" -m "$T/st.nmz" test "$T/m1.nmzd" 2>&1 | grep "loss" >"$T/l_bin"
 check 0 "" cmp "$T/l_csv" "$T/l_bin"   # the same numbers from CSV and from .nmzd
+# float64 columns (C35): prices kept exact; windows from the float64 file equal the CSV's, a float32 file's do not
+awk 'BEGIN { print "open,high,low,close,next"; for (i = 0; i < 80; i++) { o = 2650 + (i * 37 % 101) * 0.013 + i * 0.001;
+    printf "%.3f,%.3f,%.3f,%.3f,%.3f\n", o, o + 0.123, o - 0.087, o + (i * 53 % 17 - 8) * 0.011, o + (i * 29 % 13 - 6) * 0.007 } }' >"$T/gold.csv"
+check 0 "float64 columns (5; .nmzd version 2" "$B" pack "$T/gold.csv" --out "$T/gold64.nmzd" --f64-columns auto
+check 0 '"version": 2' "$B" --json pack "$T/gold.csv" --out "$T/gold64b.nmzd" --f64-columns auto
+check 0 "" cmp "$T/gold64.nmzd" "$T/gold64b.nmzd"
+check_not 0 "float64" "$B" pack "$T/gold.csv" --out "$T/gold32.nmzd"
+check 0 "float64 columns (2;" "$B" pack "$T/gold.csv" --out "$T/goldoc.nmzd" --f64-columns open,close
+check 1 "no column named 'x'" "$B" pack "$T/gold.csv" --out "$T/goldx.nmzd" --f64-columns x
+check 0 "Saved" "$B" new 6x4 8:tanh 1:linear --seed 2 -o "$T/gw.nmz"
+for f in gold.csv gold64.nmzd gold32.nmzd; do
+    "$B" -m "$T/gw.nmz" test "$T/$f" --inputs open..close --targets next --window 6 --window-scale minmax \
+        --scale-targets same 2>&1 | grep "loss" >"$T/l_$f"
+done
+check 0 "loss" cat "$T/l_gold.csv"
+check 0 "" cmp "$T/l_gold.csv" "$T/l_gold64.nmzd"   # the same windows, scaled from the exact prices
+check 1 "" cmp -s "$T/l_gold.csv" "$T/l_gold32.nmzd" # float32 prices: other windows
 check 0 "Training on 3 files: 180 samples" "$B" -m "$T/st.nmz" train "$T/m1.csv" "$T/m2.csv" "$T/m3.csv" --epochs 2
 check 0 "in a new order every epoch" "$B" -m "$T/st.nmz" train "$T/m*.csv" --shuffle-files --seed 4 --epochs 2
 check 0 "Training on 2 files" "$B" -m "$T/st.nmz" train @"$T/months.txt" --epochs 2 --val-file "$T/m3.csv" --patience 1
@@ -559,6 +576,16 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     # studies on the server (DESIGN C12-C17, S36-S38)
     check 0 "built on server" "$B" --profile srv new 2 6 1 --seed 3 --name sm-st --overwrite
     check 0 "3 datasets" "$B" --profile srv -m sm-st train "$T/m1.csv" "$T/m3.csv" "$T/m2.nmzd" --epochs 2 --shuffle-files --seed 2
+    # float64 columns on a server (C35): uploaded as they are, the windows scaled there from the exact prices
+    check 0 "Uploaded" "$B" --profile srv load "$T/gw.nmz"
+    check 0 "loss" "$B" --profile srv -m gw test "$T/gold64.nmzd" --inputs open..close --targets next --window 6 \
+        --window-scale minmax --scale-targets same
+    "$B" --profile srv -m gw test "$T/gold64.nmzd" --inputs open..close --targets next --window 6 --window-scale minmax \
+        --scale-targets same 2>&1 | grep "^ *loss" >"$T/r_gold64"
+    "$B" --profile srv -m gw test "$T/gold.csv" --inputs open..close --targets next --window 6 --window-scale minmax \
+        --scale-targets same 2>&1 | grep "^ *loss" >"$T/r_gold"
+    check 0 "loss" cat "$T/r_gold"
+    check 0 "" cmp "$T/r_gold" "$T/r_gold64"   # the server's windows: the CSV's equal the float64 file's
     check 0 "Training model sm-st" "$B" --profile srv -m sm-st train @"$T/months.txt" --epochs 1 --lr-steps 0.1x1,0.01
     check 0 "Training model sm-st" "$B" --profile srv -m sm-st train "$T/m1.csv" --inputs a,b --targets y --epochs 1
     check 0 "Predicted 5 rows" "$B" --profile srv -m sm-st predict --data "$T/m2.csv" --out "$T/rp.csv" --limit 5

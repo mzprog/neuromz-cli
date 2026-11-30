@@ -12,6 +12,14 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### 2.0.0 items — 2026-11-30
+
+- **`pack --f64-columns SPEC|auto`** (C35): chosen columns, or every column
+  float32 cannot hold exactly (prices), kept as float64 in `.nmzd` version
+  2; windows from the file equal the CSV's. A version-2 file is not
+  uploaded to a server without `nmzd-f64`: the error names the server's
+  build.
+
 ### The Linux check of the Windows commits — 2026-11-30
 
 - **GCC builds again** (C32): the server's build line (`cli_server_build`)

@@ -689,8 +689,10 @@ static void hash_store(const char *abs, long long size, long long mtime, const c
 }
 
 /* upload a local file as a dataset (once: named by its content); the name into out */
+static int need_cap(cli_state *st, const char *cap, const char *what);
+
 static int put_dataset(cli_state *st, const char *file, const char *format, const char *labels, char *out, size_t n) {
-    char hex[65], base[48], *abs = cli_abspath(file);
+    char hex[65], base[48], *abs;
     size_t len = 0, i, w = 0;
     char *data = NULL;
     const char *b = file;
@@ -698,6 +700,11 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
     int stamped = cli_file_stamp(file, &fsize, &mtime) == 0, known;
     req r;
     reply rp;
+    /* float64 columns (.nmzd version 2, C35): a server before them cannot read the file; say so before sending it */
+    if (format && !strcmp(format, "nmzd") && cli_nmzd_version(file) >= 2 &&
+        need_cap(st, "nmzd-f64", "a .nmzd file with float64 columns (version 2; repack it without --f64-columns)"))
+        return 1;
+    abs = cli_abspath(file);
     cli_timing("%s: size and time read", file);
     known = stamped && abs && hash_lookup(abs, fsize, mtime, hex);
     cli_timing("%s: client.hashes %s", file, known ? "hit (the file is not read)" : "miss");
@@ -1258,7 +1265,7 @@ static const char *const k_known_caps[] = {
     "retention",      "persistent-jobs",  "batches",      "datasets-nmzd",   "data-columns",      "data-windows",
     "train-datasets", "predict-jobs",     "importance-jobs", "gpu-release",  "jobs-delete",       "job-preparing",
     "upload-resume",  "importance-outputs", "data-windows-2", "train-curriculum", "model-queue",   "build-id",
-    "gpu-driver",
+    "gpu-driver",     "nmzd-f64",
     NULL};
 
 int cli_server_lacks(cli_state *st, char *out, size_t n) {

@@ -432,3 +432,15 @@ C34. **The GPU driver, like the CPU kernels** (the library's decision 210;
     version, or the reason: where it was looked for), and for a server its
     default driver, cuDNN and the convolution calls cuDNN computed there; in
     `--json` `gpu_driver`, `cudnn`, `server_gpu_driver`, `server_cudnn`.
+
+C35. **`pack --f64-columns SPEC|auto`: prices kept exact** (the library's
+    decision 215; PROTOCOL P76). A column spec (names, indices, ranges, as
+    `--inputs`) or `auto` (every column float32 cannot hold exactly) is
+    written as float64, in `.nmzd` version 2; without the option, or when
+    `auto` finds no such column, the file is version 1 as before. The
+    output names the float64 columns (`--json`: `f64_columns`, `version`).
+    Windows from such a file are scaled from the exact values and equal the
+    CSV's (locally and on a server with `nmzd-f64`). Uploading a version-2
+    file to a server without `nmzd-f64` stops before sending it, naming the
+    server's build and what it lacks (`need_cap`): the server would only
+    say "version 2 (this library reads 1)" after the upload.

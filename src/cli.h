@@ -125,6 +125,7 @@ void cli_data_defaults(cli_data_opts *d);
 int cli_data_used(const cli_data_opts *d);
 int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d); /* 1 consumed, 0 not, -1 bad */
 int cli_is_nmzd(const char *path);
+int cli_nmzd_version(const char *path); /* 1, 2 (float64 columns), 0: not .nmzd (C35) */
 /* like cli_load_data, through a table when columns, windows or a .nmzd file are involved */
 int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_data_opts *d, nmz_dataset **out);
 /* FILE, glob patterns and @LIST arguments -> files (malloc'd) */

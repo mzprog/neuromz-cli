@@ -422,15 +422,20 @@ int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
     return 0;
 }
 
-int cli_is_nmzd(const char *path) {
+int cli_is_nmzd(const char *path) { return cli_nmzd_version(path) > 0; }
+
+/* a .nmzd file's version (1, or 2 with float64 columns: the library's decision 215), 0 if not one */
+int cli_nmzd_version(const char *path) {
     static const unsigned char magic[8] = {0x89, 'N', 'M', 'Z', 'D', '\r', '\n', 0x1a};
-    unsigned char b[8];
+    unsigned char b[12];
     FILE *f = cli_fopen(path, "rb");
     size_t n;
     if (!f) return 0;
     n = fread(b, 1, sizeof b, f);
     fclose(f);
-    return n == sizeof b && !memcmp(b, magic, 8);
+    if (n < 8 || memcmp(b, magic, 8)) return 0;
+    if (n < 12) return 1;
+    return (int)((unsigned)b[8] | (unsigned)b[9] << 8 | (unsigned)b[10] << 16 | (unsigned)b[11] << 24);
 }
 
 int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_data_opts *d, nmz_dataset **out) {

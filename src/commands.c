@@ -397,11 +397,11 @@ out:
     return rc;
 }
 
-/* pack FILE [-o|--out OUT.nmzd] [--header|--no-header]: a CSV as .nmzd (DESIGN C12) */
+/* pack FILE [--out OUT.nmzd] [--header|--no-header] [--f64-columns SPEC|auto]: a CSV as .nmzd (DESIGN C12, C35) */
 static int cmd_pack(cli_state *st, int argc, char **argv) {
-    const char *in = NULL, *out = NULL;
+    const char *in = NULL, *out = NULL, *f64 = NULL;
     char def[1100];
-    int i, header = -1, c;
+    int i, header = -1, c, n64 = 0;
     nmz_table *t = NULL;
     nmz_table_opts to = nmz_table_defaults();
     double t0 = cli_now();
@@ -412,18 +412,20 @@ static int cmd_pack(cli_state *st, int argc, char **argv) {
         if (parse_header_opt(argv[i], &header)) continue;
         if (!strcmp(argv[i], "--out")) { /* not -o: the program's -o saves the model afterwards */
             if (!(out = cli_opt_value(argc, argv, &i))) return 1;
+        } else if (!strcmp(argv[i], "--f64-columns")) { /* these columns as float64 (.nmzd version 2, C35) */
+            if (!(f64 = cli_opt_value(argc, argv, &i))) return 1;
         } else if (!strcmp(argv[i], "--delimiter")) {
             const char *v = cli_opt_value(argc, argv, &i);
             if (!v) return 1;
             if (strlen(v) != 1 && strcmp(v, "\\t")) return fail("--delimiter is one character (or \\t), got '%s'", v);
             to.delimiter = !strcmp(v, "\\t") ? '\t' : v[0];
         } else if (cli_is_option(argv[i]) || in) {
-            return fail("usage: pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C]%s", NULL);
+            return fail("usage: %s", "pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C] [--f64-columns SPEC|auto]");
         } else {
             in = argv[i];
         }
     }
-    if (!in) return fail("usage: pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C]%s", NULL);
+    if (!in) return fail("usage: %s", "pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C] [--f64-columns SPEC|auto]");
     if (!out) {
         const char *dot = strrchr(in, '.'), *slash = strrchr(in, '/');
         size_t n = dot && (!slash || dot > slash) ? (size_t)(dot - in) : strlen(in);
@@ -431,7 +433,7 @@ static int cmd_pack(cli_state *st, int argc, char **argv) {
         out = def;
     }
     if (nmz_table_load(&t, in, &to) != NMZ_OK) return lib_fail("cannot read data");
-    if (nmz_table_save_nmzd(t, header, out) != NMZ_OK) {
+    if (nmz_table_save_nmzd_f64(t, header, f64, out) != NMZ_OK) {
         nmz_table_free(t);
         return lib_fail("pack");
     }
@@ -455,6 +457,17 @@ static int cmd_pack(cli_state *st, int argc, char **argv) {
                c + 1 < nmz_table_cols(t) ? "," : "");
     if (nmz_table_cols(t) > 12) printf(" ... %s", nmz_table_col_name(t, nmz_table_cols(t) - 1));
     printf("\n");
+    for (c = 0; c < nmz_table_cols(t); c++) n64 += nmz_table_col_f64(t, c);
+    if (n64) { /* C35 */
+        int shown = 0;
+        printf("  float64 columns (%d; .nmzd version 2, which older NeuroMZ builds refuse):", n64);
+        for (c = 0; c < nmz_table_cols(t) && shown < 12; c++)
+            if (nmz_table_col_f64(t, c)) printf("%s %s", shown++ ? "," : "", nmz_table_col_name(t, c));
+        if (n64 > 12) printf(" ...");
+        printf("\n");
+    } else if (f64 && !strcmp(f64, "auto")) {
+        printf("  float64 columns: none (every value is exact in float32): a version-1 file\n");
+    }
     cli_json_str("in", in);
     cli_json_str("out", out);
     cli_json_int("rows", nmz_table_rows(t));
@@ -464,6 +477,11 @@ static int cmd_pack(cli_state *st, int argc, char **argv) {
     cli_json_begin_arr("columns");
     for (c = 0; c < nmz_table_cols(t); c++) cli_json_str(NULL, nmz_table_col_name(t, c));
     cli_json_end_arr();
+    cli_json_begin_arr("f64_columns");
+    for (c = 0; c < nmz_table_cols(t); c++)
+        if (nmz_table_col_f64(t, c)) cli_json_str(NULL, nmz_table_col_name(t, c));
+    cli_json_end_arr();
+    cli_json_int("version", n64 ? 2 : 1);
     nmz_table_free(t);
     return 0;
 }
@@ -2342,11 +2360,15 @@ static const cmd k_cmds[] = {
      "  position directly (the text must fit the context window)."},
     {"gradcheck", cmd_gradcheck, "gradcheck (X1 ... Xn --target T... | --sample N [--data SPEC] | --text TEXT)",
      "Compare every backprop gradient with a numerical derivative (L(w+e)-L(w-e))/2e."},
-    {"pack", cmd_pack, "pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C]",
+    {"pack", cmd_pack, "pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C] [--f64-columns SPEC|auto]",
      "Convert a CSV file to .nmzd (binary float32 with the shape and column names, docs/DESIGN.md of the\n"
      "  library section 7.1): read in a fraction of the time, smaller than long decimals, and uploaded as it\n"
      "  is in remote mode. A column of labels keeps its class names. The header is decided as `train`\n"
-     "  decides it unless --header/--no-header. Default output: FILE.nmzd beside FILE.csv."},
+     "  decides it unless --header/--no-header. Default output: FILE.nmzd beside FILE.csv.\n"
+     "  --f64-columns SPEC keeps those columns as float64 (names, indices or ranges, as --inputs), and\n"
+     "  --f64-columns auto every column float32 cannot hold exactly (prices such as 2650.123): windows are\n"
+     "  then scaled from the exact values, as from the CSV. Such a file is .nmzd version 2, which NeuroMZ\n"
+     "  before 2.0.0's float64 columns (and a server without capability nmzd-f64) refuses."},
     {"save", cmd_save, "save [FILE] [--no-optimizer]",
      "Save (portable .nmz). Optimizer state is included so training can resume; --no-optimizer omits it."},
     {"load", cmd_load, "load FILE", "Load a .nmz model (format 2 or 3)."},

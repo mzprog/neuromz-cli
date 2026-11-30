@@ -240,6 +240,22 @@ uploaded as it is in remote mode (half the bytes of short decimals, a
 third of long ones). The header is decided as `train` decides it, unless
 `--header`/`--no-header`.
 
+**Prices and other exact decimals: `--f64-columns`.** float32 rounds
+2650.123 to 2650.1230469, so a window scaled from it carries that error.
+The program keeps a CSV's columns that float32 cannot hold exactly in
+double precision and scales windows from them; to keep that in the binary
+file too:
+
+```sh
+neuromz pack gold.csv --f64-columns auto            # every column float32 cannot hold exactly
+neuromz pack gold.csv --f64-columns open..close     # or these columns
+```
+
+Those columns take 8 bytes a value (`.nmzd` version 2); windows from the
+file then equal the CSV's, bit for bit. Older NeuroMZ builds refuse a
+version-2 file ("version 2"), and the program will not upload one to a
+server without the capability `nmzd-f64` (it says which server and build).
+
 ### Windows of a series
 
 A forecaster on candles reads windows of the last N rows. Instead of
@@ -624,7 +640,7 @@ doubles `%.17g`; NaN is `null`):
 | `test` | `samples`, `loss`, `accuracy`, `perplexity`?, `heads`? (`kind`, `first`, `count`, `weight`, `loss`, `accuracy`), `confusion`?, `out`? |
 | `predict` | `outputs` (one sample); with `--data`: `rows`, `out` |
 | `show importance` | `samples`, `repeats`, `base_loss`, `scale_ratio`, `groups` (`rank`, `name`, `inputs`, `delta`, `ci95`, `weight_rms`, `verdict`, `no_effect`, `repeats`?, `targets`?), `seeds`?, `target_base`? |
-| `pack` | `in`, `out`, `rows`, `cols`, `bytes_in`, `bytes_out`, `columns` |
+| `pack` | `in`, `out`, `rows`, `cols`, `bytes_in`, `bytes_out`, `columns`, `f64_columns`, `version` |
 | `release` | `freed_mb`, `held_mb`, `context_released` |
 | any other | `output` and `messages` |
 
