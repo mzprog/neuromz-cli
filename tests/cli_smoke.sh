@@ -153,7 +153,7 @@ check 0 "" sh -c "[ \$(wc -l <'$T/wts.csv') -eq 82 ] && head -1 '$T/wts.csv' | g
 check 1 "for .show weights." "$B" -m "$T/wide.nmz" show --csv "$T/x.csv"
 printf '0.5 0.25\n0.1,0.9\n\n0.3 0.3\n' >"$T/rows.txt"
 check 0 "" sh -c "[ \$('$B' -m '$T/st.nmz' predict --rows '$T/rows.txt' | grep -c '^output:') -eq 3 ]"
-"$B" -m "$T/st.nmz" predict 0.1 0.9 >"$T/one.txt"
+"$B" -m "$T/st.nmz" predict 0.1 0.9 | sed -n 1p >"$T/one.txt"   # through sed as the other side: Git Bash's sed drops the CR of CRLF lines
 check 0 "" sh -c "'$B' -m '$T/st.nmz' predict --rows '$T/rows.txt' | sed -n 2p | cmp - '$T/one.txt'"   # as one predict
 check 1 "rows.bad:1: expected 2 numbers" sh -c "printf '1 2 3\n' >'$T/rows.bad' && '$B' -m '$T/st.nmz' predict --rows '$T/rows.bad'"
 check 0 "in this order for epoch 1, then in a new order every epoch" "$B" -m "$T/st.nmz" train "$T/m1.csv" "$T/m2.csv" \
@@ -598,7 +598,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "" cmp "$T/l_end" "$T/r_end"   # the same words and numbers locally and on the server
     # predict --rows: in requests the server's max_frame takes, the same lines as locally (C23)
     "$B" --profile srv -m sm-st save "$T/smst2.nmz" >/dev/null 2>&1
-    "$B" --profile local -m "$T/smst2.nmz" predict --rows "$T/rows.txt" >"$T/lr.txt"
+    "$B" --profile local -m "$T/smst2.nmz" predict --rows "$T/rows.txt" | grep -v '^Using model' >"$T/lr.txt"   # both sides through grep (CRLF on Windows)
     check 0 "" sh -c "'$B' --quiet --profile srv -m sm-st predict --rows '$T/rows.txt' | grep -v '^Using model' | cmp - '$T/lr.txt'"
     printf 'predict 0.5 0.25\npredict 0.5 0.25\n' >"$T/rs2"
     check 0 "" sh -c "[ \$(NEUROMZ_CLIENT_CONFIG='$T/client2.conf' '$B' -m sm-st < '$T/rs2' | grep -c 'computed on') -eq 1 ]"   # once a session
