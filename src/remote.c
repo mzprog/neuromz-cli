@@ -49,6 +49,10 @@
 /* client.conf's cpu_kernels (top level, or the chosen profile's), "" = not set (C30) */
 static char g_conf_kernels[16];
 const char *cli_conf_cpu_kernels(void) { return g_conf_kernels; }
+/* client.conf's gpu_driver and cudnn_path, the same way (C34) */
+static char g_conf_gpu_driver[16], g_conf_cudnn_path[1024];
+const char *cli_conf_gpu_driver(void) { return g_conf_gpu_driver; }
+const char *cli_conf_cudnn_path(void) { return g_conf_cudnn_path; }
 
 static void config_path(char *out, size_t n) {
     /* UTF-8 (on Windows getenv gives the ANSI code page's bytes: a folder named in Arabic was not found) */
@@ -115,12 +119,19 @@ static int read_profile(const char *want, cli_remote *r, int *is_local) {
             if (pass == 0) {
                 if (!section[0] && !strcmp(k, "default")) snprintf(def, sizeof def, "%s", v);
                 if (!section[0] && !strcmp(k, "cpu_kernels")) snprintf(g_conf_kernels, sizeof g_conf_kernels, "%s", v);
+                if (!section[0] && !strcmp(k, "gpu_driver")) snprintf(g_conf_gpu_driver, sizeof g_conf_gpu_driver, "%s", v);
+                if (!section[0] && !strcmp(k, "cudnn_path")) snprintf(g_conf_cudnn_path, sizeof g_conf_cudnn_path, "%s", v);
                 continue;
             }
             if (strcmp(section, chosen)) continue;
             found = 1;
             if (!strcmp(k, "cpu_kernels")) { /* this profile's (C30): wins over the top-level one */
                 snprintf(g_conf_kernels, sizeof g_conf_kernels, "%s", v);
+                continue;
+            }
+            if (!strcmp(k, "gpu_driver") || !strcmp(k, "cudnn_path")) { /* the same (C34) */
+                if (k[0] == 'g') snprintf(g_conf_gpu_driver, sizeof g_conf_gpu_driver, "%s", v);
+                else snprintf(g_conf_cudnn_path, sizeof g_conf_cudnn_path, "%s", v);
                 continue;
             }
             if (!strcmp(k, "mode")) {
@@ -919,8 +930,21 @@ static int fetch(cli_state *st) {
 
 /* ------------------------------------------------------------ commands */
 
+static void gpu_driver_arg(cli_state *st, nmzp_mw *w) {
+    static int noted;
+    if (st->remote.gpu_driver[0]) { /* --gpu-driver / gpu_driver (C34): a server with gpu-driver takes it */
+        nmzp_client *c = remote_client(st);
+        if (c && nmzp_client_has(c, "gpu-driver")) nmzp_mw_kstr(w, "gpu_driver", st->remote.gpu_driver);
+        else if (!noted++)
+            fprintf(stderr, "note: %s runs %s, which has no gpu_driver choice (no capability gpu-driver): it computes "
+                            "with its own\n",
+                    cli_remote_where(st), cli_server_build(st));
+    }
+}
+
 static void device_arg(cli_state *st, nmzp_mw *w) {
     if (st->device_set) nmzp_mw_kstr(w, "device", st->device);
+    gpu_driver_arg(st, w);
 }
 
 static int r_new(cli_state *st, int argc, char **argv) {
@@ -1234,6 +1258,7 @@ static const char *const k_known_caps[] = {
     "retention",      "persistent-jobs",  "batches",      "datasets-nmzd",   "data-columns",      "data-windows",
     "train-datasets", "predict-jobs",     "importance-jobs", "gpu-release",  "jobs-delete",       "job-preparing",
     "upload-resume",  "importance-outputs", "data-windows-2", "train-curriculum", "model-queue",   "build-id",
+    "gpu-driver",
     NULL};
 
 int cli_server_lacks(cli_state *st, char *out, size_t n) {
@@ -1527,6 +1552,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
     if (st->remote.save[0]) nmzp_mw_kstr(&r.w, "save", st->remote.save);
     if (limit > 0) nmzp_mw_kint(&r.w, "limit", limit);
     if (header >= 0) nmzp_mw_kbool(&r.w, "header", header);
+    gpu_driver_arg(st, &r.w); /* C34 */
     job_extras(st, &r.w);
     if (remote_call(st, &r, &rp) != 0) {
         rc = server_error(st, &rp);
@@ -2250,6 +2276,20 @@ static int show_device_remote(cli_state *st) {
                     cli_json_int("gpu_thread_states", ns);
                     cli_json_num("gpu_held_mb", used);
                 }
+            }
+            if (nmzp_get_str(x, "gpu_driver")) { /* the server's GPU driver and cuDNN (its S48; C34) */
+                const char *dn = nmzp_get_str(x, "cudnn");
+                long long calls = 0;
+                nmzp_get_int(x, "cudnn_convs", &calls);
+                if (dn)
+                    printf("         GPU driver: %s by default (cuDNN %s there, %lld convolution calls so far; "
+                           "--gpu-driver chooses per command)\n",
+                           nmzp_get_str(x, "gpu_driver"), dn, calls);
+                else
+                    printf("         GPU driver: %s by default (cuDNN not available there: %s)\n",
+                           nmzp_get_str(x, "gpu_driver"), nmzp_get_str(x, "cudnn_reason") ? nmzp_get_str(x, "cudnn_reason") : "?");
+                cli_json_str("server_gpu_driver", nmzp_get_str(x, "gpu_driver"));
+                cli_json_str("server_cudnn", dn);
             }
         } else {
             const char *ck = nmzp_get_str(x, "cpu_kernels");

@@ -99,6 +99,21 @@ int cli_show_device(cli_state *st) {
         cli_json_str("cpu_kernels", fast ? "fast" : "reference");
         cli_json_str("cpu_isa", fast ? nmz_cpu_fast_isa() : "reference");
     }
+    { /* the GPU driver (C34; the library's decision 210), where there is a GPU */
+        nmz_device_info gi;
+        memset(&gi, 0, sizeof gi);
+        if (nmz_backend_query("cuda", &gi) == NMZ_OK) {
+            int dnn = nmz_gpu_driver_get() == NMZ_GPU_CUDNN;
+            if (gi.cudnn[0])
+                printf("GPU driver: %s (cuDNN %s %s)\n", dnn ? "cudnn" : "native", gi.cudnn,
+                       dnn ? "computes the convolutions" : "is installed: --gpu-driver cudnn uses it for the convolutions");
+            else
+                printf("GPU driver: %s%s (cuDNN: %s)\n", dnn ? "cudnn" : "native",
+                       dnn ? ", but cuDNN is not available, so the native code runs" : "", gi.cudnn_reason);
+            cli_json_str("gpu_driver", dnn ? "cudnn" : "native");
+            cli_json_str("cudnn", gi.cudnn[0] ? gi.cudnn : NULL);
+        }
+    }
     printf("Devices:\n");
     backend_line("cpu");
     backend_line("cuda");

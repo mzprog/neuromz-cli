@@ -470,6 +470,8 @@ check 0 "Devices:" "$B" show device
 check 0 "cpu    ready" "$B" --device cpu show device
 check 0 "\[yours\]" "$B" --device=cpu show device
 check 2 "takes auto, cpu or cuda" "$B" --device tpu show device
+check 2 "gpu_driver is native or cudnn" "$B" --gpu-driver tpu show device   # C34
+check 0 "Devices:" "$B" --gpu-driver cudnn show device   # with or without a GPU and cuDNN
 check 2 "needs auto, cpu or cuda" "$B" --device
 check 2 "takes auto, cpu or cuda" "$B" new 2 4 1 --device gpu
 check 0 "device  " "$B" new 2 4 1

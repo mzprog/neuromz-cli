@@ -40,6 +40,7 @@ typedef struct cli_remote {
     int shown_where;     /* the "(computed on ...)" line was printed in this session (C22) */
     int quiet;           /* --quiet: no provenance lines (C22) */
     char server_build[96]; /* "neuromz-server 2.0.0-dev, build SHA DATE", asked once when a note names it (C32) */
+    char gpu_driver[16];   /* --gpu-driver or the profile's gpu_driver: sent with every request that computes (C34) */
 } cli_remote;
 
 typedef struct cli_state {
@@ -114,6 +115,8 @@ const char *cli_build_id(void); /* this program's build: "SHA DATE" (C32) */
 const char *cli_server_build(cli_state *st);
 int cli_server_lacks(cli_state *st, char *out, size_t n);
 const char *cli_conf_cpu_kernels(void);
+const char *cli_conf_gpu_driver(void); /* client.conf's gpu_driver, "" = not set (C34) */
+const char *cli_conf_cudnn_path(void); /* client.conf's cudnn_path, "" = not set */
 void cli_print_outputs(const float *y, int n_out, int n_cls, const char *const *cls, int ce);
 int cli_read_rows(const char *path, int n_in, float **out, int *n_rows);
 void cli_stderr_line(const char *line);

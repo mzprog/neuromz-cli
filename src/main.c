@@ -55,7 +55,7 @@ int main(int argc, char **argv) {
     char **rest;
     const char *profile = NULL, *host = NULL, *token = NULL, *user = NULL, *project = NULL, *keep_alive = NULL;
     int n_rest = 0, i, rc, quiet = 0;
-    const char *kernels = NULL;
+    const char *kernels = NULL, *gpu_driver = NULL;
     memset(&st, 0, sizeof st);
     cli_timing_init(); /* NEUROMZ_TIMING=1 (C19) */
     cli_timing("main");
@@ -107,6 +107,13 @@ int main(int argc, char **argv) {
                 free(rest);
                 return 2;
             }
+        } else if ((!strcmp(a, "--gpu-driver") || !strncmp(a, "--gpu-driver=", 13)) && n_rest == 0) { /* C34 */
+            gpu_driver = a[12] == '=' ? a + 13 : i + 1 < argc ? argv[++i] : NULL;
+            if (!gpu_driver) {
+                fprintf(stderr, "error: --gpu-driver needs native or cudnn\n");
+                free(rest);
+                return 2;
+            }
         } else if ((!strcmp(a, "--device") || !strncmp(a, "--device=", 9)) &&
                    !(n_rest > 0 && !strcmp(rest[0], "set"))) { /* `set --device D` reports the device itself */
             const char *d = a[8] == '=' ? a + 9 : i + 1 < argc ? argv[++i] : NULL;
@@ -150,6 +157,21 @@ int main(int argc, char **argv) {
             return 2;
         }
         nmz_cpu_kernels_set(k);
+    }
+    { /* the GPU driver (C34, the library's decision 210): --gpu-driver, else client.conf's gpu_driver, else the
+       * library's native; locally for this process, remotely sent with every request that computes */
+        const char *want = gpu_driver ? gpu_driver : cli_conf_gpu_driver()[0] ? cli_conf_gpu_driver() : NULL;
+        nmz_gpu_driver d = NMZ_GPU_NATIVE;
+        if (want && nmz_gpu_driver_parse(want, &d) != NMZ_OK) {
+            fprintf(stderr, "error: %s%s\n", gpu_driver ? "--gpu-driver: " : "client.conf: ", nmz_last_error());
+            free(rest);
+            return 2;
+        }
+        if (want) {
+            nmz_gpu_driver_set(d);
+            snprintf(st.remote.gpu_driver, sizeof st.remote.gpu_driver, "%s", want);
+        }
+        if (cli_conf_cudnn_path()[0]) nmz_cudnn_path_set(cli_conf_cudnn_path());
     }
     if (st.remote.active && st.interactive == 0 && n_rest == 0 && cli_stdin_is_tty())
         printf("Remote mode: %s\n", cli_remote_where(&st));
