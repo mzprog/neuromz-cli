@@ -2194,6 +2194,8 @@ again:
         if (!continuation && prime) fputs(prime, stdout);
         fflush(stdout);
         memset(&rp, 0, sizeof rp);
+        memset(&e, 0, sizeof e); /* no client: e is what rp.e reports below (as remote_call) */
+        if (!c) snprintf(e.message, sizeof e.message, "out of memory");
         rc2 = c ? nmzp_call_download(c, &r.b, &head, r_piece, NULL, &e) : -1;
         nmzp_buf_free(&r.b);
         nmzp_val_free(head);
