@@ -438,7 +438,8 @@ check 0 '"cached_tokens": [1-9]' tail -1 "$T/sh_json"            # the second ge
 # GPT-2 (when NEUROMZ_GPT2 names gpt2.nmz): greedy continuations equal PyTorch's (tests/gpt2_greedy.tsv)
 if [ -n "${NEUROMZ_GPT2:-}" ] && [ -f "$NEUROMZ_GPT2" ]; then
     while IFS="$(printf '\t')" read -r prompt want; do
-        got=$("$B" -m "$NEUROMZ_GPT2" generate --prime "$prompt" --length 40 --top-k 1 --continuation 2>/dev/null | tr '\n' '~')
+        got=$("$B" -m "$NEUROMZ_GPT2" generate --prime "$prompt" --length 40 --top-k 1 --continuation 2>/dev/null |
+            tr -d '\r' | tr '\n' '~')   # CRLF lines on Windows: the text's own newlines become \r\n there
         check 0 "" test "$got" = "$(printf '%s~' "$want")"
     done <tests/gpt2_greedy.tsv
 else
