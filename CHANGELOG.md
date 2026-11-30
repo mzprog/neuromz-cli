@@ -27,6 +27,10 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 - **Held jobs** (C33): a batch's job past the server's queue limits shows
   as `held` with its reason in `jobs list|show`, batch lines and
   `--detach`.
+- **`--gpu-driver native|cudnn`** (C34): cuDNN for the convolutions, locally
+  (`gpu_driver`, `cudnn_path` in client.conf) and on a server with
+  `gpu-driver`; `show device` says which driver runs and whether cuDNN is
+  installed, here and on the server. `--cpu-kernels` is in `--help` too.
 - Smoke test: `predict --rows` compared through the same filter on both
   sides (Git Bash's sed and grep drop the CR of Windows' CRLF).
 

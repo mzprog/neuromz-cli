@@ -406,6 +406,22 @@ bit what earlier versions computed; `trace`, `step`, `gradcheck` and
 (on a CPU with hyper-threads, the number of physical cores is usually
 fastest); a server's `[compute] cpu_threads`.
 
+### GPU speed: the cuDNN driver
+
+On an NVIDIA GPU the program runs the library's own kernels with cuBLAS
+(`native`). `--gpu-driver cudnn` (or `gpu_driver = cudnn` in client.conf, at
+the top or in a profile) computes the convolutions with NVIDIA's cuDNN 9:
+2–4× faster on large convolutions (a VGG-sized layer: 13.5 → 4.0 ms a step
+on a GTX 1660 Ti), a little slower on tiny ones (a batch of 1, small planes:
+~0.1 ms a step), and with less memory; nets without convolutions are the
+same with either (library decision 210 has the measured guide). cuDNN is
+loaded only when asked: `cudnn_path = DIR` in client.conf (or
+`NMZ_CUDNN_PATH`) names its directory if it is not on the search path;
+without it `cudnn` runs the native code. `show device` says which driver
+runs and whether cuDNN is there. Remotely `--gpu-driver` is sent with every
+command that computes (a server with the capability `gpu-driver`), and
+`show device` gives the server's default.
+
 ## 6. Test, predict, generate, save
 
 ```sh

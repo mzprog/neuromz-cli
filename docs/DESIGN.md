@@ -419,3 +419,15 @@ C33. **Held jobs are shown as such** (the server's S46, PROTOCOL P74). A
     queue", `--detach` says "is held on SERVER ... (for room in the queue
     ...)" (and `--json` `state`), and a followed job prints "held ..." and
     then "queued: it has its place in the queue now".
+
+C34. **The GPU driver, like the CPU kernels** (the library's decision 210;
+    the server's S48). `--gpu-driver native|cudnn` (before the command) or
+    `gpu_driver = ...` in client.conf (top level or a profile; the flag
+    wins), with `cudnn_path = DIR` naming cuDNN's directory. Locally it is
+    process-wide (`nmz_gpu_driver_set`); remotely it goes with every request
+    that computes and every job (`gpu_driver`, PROTOCOL P75) when the server
+    has `gpu-driver` — an older server gets a note once, naming its build.
+    `show device` prints the driver and whether cuDNN is installed (its
+    version, or the reason: where it was looked for), and for a server its
+    default driver, cuDNN and the convolution calls cuDNN computed there; in
+    `--json` `gpu_driver`, `cudnn`, `server_gpu_driver`, `server_cudnn`.
