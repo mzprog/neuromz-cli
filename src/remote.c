@@ -1346,7 +1346,7 @@ static const char *const k_known_caps[] = {
     "retention",      "persistent-jobs",  "batches",      "datasets-nmzd",   "data-columns",      "data-windows",
     "train-datasets", "predict-jobs",     "importance-jobs", "gpu-release",  "jobs-delete",       "job-preparing",
     "upload-resume",  "importance-outputs", "data-windows-2", "train-curriculum", "model-queue",   "build-id",
-    "gpu-driver",     "nmzd-f64",       "upload-zstd",    "generate-2",      "generate-stream",
+    "gpu-driver",     "nmzd-f64",       "upload-zstd",    "generate-2",      "generate-stream",   "model-cache",
     NULL};
 
 int cli_server_lacks(cli_state *st, char *out, size_t n) {
@@ -2072,6 +2072,18 @@ static int r_piece(void *user, const void *p, size_t n) {
     return 0;
 }
 
+/* where the server's net came from (its model cache, S55; C38): "" from an older server */
+static void model_source(const nmzp_val *v, char *out, size_t n) {
+    const char *mc = nmzp_get_str(v, "model_cache");
+    double s = 0;
+    out[0] = '\0';
+    if (!mc) return;
+    nmzp_get_num(v, "load_s", &s);
+    if (!strcmp(mc, "hit")) snprintf(out, n, "; the model was in the server's memory");
+    else snprintf(out, n, "; the model was read from its file in %.1f s", s);
+    cli_timing("model: %s (%.3f s)", !strcmp(mc, "hit") ? "from the server's model cache" : "read from its file", s);
+}
+
 static int r_generate(cli_state *st, int argc, char **argv) {
     static const struct {
         const char *flag, *key;
@@ -2084,7 +2096,7 @@ static int r_generate(cli_state *st, int argc, char **argv) {
     req r;
     reply rp;
     int i, k, continuation = 0, n_stops = 0, count = 0, newer = 0, stream;
-    char *stops[16], *prime_buf = NULL;
+    char *stops[16], *prime_buf = NULL, how[96] = "";
     const char *prime = NULL;
     if (!need_model(st)) return 1;
     for (i = 1; i < argc; i++) { /* first: what the request needs from the server */
@@ -2198,6 +2210,7 @@ again:
         if (!c) snprintf(e.message, sizeof e.message, "out of memory");
         rc2 = c ? nmzp_call_download(c, &r.b, &head, r_piece, NULL, &e) : -1;
         nmzp_buf_free(&r.b);
+        model_source(head, how, sizeof how);
         nmzp_val_free(head);
         if (rc2 == 1 && strstr(e.message, "not a model of items")) { /* an items model: the answer whole */
             stream = 0;
@@ -2211,7 +2224,7 @@ again:
             k = server_error(st, &rp);
             goto done_rc;
         }
-        if (!st->remote.quiet) printf("(generated on %s)\n", cli_remote_where(st));
+        if (!st->remote.quiet) printf("(generated on %s%s)\n", cli_remote_where(st), how);
         k = 0;
         goto done_rc;
     }
@@ -2241,7 +2254,8 @@ again:
                 printf("%s\n", strlen(t) >= skip ? t + skip : t);
             }
         }
-        printf("(generated on %s)\n", cli_remote_where(st));
+        model_source(rp.v, how, sizeof how);
+        printf("(generated on %s%s)\n", cli_remote_where(st), how);
     }
     reply_free(&rp);
     k = 0;

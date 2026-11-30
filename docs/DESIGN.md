@@ -490,3 +490,15 @@ C37. **Generation for a demo** (the library's decision 216; PROTOCOL P78).
     second generate, the server's streamed text equal to the program's),
     and with `NEUROMZ_GPT2=gpt2.nmz` five greedy continuations of GPT-2
     against PyTorch's (`tests/gpt2_greedy.tsv`).
+
+C38. **The server's model cache, shown** (PROTOCOL P79, the server's S55).
+    `show server` prints the server's `model_cache` map on one line after
+    its limits: the models held (and in use), their MiB of the bound, the
+    idle release, hits and misses — or that it is off (`model_cache_mb =
+    0`). A remote `generate` adds to its last line where the server's
+    model came from: "the model was in the server's memory", or "the model
+    was read from its file in N s" (a slow first answer is the file, not
+    the model); `NEUROMZ_TIMING=1` prints it as a timing line too. Nothing
+    is sent: the cache is the server's, and an older server's answers have
+    no such fields, so the lines stay as they were. `model-cache` joins the
+    capabilities the program knows (an older server is said to lack it).

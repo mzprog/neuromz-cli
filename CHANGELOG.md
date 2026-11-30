@@ -12,6 +12,13 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### The model cache — 2026-11-30
+
+- **The server's model cache, shown** (C38, PROTOCOL P79): `show server`
+  prints the models the server keeps loaded (count, MiB of its bound,
+  hits); a remote `generate` says whether the model was in the server's
+  memory or read from its file (and how long that took).
+
 ### The Windows check of the 2.0.0 items — 2026-11-30
 
 - **MSVC builds again** (C37): a streamed `generate` reported an

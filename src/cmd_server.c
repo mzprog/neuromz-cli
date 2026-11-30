@@ -868,6 +868,27 @@ static int show_server(cli_state *st) {
         long long v;
         if (nmzp_int(lim->items[i], &v)) printf("  %-24s %lld\n", lim->items[i]->key, v);
     }
+    { /* the models it keeps loaded for inference (its S55; C38) */
+        const nmzp_val *mc = nmzp_get(rp.v, "model_cache");
+        if (mc && mc->type == NMZP_MAP) {
+            long long cap = int_or(mc, "limit_mb", 0), n = int_or(mc, "models", 0), idle = int_or(mc, "idle_minutes", 0);
+            double mb = 0;
+            nmzp_get_num(mc, "mb", &mb);
+            if (cap <= 0)
+                printf("Model cache: off (model_cache_mb = 0: every request reads its model file)\n");
+            else {
+                char idle_s[64];
+                if (idle > 0) snprintf(idle_s, sizeof idle_s, "freed after %lld unused minutes", idle);
+                else snprintf(idle_s, sizeof idle_s, "no idle release");
+                printf("Model cache: %lld model%s held (%lld in use), %.1f MiB of %lld MiB, %s; %lld hit%s, %lld miss%s\n",
+                       n, n == 1 ? "" : "s", int_or(mc, "in_use", 0), mb, cap, idle_s, int_or(mc, "hits", 0),
+                       int_or(mc, "hits", 0) == 1 ? "" : "s", int_or(mc, "misses", 0),
+                       int_or(mc, "misses", 0) == 1 ? "" : "es");
+            }
+            cli_json_int("model_cache_models", n);
+            cli_json_num("model_cache_mb", mb);
+        }
+    }
     au = nmzp_get(rp.v, "authentication");
     if (au) {
         const nmzp_val *m = nmzp_get(au, "methods");

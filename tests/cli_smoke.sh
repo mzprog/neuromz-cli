@@ -754,6 +754,10 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     "$B" -m "$T/b.nmz" $G --continuation 2>/dev/null | tr -d '\r' >"$T/lgen"
     check 0 "" cmp "$T/rgen" "$T/lgen"          # the server's text is the program's (the same kernels, the same seed)
     check 0 "generated on" "$B" --profile srv -m b generate --length 5 --prime User: --end
+    # the server's model cache (C38, its S55): the model stayed loaded; show server counts it
+    check 0 "the model was in the server's memory" "$B" --profile srv -m b generate --length 5 --prime User: --end
+    check 0 "Model cache: [1-9][0-9]* model.* held (0 in use), [0-9.]* MiB of [0-9]* MiB, .* [1-9][0-9]* hit" \
+        "$B" --profile srv show server
     check 0 "TRACE computed on server" "$B" --profile srv -m sm-names trace --text "Anna"
     check 1 "runs locally only" "$B" --profile srv -m sm-xor step 1 1 --target 0
     check 1 "runs locally only" "$B" --profile srv chat --say "Hi"

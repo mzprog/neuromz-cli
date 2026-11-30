@@ -144,7 +144,7 @@ neuromz --profile work token create ci --scope read   # an API token for scripts
 
 | command | what it does |
 |---|---|
-| `show server` | the server's limits, authentication, the settings that apply to you, capabilities |
+| `show server` | the server's limits, its model cache, authentication, the settings that apply to you, capabilities |
 | `show progress-status` | one line per batch and job: id, state, done/total batches |
 | `jobs list [--state S] [--batch B] [--all-projects] [--limit N]` | the queue, newest first, read page by page |
 | `jobs show ID` / `jobs cancel ID` / `jobs retry ID` | one job; retry runs a failed, cancelled or interrupted job again |
@@ -477,6 +477,17 @@ command:
 ```sh
 printf 'load gpt2.nmz\ngenerate --prime-file turn1.txt --length 60\n' | neuromz --marker '<<done>>'
 ```
+
+On a server, a model stays loaded between requests (the server's model
+cache): the first `generate` of GPT-2 reads its file (about 5 s), the next
+ones start at once. The last line says which:
+
+```text
+(generated on server 192.168.100.26:6769 (profile gpu), ...; the model was in the server's memory)
+```
+
+`show server` prints the cache (`Model cache: 1 model held (0 in use),
+482.6 MiB of 2048 MiB, freed after 30 unused minutes; 14 hits, 1 miss`).
 
 **Every row of a file**:
 
