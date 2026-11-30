@@ -1286,7 +1286,7 @@ const char *cli_server_build(cli_state *st) {
         const char *b = NULL;
         begin(&r, "server.capabilities");
         if (remote_call(st, &r, &rp) == 0) b = nmzp_get_str(rp.v, "build");
-        snprintf(rm->server_build, sizeof rm->server_build, "%s %s, %s%s", c->server[0] ? c->server : "neuromz-server",
+        snprintf(rm->server_build, sizeof rm->server_build, "%s %s, %s%.48s", c->server[0] ? c->server : "neuromz-server",
                  c->server_version, b ? "build " : "build not reported (older than build ids)", b ? b : "");
         reply_free(&rp);
     }

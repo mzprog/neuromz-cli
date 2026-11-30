@@ -39,7 +39,8 @@ typedef struct cli_remote {
     char queue_batch[32]; /* --queue-batch B: the job joins batch B (C20) */
     int shown_where;     /* the "(computed on ...)" line was printed in this session (C22) */
     int quiet;           /* --quiet: no provenance lines (C22) */
-    char server_build[96]; /* "neuromz-server 2.0.0-dev, build SHA DATE", asked once when a note names it (C32) */
+    char server_build[192]; /* "neuromz-server 2.0.0-dev, build SHA DATE", asked once when a note names it (C32); room for
+                             * the protocol's longest server name and version and a 48-byte build */
     char gpu_driver[16];   /* --gpu-driver or the profile's gpu_driver: sent with every request that computes (C34) */
 } cli_remote;
 

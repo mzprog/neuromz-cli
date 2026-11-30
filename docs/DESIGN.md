@@ -398,7 +398,8 @@ C32. **A build id in every version line; an older server is named and
     what it lacks is listed.** `neuromz --version` prints the program's,
     the library's and the protocol library's builds ("SHA DATE": the git
     short SHA, `-dirty` for a modified tree, the build date; stamped at
-    every build by `cmake/build_id.cmake`). `show server` gives the
+    every build by `cmake/build_id.cmake`; `unknown` for a tree that is not
+    the top of its own checkout). `show server` gives the
     server's and its library's build (PROTOCOL P73; "build not reported:
     older than build ids" for an older server) and, when the server lacks
     capabilities this program uses (a fixed list, leaving out the ones a
