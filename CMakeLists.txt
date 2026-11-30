@@ -118,10 +118,20 @@ endif()
 # ----------------------------------------------------------------- the CLI
 add_executable(neuromz_cli
     src/main.c src/commands.c src/cmd_new.c src/cmd_seq.c src/cmd_chat.c src/device.c src/remote.c src/cmd_server.c src/util.c src/line.c src/platform.c src/json.c
-    src/print.c src/print_conv.c src/print_seq.c src/print_attn.c)
+    src/print.c src/print_conv.c src/print_seq.c src/print_attn.c src/build.c)
 set_target_properties(neuromz_cli PROPERTIES OUTPUT_NAME neuromz C_STANDARD 11 C_STANDARD_REQUIRED ON
                                              C_EXTENSIONS OFF)
 target_link_libraries(neuromz_cli PRIVATE neuromz::neuromz nmzp::nmzp cli_flags)
+# The build id (cli_build_id): the source's git short SHA and the build date, written at every build into a
+# generated header (rewritten only when it changes); "unknown" without git.
+find_package(Git QUIET)
+set(NMZC_BUILD_ID_H ${CMAKE_CURRENT_BINARY_DIR}/generated/nmzc_build_id.h)
+add_custom_target(nmzc_build_id
+  COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DOUT=${NMZC_BUILD_ID_H} -DPREFIX=NMZC "-DGIT=${GIT_EXECUTABLE}"
+          -P ${PROJECT_SOURCE_DIR}/cmake/build_id.cmake
+  BYPRODUCTS ${NMZC_BUILD_ID_H} VERBATIM)
+add_dependencies(neuromz_cli nmzc_build_id)
+target_include_directories(neuromz_cli PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 # the program's version (`neuromz --version` adds the library's and the protocol's)
 target_compile_definitions(neuromz_cli PRIVATE NMZ_CLI_VERSION="${NMZ_CLI_VERSION_STRING}")
 if(WIN32)
@@ -139,7 +149,7 @@ add_test(NAME build COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} "$<$<BO
 set_tests_properties(build PROPERTIES FIXTURES_SETUP built)
 add_test(NAME version COMMAND neuromz_cli --version)
 set_tests_properties(version PROPERTIES FIXTURES_REQUIRED built PASS_REGULAR_EXPRESSION
-                     "^neuromz-cli 2\\.[0-9]+\\.[0-9]+[^ ]* \\(library 2\\.[^ ]+, protocol 1\\.[^ ]+\\)")
+                     "^neuromz-cli 2\\.[0-9]+\\.[0-9]+[^ ]* \\(build [^ ]+ [0-9-]+; library 2\\.[^ ]+, build [^;]+; protocol 1\\.[^ ]+, build [^)]+\\)")
 if(NMZ_SH)
   add_test(NAME cli_smoke COMMAND ${NMZ_SH} tests/cli_smoke.sh $<TARGET_FILE:neuromz_cli>
            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})

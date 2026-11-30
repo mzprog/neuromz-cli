@@ -598,9 +598,14 @@ static int has_cap(cli_state *st, const char *cap, const char *what) {
     nmzp_error e;
     if (c && !c->connected && nmzp_client_connect(c, &e) != 0)
         return fprintf(stderr, "error: %s: %s\n", cli_remote_where(st), e.message), 0;
-    if (c && !nmzp_client_has(c, cap))
-        return fprintf(stderr, "error: %s cannot do %s: it has no capability %s (an older neuromz-server; update the "
-                               "server)\n", cli_remote_where(st), what, cap), 0;
+    if (c && !nmzp_client_has(c, cap)) {
+        char lacks[600];
+        cli_server_lacks(st, lacks, sizeof lacks);
+        fprintf(stderr, "error: %s cannot do %s: it has no capability %s. It runs %s, older than this program, and "
+                        "lacks: %s (update the server)\n",
+                cli_remote_where(st), what, cap, cli_server_build(st), lacks);
+        return 0;
+    }
     return 1;
 }
 
@@ -642,13 +647,21 @@ static int c_jobs(cli_state *st, int argc, char **argv) {
     return cli_fail(JOBS_USAGE " (got '%s')", sub);
 }
 
+/* ", N held for room in the queue" when a batch has jobs past the queue's limits (S46) */
+static const char *held_words(const nmzp_val *b, char *buf, size_t n) {
+    long long h = int_or(nmzp_get(b, "counts"), "held", 0);
+    buf[0] = '\0';
+    if (h > 0) snprintf(buf, n, ", %lld held for room in the queue", h);
+    return buf;
+}
+
 static void batch_line(const nmzp_val *b) {
     long long done = int_or(b, "done", 0), total = int_or(b, "total", 0);
-    char when[32];
+    char when[32], held[64];
     fmt_time(int_or(b, "created", 0), when, sizeof when);
-    printf("  %-8s %-11s jobs %lld/%lld finished, %lld/%lld%s mini-batches  %s  %s%s%s\n", str_or(b, "id", "?"),
-           str_or(b, "state", "?"), int_or(b, "jobs_finished", 0), int_or(b, "jobs", 0), done, total,
-           int_or(b, "total_unknown", 0) ? "+" : "", str_or(b, "owner", "?"), when,
+    printf("  %-8s %-11s jobs %lld/%lld finished%s, %lld/%lld%s mini-batches  %s  %s%s%s\n", str_or(b, "id", "?"),
+           str_or(b, "state", "?"), int_or(b, "jobs_finished", 0), int_or(b, "jobs", 0), held_words(b, held, sizeof held),
+           done, total, int_or(b, "total_unknown", 0) ? "+" : "", str_or(b, "owner", "?"), when,
            nmzp_get_str(b, "label") ? "  " : "", str_or(b, "label", ""));
 }
 
@@ -719,9 +732,11 @@ static int progress_status(cli_state *st, int argc, char **argv) {
     for (i = 0; it && i < it->n; i++) {
         const nmzp_val *b = it->items[i];
         long long done = int_or(b, "done", 0), total = int_or(b, "total", 0);
-        printf("  batch %-6s %-11s jobs %lld/%lld finished, %lld/%lld%s mini-batches%s%s\n", str_or(b, "id", "?"),
-               str_or(b, "state", "?"), int_or(b, "jobs_finished", 0), int_or(b, "jobs", 0), done, total,
-               int_or(b, "total_unknown", 0) ? "+" : "", nmzp_get_str(b, "label") ? "  " : "", str_or(b, "label", ""));
+        char held[64];
+        printf("  batch %-6s %-11s jobs %lld/%lld finished%s, %lld/%lld%s mini-batches%s%s\n", str_or(b, "id", "?"),
+               str_or(b, "state", "?"), int_or(b, "jobs_finished", 0), int_or(b, "jobs", 0),
+               held_words(b, held, sizeof held), done, total, int_or(b, "total_unknown", 0) ? "+" : "",
+               nmzp_get_str(b, "label") ? "  " : "", str_or(b, "label", ""));
     }
     reply_free(&rp);
     return list_jobs(st, NULL, NULL, 0, limit > 0 ? limit : 20, "Jobs");
@@ -822,10 +837,18 @@ static int show_server(cli_state *st) {
     size_t i;
     begin(&r, "server.info");
     if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
-    printf("%c%s: %s %s, protocol %s, library %s, up %lld s; authentication %s\n", /* "Server 127.0.0.1:...", once */
-           cli_remote_where(st)[0] == 's' ? 'S' : cli_remote_where(st)[0], cli_remote_where(st) + 1,
-           str_or(rp.v, "name", "?"), str_or(rp.v, "version", "?"), str_or(rp.v, "protocol", "?"), str_or(rp.v, "library", "?"),
-           int_or(rp.v, "uptime_s", 0), str_or(rp.v, "mode", "?"));
+    { /* the builds (C32, P73): an older server names none */
+        char b[96], lb[96];
+        snprintf(b, sizeof b, "%s%s", nmzp_get_str(rp.v, "build") ? "build " : "build not reported: older than build ids",
+                 str_or(rp.v, "build", ""));
+        snprintf(lb, sizeof lb, "%s%s", nmzp_get_str(rp.v, "library_build") ? ", build " : "",
+                 str_or(rp.v, "library_build", ""));
+        printf("%c%s: %s %s (%s), protocol %s, library %s%s, up %lld s; authentication %s\n", /* "Server 127.0.0.1:...", once */
+               cli_remote_where(st)[0] == 's' ? 'S' : cli_remote_where(st)[0], cli_remote_where(st) + 1,
+               str_or(rp.v, "name", "?"), str_or(rp.v, "version", "?"), b, str_or(rp.v, "protocol", "?"),
+               str_or(rp.v, "library", "?"), lb, int_or(rp.v, "uptime_s", 0), str_or(rp.v, "mode", "?"));
+        cli_json_str("server_build", nmzp_get_str(rp.v, "build"));
+    }
     {
         const nmzp_val *u = nmzp_get(rp.v, "user");
         printf("You: %s (%s%s%s), default project %s\n", str_or(u, "name", "?"), str_or(u, "auth", "?"),
@@ -858,6 +881,13 @@ static int show_server(cli_state *st) {
     for (i = 0; caps && i < caps->n; i++) printf(" %s", nmzp_str(caps->items[i]) ? nmzp_str(caps->items[i]) : "?");
     printf("\n");
     reply_free(&rp);
+    {
+        char lacks[600];
+        int n = cli_server_lacks(st, lacks, sizeof lacks);
+        if (n)
+            printf("Older than this program (neuromz-cli %s, build %s): it lacks %d capabilit%s it uses: %s\n",
+                   NMZ_CLI_VERSION, cli_build_id(), n, n == 1 ? "y" : "ies", lacks);
+    }
     return 0;
 }
 

@@ -39,6 +39,7 @@ typedef struct cli_remote {
     char queue_batch[32]; /* --queue-batch B: the job joins batch B (C20) */
     int shown_where;     /* the "(computed on ...)" line was printed in this session (C22) */
     int quiet;           /* --quiet: no provenance lines (C22) */
+    char server_build[96]; /* "neuromz-server 2.0.0-dev, build SHA DATE", asked once when a note names it (C32) */
 } cli_remote;
 
 typedef struct cli_state {
@@ -107,6 +108,11 @@ typedef struct cli_data_opts {
 void cli_print_train_head(int cancelled, int converged, int early, long epochs, long best, double loss, double target);
 int cli_groups_arg(const char *spec, char **out);
 void cli_sleep_ms(int ms);
+const char *cli_build_id(void); /* this program's build: "SHA DATE" (C32) */
+/* the server's program and build ("neuromz-server 2.0.0-dev, build 23ef77c 2026-11-29"), and the
+ * capabilities this program uses that it lacks, comma-separated ("" = none), for older-server notes */
+const char *cli_server_build(cli_state *st);
+int cli_server_lacks(cli_state *st, char *out, size_t n);
 const char *cli_conf_cpu_kernels(void);
 void cli_print_outputs(const float *y, int n_out, int n_cls, const char *const *cls, int ce);
 int cli_read_rows(const char *path, int n_in, float **out, int *n_rows);

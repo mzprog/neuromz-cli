@@ -124,7 +124,8 @@ int main(int argc, char **argv) {
             free(rest);
             return 0;
         } else if (n_rest == 0 && (!strcmp(a, "-v") || !strcmp(a, "--version"))) {
-            printf("neuromz-cli %s (library %s, protocol %s)\n", NMZ_CLI_VERSION, NMZ_VERSION_STRING, NMZP_VERSION);
+            printf("neuromz-cli %s (build %s; library %s, build %s; protocol %s, build %s)\n", NMZ_CLI_VERSION,
+                   cli_build_id(), NMZ_VERSION_STRING, nmz_build_id(), NMZP_VERSION, nmzp_build_id());
             free(rest);
             return 0;
         } else {

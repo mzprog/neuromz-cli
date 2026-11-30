@@ -1103,7 +1103,7 @@ static int r_save(cli_state *st, int argc, char **argv) {
 /* -------------------------------------------------------------- train */
 
 typedef struct follow {
-    int ce, has_val, ended, every, max_epochs, quiet, ran;
+    int ce, has_val, ended, every, max_epochs, quiet, ran, held; /* held: it waited for room in the queue (S46) */
     double t0;
     /* the end: the final job object's parts */
     char state[16], out[80], err_name[40], err_msg[700];
@@ -1176,6 +1176,12 @@ static int on_event(void *user, const char *event, long long seq, const nmzp_val
             s->ran = 1;
         } else if (state && !strcmp(state, "queued") && s->ran && !s->quiet) {
             printf("  waiting again: out of GPU memory beside other jobs; it runs again when the GPU is free\n");
+        } else if (state && !strcmp(state, "held") && !s->held) { /* a batch's job past the queue's limits (S46) */
+            s->held = 1;
+            if (!s->quiet) printf("  held %s\n", nmzp_get_str(j, "waiting") ? nmzp_get_str(j, "waiting") : "for room in the queue");
+        } else if (state && !strcmp(state, "queued") && s->held && !s->ran && !s->quiet) {
+            printf("  queued: it has its place in the queue now\n");
+            s->held = 0;
         }
     } else if (!strcmp(event, "epoch") && !s->quiet) {
         nmz_epoch_info info;
@@ -1221,14 +1227,58 @@ static int fetch_caps(cli_state *st) {
     return 0;
 }
 
-/* the server can do it (a capability, PROTOCOL §16), or a clear error */
+/* the capabilities this program uses (PROTOCOL §16.1), the ones a server's configuration decides
+ * (trace, server-paths, the users mode's) left out: what an older server lacks (C32) */
+static const char *const k_known_caps[] = {
+    "events",         "generate",         "f32",          "paging",          "heartbeat",         "settings",
+    "retention",      "persistent-jobs",  "batches",      "datasets-nmzd",   "data-columns",      "data-windows",
+    "train-datasets", "predict-jobs",     "importance-jobs", "gpu-release",  "jobs-delete",       "job-preparing",
+    "upload-resume",  "importance-outputs", "data-windows-2", "train-curriculum", "model-queue",   "build-id",
+    NULL};
+
+int cli_server_lacks(cli_state *st, char *out, size_t n) {
+    nmzp_client *c = remote_client(st);
+    size_t w = 0;
+    int k, count = 0;
+    out[0] = '\0';
+    if (!c || !c->connected) return 0;
+    for (k = 0; k_known_caps[k]; k++)
+        if (!nmzp_client_has(c, k_known_caps[k]) && w + strlen(k_known_caps[k]) + 3 < n) {
+            w += (size_t)snprintf(out + w, n - w, "%s%s", count ? ", " : "", k_known_caps[k]);
+            count++;
+        }
+    return count;
+}
+
+/* the server's program and build, asked once (server.capabilities "build", P73); a server older
+ * than build ids is named by its version alone */
+const char *cli_server_build(cli_state *st) {
+    cli_remote *rm = &st->remote;
+    nmzp_client *c = remote_client(st);
+    if (!rm->server_build[0] && c && c->connected) {
+        req r;
+        reply rp;
+        const char *b = NULL;
+        begin(&r, "server.capabilities");
+        if (remote_call(st, &r, &rp) == 0) b = nmzp_get_str(rp.v, "build");
+        snprintf(rm->server_build, sizeof rm->server_build, "%s %s, %s%s", c->server[0] ? c->server : "neuromz-server",
+                 c->server_version, b ? "build " : "build not reported (older than build ids)", b ? b : "");
+        reply_free(&rp);
+    }
+    return rm->server_build[0] ? rm->server_build : "an unknown server";
+}
+
+/* the server can do it (a capability, PROTOCOL §16), or a clear error naming its build and what it lacks */
 static int need_cap(cli_state *st, const char *cap, const char *what) {
     nmzp_client *c = remote_client(st);
-    if (c && c->connected && !nmzp_client_has(c, cap))
-        return fprintf(stderr, "error: %s cannot do %s: it has no capability %s (an older neuromz-server; use --profile "
-                               "local, or update the server)\n",
-                       cli_remote_where(st), what, cap),
-               1;
+    if (c && c->connected && !nmzp_client_has(c, cap)) {
+        char lacks[600];
+        cli_server_lacks(st, lacks, sizeof lacks);
+        fprintf(stderr, "error: %s cannot do %s: it has no capability %s. It runs %s, older than this program, and "
+                        "lacks: %s (use --profile local, or update the server)\n",
+                cli_remote_where(st), what, cap, cli_server_build(st), lacks);
+        return 1;
+    }
     return 0;
 }
 
@@ -1281,10 +1331,22 @@ static void job_extras(cli_state *st, nmzp_mw *w) {
 
 /* --detach: the job is the server's from here; say how to find it (C20) */
 static int print_detached(cli_state *st, const char *jid, const char *what, int has_output) {
-    printf("Job %s (%s) is queued on %s%s%s; detached: `jobs wait %s` follows it to the end%s\n", jid, what,
-           cli_remote_where(st), st->remote.queue_batch[0] ? ", in batch " : "", st->remote.queue_batch, jid,
+    req r;
+    reply rp;
+    char state[24] = "queued", why[240] = "";
+    begin(&r, "jobs.status"); /* queued, or held for room in the queue (S46) */
+    nmzp_mw_kstr(&r.w, "id", jid);
+    if (remote_call(st, &r, &rp) == 0) {
+        snprintf(state, sizeof state, "%s", nmzp_get_str(rp.v, "state") ? nmzp_get_str(rp.v, "state") : "queued");
+        if (!strcmp(state, "held") && nmzp_get_str(rp.v, "waiting"))
+            snprintf(why, sizeof why, " (%s)", nmzp_get_str(rp.v, "waiting"));
+    }
+    reply_free(&rp);
+    printf("Job %s (%s) is %s on %s%s%s%s; detached: `jobs wait %s` follows it to the end%s\n", jid, what, state,
+           cli_remote_where(st), st->remote.queue_batch[0] ? ", in batch " : "", st->remote.queue_batch, why, jid,
            has_output ? ", `jobs output ID --out FILE` then fetches its rows" : "");
     cli_json_str("job", jid);
+    cli_json_str("state", state);
     cli_json_bool("detached", 1);
     if (st->remote.queue_batch[0]) cli_json_str("batch", st->remote.queue_batch);
     return 0;
@@ -2332,10 +2394,19 @@ static int r_importance(cli_state *st, int argc, char **argv) {
     if (need_cap(st, "importance-jobs", "show importance") || selection_caps(st, &d) ||
         remote_data(st, data, 1, 0, ds, sizeof ds))
         goto out;
-    if (groups && !nmzp_client_has(remote_client(st), "importance-outputs"))
-        fprintf(stderr, "note: %s is an older neuromz-server: an input there belongs to one group only (a later group "
-                        "takes it), and there is no seed per repeat or term per target\n",
-                cli_remote_where(st));
+    if ((groups || seed >= 0) && !nmzp_client_has(remote_client(st), "importance-outputs")) {
+        char lacks[600];
+        cli_server_lacks(st, lacks, sizeof lacks);
+        fprintf(stderr,
+                "note: %s runs %s, older than this program; it lacks: %s. There:\n"
+                "  - an input belongs to one group only (a later group takes it from an earlier one)\n"
+                "  - --seed %s: one generator draws every permutation of every group and repeat, so the same seed "
+                "gives the same ranking there, but there is no seed per repeat (a repeat cannot be run alone) and "
+                "the groups are not compared on the same draws\n"
+                "  - there is no term per target\n",
+                cli_remote_where(st), cli_server_build(st), lacks,
+                seed >= 0 ? "still decides the permutations" : "(1 when not given) decides the permutations");
+    }
     begin(&r, "jobs.importance");
     nmzp_mw_kstr(&r.w, "model", st->remote.model);
     nmzp_mw_kstr(&r.w, "dataset", ds);

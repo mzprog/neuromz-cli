@@ -54,7 +54,7 @@ stdin_check() { # stdin_check WANT_RC PATTERN INPUT-FILE
 
 # --- basics
 check 0 "Commands" "$B" --help
-check 0 "^neuromz-cli 2\.[0-9]*\.[0-9]*[^ ]* (library 2\..*, protocol 1\..*)" "$B" --version
+check 0 "^neuromz-cli 2\.[0-9]*\.[0-9]*[^ ]* (build [^ ]* [0-9-]*; library 2\.[^ ]*, build [^;]*; protocol 1\.[^ ]*, build [^)]*)" "$B" --version   # the builds (C32)
 check 0 "trace (X1" "$B" help trace
 check 1 "unknown command" "$B" frobnicate
 
@@ -589,6 +589,27 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "Deleted job $JD" "$B" --profile srv jobs delete "$JD"
     check 1 "no job $JD" "$B" --profile srv jobs show "$JD"
     check 1 "for the commands that run as jobs" "$B" --profile srv -m sm-st predict 0.5 0.25 --detach
+    # a batch past the queue's limits is taken whole, the rest held (S46, C33): two workers run two long
+    # jobs, one waits in the queue (max_queued_jobs 1), the fourth is held whatever the timing
+    check 0 "max_queued_jobs" "$B" --profile srv settings set max_queued_jobs 1 --user admin
+    check 0 "Created batch" "$B" --profile srv batch create held
+    BH=$("$B" --profile srv batch list 2>/dev/null | awk '$1 ~ /^b[0-9]+$/ {print $1; exit}')
+    for k in 1 2 3 4; do
+        "$B" --profile srv new 2 6 1 --seed $k --name "sm-h$k" --overwrite >/dev/null 2>&1
+        [ $k -lt 4 ] && "$B" --profile srv -m "sm-h$k" train "$T/m1.csv" --epochs 10000 --batch 1 --target-loss 0 \
+            --detach --queue-batch "$BH" >/dev/null 2>&1
+    done
+    check 0 "is held on .*, in batch $BH (for room in the queue" "$B" --profile srv -m sm-h4 train "$T/m1.csv" \
+        --epochs 10000 --batch 1 --target-loss 0 --detach --queue-batch "$BH"
+    JH=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
+    check 0 "waiting for room in the queue" "$B" --profile srv jobs show "$JH"
+    check 0 " held " "$B" --profile srv jobs list --state held
+    check 0 "held for room in the queue" "$B" --profile srv batch show "$BH"
+    check 0 "held for room in the queue" "$B" --profile srv show progress-status
+    check 0 "Cancelled the queued and running jobs of batch $BH" "$B" --profile srv batch cancel "$BH"
+    check 0 "cancelled" "$B" --profile srv jobs show "$JH"
+    check 0 "max_queued_jobs" "$B" --profile srv settings set max_queued_jobs inherit --user admin
+    check 0 "build " "$B" --profile srv show server   # its build (C32, P73)
     # data without a job (C29): names printed, and taken by the job commands
     check 0 "^Dataset m1-csv-" "$B" --profile srv datasets upload "$T/m1.csv"
     check 0 "3 of 3 file(s)" "$B" --profile srv datasets upload "$T/m*.csv"
