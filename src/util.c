@@ -86,6 +86,7 @@ void cli_set_path(cli_state *st, const char *path) {
 void cli_replace_net(cli_state *st, nmz_net *net, const char *path) {
     if (st->net && st->dirty && st->interactive)
         printf("(the previous network had unsaved changes; it was discarded)\n");
+    cli_gen_session_drop(st);
     nmz_net_free(st->net);
     st->net = net;
     cli_set_path(st, path);
@@ -420,6 +421,34 @@ int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
         return 1;
     }
     return 0;
+}
+
+/* a whole file, NUL-terminated (*n: its bytes); NULL if it cannot be read */
+char *cli_read_file(const char *path, size_t *n) {
+    FILE *f = cli_fopen(path, "rb");
+    char *buf = NULL;
+    size_t len = 0, cap = 0;
+    if (!f) return NULL;
+    for (;;) {
+        size_t k;
+        if (len + 65536 + 1 > cap) {
+            char *nb;
+            cap = cap ? cap * 2 : 1 << 16;
+            if (!(nb = realloc(buf, cap))) {
+                free(buf);
+                fclose(f);
+                return NULL;
+            }
+            buf = nb;
+        }
+        k = fread(buf + len, 1, 65536, f);
+        len += k;
+        if (k < 65536) break;
+    }
+    fclose(f);
+    buf[len] = '\0';
+    *n = len;
+    return buf;
 }
 
 int cli_is_nmzd(const char *path) { return cli_nmzd_version(path) > 0; }

@@ -40,6 +40,10 @@ static int repl(cli_state *st) {
             if (!st->interactive && st->echo && !cli_json_enabled()) /* --echo: the script's lines, like a session */
                 printf("> %s\n", line);
             if (cli_run(st, n, tok) != 0) errors++;
+            if (!st->interactive && st->marker) { /* a program driving the shell knows the command ended (C37) */
+                fflush(stderr);
+                printf("%s\n", st->marker);
+            }
             fflush(stdout);
         }
         cli_free_tokens(tok, n > 0 ? n : 0);
@@ -99,6 +103,13 @@ int main(int argc, char **argv) {
             cli_json_enable(1);
         } else if (!strcmp(a, "--echo") && n_rest == 0) {
             st.echo = 1;
+        } else if (!strcmp(a, "--marker") && n_rest == 0) { /* after each command of a piped shell (C37) */
+            if (i + 1 >= argc) {
+                fprintf(stderr, "error: --marker needs a text\n");
+                free(rest);
+                return 2;
+            }
+            st.marker = argv[++i];
         } else if (!strcmp(a, "--quiet") && n_rest == 0) { /* no "(computed on ...)" lines (C22) */
             quiet = 1;
         } else if ((!strcmp(a, "--cpu-kernels") || !strncmp(a, "--cpu-kernels=", 14)) && n_rest == 0) { /* C30 */

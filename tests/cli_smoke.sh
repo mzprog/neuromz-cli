@@ -415,6 +415,35 @@ check 0 "validation" "$B" -m "$T/b.nmz" train "$T/dlg.txt" --epochs 2 -o "$T/b.n
 check 0 "" "$B" -m "$T/b.nmz" generate --length 20 --prime "User: Hi" --stop "\nUser:" --end --seed 1
 check 0 "seed 2" "$B" -m "$T/b.nmz" generate --length 8 --count 2 --seed 1
 check 1 "new-only is for character models" "$B" -m "$T/b.nmz" generate --new-only
+# generation (C37): top-p, several stops, the penalty, streaming, --continuation, --prime-file, the session
+G="generate --length 24 --prime User: --top-k 40 --top-p 0.9 --repetition-penalty 1.3 --stop \nUser: --stop \nAssistant: --seed 3"
+"$B" -m "$T/b.nmz" $G >"$T/gen1" 2>&1
+"$B" -m "$T/b.nmz" $G >"$T/gen2" 2>&1
+check 0 "" cmp "$T/gen1" "$T/gen2"                        # the seed decides
+check 0 "User:" cat "$T/gen1"
+check_not 0 "Assistant:" "$B" -m "$T/b.nmz" $G --continuation   # a stop text never printed
+check_not 0 "User:" "$B" -m "$T/b.nmz" $G --continuation
+check 1 "top-p must be in 0..1" "$B" -m "$T/b.nmz" generate --top-p 1.5
+check 1 "repetition-penalty must be in 1..100" "$B" -m "$T/b.nmz" generate --repetition-penalty 0.5
+printf 'User: Hi there\nAssistant:' >"$T/prime.txt"
+check 0 "Assistant:" "$B" -m "$T/b.nmz" generate --prime-file "$T/prime.txt" --length 6 --seed 1
+check 1 "cannot read" "$B" -m "$T/b.nmz" generate --prime-file "$T/no-such-prime"
+# a shell: the model loaded once, generate after generate; the second call reuses the cache of the first
+printf 'load %s\ngenerate --prime-file %s --length 6 --seed 1\ngenerate --prime-file %s --length 6 --seed 2\n' \
+    "$T/b.nmz" "$T/prime.txt" "$T/prime.txt" | "$B" --marker "<<done>>" >"$T/sh_out" 2>&1
+check 0 "" test "$(grep -c '^<<done>>$' "$T/sh_out")" -eq 3   # a marker after each command
+printf 'load %s\ngenerate --prime-file %s --length 6 --seed 1\ngenerate --prime-file %s --length 6 --seed 2\n' \
+    "$T/b.nmz" "$T/prime.txt" "$T/prime.txt" | "$B" --json >"$T/sh_json" 2>&1
+check 0 '"cached_tokens": [1-9]' tail -1 "$T/sh_json"            # the second generate took its prime from the cache
+# GPT-2 (when NEUROMZ_GPT2 names gpt2.nmz): greedy continuations equal PyTorch's (tests/gpt2_greedy.tsv)
+if [ -n "${NEUROMZ_GPT2:-}" ] && [ -f "$NEUROMZ_GPT2" ]; then
+    while IFS="$(printf '\t')" read -r prompt want; do
+        got=$("$B" -m "$NEUROMZ_GPT2" generate --prime "$prompt" --length 40 --top-k 1 --continuation 2>/dev/null | tr '\n' '~')
+        check 0 "" test "$got" = "$(printf '%s~' "$want")"
+    done <tests/gpt2_greedy.tsv
+else
+    echo "skip GPT-2 greedy checks (set NEUROMZ_GPT2 to gpt2.nmz, made by import-gpt2)"
+fi
 check 1 "reads BPE tokens" "$B" -m "$T/b.nmz" trace --text "Hi"
 check 0 "Assistant: " "$B" -m "$T/b.nmz" chat --say "Hi there" --say "What is two plus two?" --length 12 --seed 1
 check 1 "temperature must be > 0" "$B" -m "$T/b.nmz" chat --say "Hi" --temperature 0
@@ -714,6 +743,12 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "built on server" "$B" --profile srv new --preset names --data examples/names_en.txt --name sm-names
     check 0 "epoch(s)" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4
+    # generation on the server (C37, P78): streamed, top-p, stops, the penalty, a BPE model
+    check 0 "Uploaded" "$B" --profile srv load "$T/b.nmz"
+    "$B" --profile srv -m b $G --continuation 2>/dev/null | grep -a -v "^Using model\|^(generated on" >"$T/rgen"
+    "$B" -m "$T/b.nmz" $G --continuation 2>/dev/null >"$T/lgen"
+    check 0 "" cmp "$T/rgen" "$T/lgen"          # the server's text is the program's (the same kernels, the same seed)
+    check 0 "generated on" "$B" --profile srv -m b generate --length 5 --prime User: --end
     check 0 "TRACE computed on server" "$B" --profile srv -m sm-names trace --text "Anna"
     check 1 "runs locally only" "$B" --profile srv -m sm-xor step 1 1 --target 0
     check 1 "runs locally only" "$B" --profile srv chat --say "Hi"

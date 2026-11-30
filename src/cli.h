@@ -48,11 +48,13 @@ typedef struct cli_remote {
 
 typedef struct cli_state {
     nmz_net *net;
+    nmz_gen_session *gen; /* the generation session of `net` (C37): its KV cache kept between `generate`s */
     char *path;      /* file the net was loaded from / saved to (or NULL) */
     int dirty;       /* changed since last save                          */
     int interactive; /* stdin is a terminal                              */
     int quit;
     int echo;        /* --echo: a piped shell prints each line it reads ("> ...") */
+    const char *marker; /* --marker TEXT: a piped shell prints TEXT on its own line after each command (C37) */
     int oneshot;        /* running a single command from the shell argv   */
     const char *output; /* -o FILE in one-shot mode (saved after success) */
     char device[8];     /* requested: "auto" (the default), "cpu", "cuda" */
@@ -129,6 +131,8 @@ void cli_data_defaults(cli_data_opts *d);
 int cli_data_used(const cli_data_opts *d);
 int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d); /* 1 consumed, 0 not, -1 bad */
 int cli_is_nmzd(const char *path);
+char *cli_read_file(const char *path, size_t *n); /* the whole file, NUL-terminated; NULL on failure */
+void cli_gen_session_drop(cli_state *st);       /* before the net changes or another command uses it (C37) */
 int cli_nmzd_version(const char *path); /* 1, 2 (float64 columns), 0: not .nmzd (C35) */
 /* like cli_load_data, through a table when columns, windows or a .nmzd file are involved */
 int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_data_opts *d, nmz_dataset **out);

@@ -1009,6 +1009,7 @@ static int fetch(cli_state *st) {
         return cli_lib_fail("the downloaded model");
     }
     cli_remove_file(tmp);
+    cli_gen_session_drop(st);
     nmz_net_free(st->net);
     st->net = net;
     st->remote.fetched = (long)v;
@@ -1345,7 +1346,7 @@ static const char *const k_known_caps[] = {
     "retention",      "persistent-jobs",  "batches",      "datasets-nmzd",   "data-columns",      "data-windows",
     "train-datasets", "predict-jobs",     "importance-jobs", "gpu-release",  "jobs-delete",       "job-preparing",
     "upload-resume",  "importance-outputs", "data-windows-2", "train-curriculum", "model-queue",   "build-id",
-    "gpu-driver",     "nmzd-f64",       "upload-zstd",
+    "gpu-driver",     "nmzd-f64",       "upload-zstd",    "generate-2",      "generate-stream",
     NULL};
 
 int cli_server_lacks(cli_state *st, char *out, size_t n) {
@@ -2063,6 +2064,14 @@ static int r_predict(cli_state *st, int argc, char **argv) {
     return 0;
 }
 
+/* a streamed generation's text (C37): printed as it comes */
+static int r_piece(void *user, const void *p, size_t n) {
+    (void)user;
+    fwrite(p, 1, n, stdout);
+    fflush(stdout);
+    return 0;
+}
+
 static int r_generate(cli_state *st, int argc, char **argv) {
     static const struct {
         const char *flag, *key;
@@ -2070,13 +2079,26 @@ static int r_generate(cli_state *st, int argc, char **argv) {
     } map[] = {{"--prime", "prime", 0},  {"--length", "length", 1},   {"--temperature", "temperature", 3},
                {"--top-k", "top_k", 1},  {"--seed", "seed", 1},       {"--count", "count", 1},
                {"--context", "context", 1}, {"--new-only", "new_only", 2}, {"--no-cache", "no_cache", 2},
+               {"--top-p", "top_p", 3}, {"--repetition-penalty", "repetition_penalty", 3}, {"--end", "end", 2},
                {NULL, NULL, 0}};
     req r;
     reply rp;
-    int i, k;
+    int i, k, continuation = 0, n_stops = 0, count = 0, newer = 0, stream;
+    char *stops[16], *prime_buf = NULL;
+    const char *prime = NULL;
     if (!need_model(st)) return 1;
-    begin(&r, "models.generate");
+    for (i = 1; i < argc; i++) { /* first: what the request needs from the server */
+        if (!strcmp(argv[i], "--top-p") || !strcmp(argv[i], "--repetition-penalty") || !strcmp(argv[i], "--stop") ||
+            !strcmp(argv[i], "--end"))
+            newer = 1;
+        if (!strcmp(argv[i], "--count") && i + 1 < argc) count = atoi(argv[i + 1]);
+    }
+    if (newer && need_cap(st, "generate-2", "top-p, several stops, the repetition penalty or --end (generate)")) return 1;
+    stream = nmzp_client_has(remote_client(st), "generate-stream") && count <= 1 && !cli_json_enabled();
+again:
+    begin(&r, stream ? "models.generate_stream" : "models.generate");
     nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    n_stops = 0;
     for (i = 1; i < argc; i++) {
         for (k = 0; map[k].flag && strcmp(map[k].flag, argv[i]); k++) {
         }
@@ -2084,14 +2106,53 @@ static int r_generate(cli_state *st, int argc, char **argv) {
             char ds[96];
             if (remote_data(st, argv[++i], 0, 1, ds, sizeof ds)) {
                 nmzp_buf_free(&r.b);
-                return 1;
+                goto fail;
             }
             nmzp_mw_kstr(&r.w, "dataset", ds);
             continue;
         }
+        if (!strcmp(argv[i], "--continuation")) {
+            continuation = 1;
+            continue;
+        }
+        if ((!strcmp(argv[i], "--stop") || !strcmp(argv[i], "--prime-file")) && i + 1 < argc) {
+            if (argv[i][2] == 's') { /* repeatable, \n escapes (C37) */
+                size_t j, q = 0, len = strlen(argv[i + 1]);
+                char *t = malloc(len + 1);
+                if (!t || n_stops == 16) {
+                    free(t);
+                    nmzp_buf_free(&r.b);
+                    cli_fail("at most 16 --stop texts%s", "");
+                    goto fail;
+                }
+                for (j = 0; j < len; j++) {
+                    if (argv[i + 1][j] == '\\' && argv[i + 1][j + 1] == 'n') {
+                        t[q++] = '\n';
+                        j++;
+                    } else {
+                        t[q++] = argv[i + 1][j];
+                    }
+                }
+                t[q] = '\0';
+                stops[n_stops++] = t;
+            } else {
+                size_t len = 0;
+                free(prime_buf);
+                if (!(prime_buf = cli_read_file(argv[i + 1], &len))) {
+                    nmzp_buf_free(&r.b);
+                    cli_fail("--prime-file: cannot read '%s'", argv[i + 1]);
+                    goto fail;
+                }
+                prime = prime_buf;
+                nmzp_mw_kstr(&r.w, "prime", prime_buf);
+            }
+            i++;
+            continue;
+        }
         if (!map[k].flag) {
             nmzp_buf_free(&r.b);
-            return cli_fail("unknown option '%s' for generate (see `help generate`)", argv[i]);
+            cli_fail("unknown option '%s' for generate (see `help generate`)", argv[i]);
+            goto fail;
         }
         if (map[k].kind == 2) {
             nmzp_mw_kbool(&r.w, map[k].key, 1);
@@ -2099,26 +2160,64 @@ static int r_generate(cli_state *st, int argc, char **argv) {
         }
         if (i + 1 >= argc) {
             nmzp_buf_free(&r.b);
-            return cli_fail("option %s needs a value", argv[i]);
+            cli_fail("option %s needs a value", argv[i]);
+            goto fail;
         }
         i++;
         if (map[k].kind == 0) {
             nmzp_mw_kstr(&r.w, map[k].key, argv[i]);
+            if (!strcmp(map[k].key, "prime")) prime = argv[i];
         } else {
             double d;
             if (!cli_parse_double(argv[i], &d)) {
                 nmzp_buf_free(&r.b);
-                return cli_fail("'%s' is not a number", argv[i]);
+                cli_fail("'%s' is not a number", argv[i]);
+                goto fail;
             }
             if (map[k].kind == 1 && d == (double)(long long)d) nmzp_mw_kint(&r.w, map[k].key, (long long)d);
             else nmzp_mw_kfloat(&r.w, map[k].key, d);
         }
     }
+    if (n_stops) {
+        nmzp_mw_key(&r.w, "stop");
+        nmzp_mw_arr(&r.w);
+        for (k = 0; k < n_stops; k++) nmzp_mw_str(&r.w, stops[k]);
+        nmzp_mw_end_arr(&r.w);
+    }
     device_arg(st, &r.w);
+    if (stream) { /* the text as the server produces it (P78), as a download's DATA frames */
+        nmzp_client *c = remote_client(st);
+        nmzp_val *head = NULL;
+        nmzp_error e;
+        int rc2;
+        nmzp_mw_end_map(&r.w);
+        if (!continuation && prime) fputs(prime, stdout);
+        fflush(stdout);
+        memset(&rp, 0, sizeof rp);
+        rc2 = c ? nmzp_call_download(c, &r.b, &head, r_piece, NULL, &e) : -1;
+        nmzp_buf_free(&r.b);
+        nmzp_val_free(head);
+        if (rc2 == 1 && strstr(e.message, "not a model of items")) { /* an items model: the answer whole */
+            stream = 0;
+            for (k = 0; k < n_stops; k++) free(stops[k]);
+            goto again;
+        }
+        printf("\n");
+        if (rc2 != 0) {
+            rp.status = rc2;
+            rp.e = e;
+            k = server_error(st, &rp);
+            goto done_rc;
+        }
+        if (!st->remote.quiet) printf("(generated on %s)\n", cli_remote_where(st));
+        k = 0;
+        goto done_rc;
+    }
     if (remote_call(st, &r, &rp) != 0) {
         int rc = server_error(st, &rp);
         reply_free(&rp);
-        return rc;
+        k = rc;
+        goto done_rc;
     }
     {
         const char *kind = nmzp_get_str(rp.v, "kind");
@@ -2133,15 +2232,25 @@ static int r_generate(cli_state *st, int argc, char **argv) {
             }
         } else {
             const nmzp_val *tx = nmzp_get(rp.v, "texts");
+            size_t skip = continuation && prime ? strlen(prime) : 0;
             for (n = 0; tx && n < tx->n; n++) {
+                const char *t = nmzp_str(tx->items[n]) ? nmzp_str(tx->items[n]) : "";
                 if (tx->n > 1) printf("--- text %lu\n", (unsigned long)n + 1);
-                printf("%s\n", nmzp_str(tx->items[n]) ? nmzp_str(tx->items[n]) : "");
+                printf("%s\n", strlen(t) >= skip ? t + skip : t);
             }
         }
         printf("(generated on %s)\n", cli_remote_where(st));
     }
     reply_free(&rp);
-    return 0;
+    k = 0;
+done_rc:
+    for (i = 0; i < n_stops; i++) free(stops[i]);
+    free(prime_buf);
+    return k;
+fail:
+    for (i = 0; i < n_stops; i++) free(stops[i]);
+    free(prime_buf);
+    return 1;
 }
 
 /* -------------------------------------------------------------- trace */

@@ -462,3 +462,29 @@ C36. **Dataset uploads compressed** (PROTOCOL P77, the server's S52).
     (`cpu_kernels`, `gpu_driver`, `cudnn_path`, `compress`,
     `compress_level`), still no profile's (C24): those are the program's
     preferences, not a server's settings.
+
+C37. **Generation for a demo** (the library's decision 216; PROTOCOL P78).
+    `generate` takes `--top-p P`, `--repetition-penalty R`, `--stop TEXT`
+    any number of times (up to 16, `\n` escapes; the first ends the
+    output and none is printed), `--prime-file FILE` (a prime with
+    newlines, which a shell line cannot hold) and `--continuation` (the
+    generated text only). One running text is printed as it is generated
+    (`on_text`, flushed per piece); several (`--count`) as before.
+    Remotely it streams through `models.generate_stream` when the server
+    has `generate-stream` (an items model falls back to `models.generate`),
+    and the new options need `generate-2` (else an error naming the
+    server's build: an older server would ignore them). **The shell's
+    session**: the shell keeps a generation session for its model
+    (`st->gen`), so a `generate` whose prime extends the text of the
+    previous one (its prime and output) encodes only the new part; any
+    other command drops the session first (it may change or use the
+    net's state; the cost is one full encoding), and so does replacing
+    the net. `--json` says `cached_tokens`; `NEUROMZ_TIMING=1` too.
+    **`--marker TEXT`**: a piped shell prints TEXT on its own line after
+    each command, so a program driving it (the GPT-2 chat demo) knows where
+    a streamed reply ends. Tested in the smoke test (reproducible with a
+    seed, stop texts never printed, bad values, `--prime-file`, a piped
+    shell with a marker after each command and `cached_tokens` > 0 on the
+    second generate, the server's streamed text equal to the program's),
+    and with `NEUROMZ_GPT2=gpt2.nmz` five greedy continuations of GPT-2
+    against PyTorch's (`tests/gpt2_greedy.tsv`).

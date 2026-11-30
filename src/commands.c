@@ -15,6 +15,7 @@
 #define need_net cli_need_net
 
 void cli_state_free(cli_state *st) {
+    cli_gen_session_drop(st);
     nmz_net_free(st->net);
     st->net = NULL;
     cli_set_path(st, NULL);
@@ -779,16 +780,47 @@ static int item_known(const nmz_net *net, const char *data, const char *prime, c
     return known;
 }
 
+/* --stop TEXT with the escape \n (a newline) */
+static char *stop_text(const char *val) {
+    size_t k = 0, j, n = strlen(val);
+    char *stop = malloc(n + 1);
+    if (!stop) return NULL;
+    for (j = 0; val[j]; j++) {
+        if (val[j] == '\\' && val[j + 1] == 'n') {
+            stop[k++] = '\n';
+            j++;
+        } else {
+            stop[k++] = val[j];
+        }
+    }
+    stop[k] = '\0';
+    return stop;
+}
+
+/* streaming (C37): each piece of the text as it becomes final */
+static int print_piece(void *user, const char *p, size_t n) {
+    (void)user;
+    fwrite(p, 1, n, stdout);
+    fflush(stdout);
+    return 0;
+}
+
+void cli_gen_session_drop(cli_state *st) {
+    nmz_gen_session_free(st->gen);
+    st->gen = NULL;
+}
+
 static int cmd_generate(cli_state *st, int argc, char **argv) {
     nmz_gen_opts g = nmz_gen_defaults();
     const nmz_vocab *v;
     const nmz_bpe *tk;
     const char *data = NULL;
     long count = 0, n;
-    int i, length_set = 0, new_only = 0, made = 0, attempts = 0;
+    int i, length_set = 0, new_only = 0, made = 0, attempts = 0, continuation = 0, rc = 0;
     double d;
     uint64_t seed = 1;
-    char **seen = NULL;
+    char **seen = NULL, *stops[NMZ_GEN_MAX_STOPS], *prime_buf = NULL;
+    int n_stops = 0;
     if (!need_net(st)) return 1;
     v = nmz_net_vocab(st->net);
     tk = nmz_net_tokenizer(st->net);
@@ -808,71 +840,152 @@ static int cmd_generate(cli_state *st, int argc, char **argv) {
             g.no_cache = 1;
             continue;
         }
-        if (!(val = cli_opt_value(argc, argv, &i))) return 1;
+        if (!strcmp(a, "--continuation")) { /* the generated text only, not the prime (C37) */
+            continuation = 1;
+            continue;
+        }
+        if (!(val = cli_opt_value(argc, argv, &i))) {
+            rc = 1;
+            goto out;
+        }
         if (!strcmp(a, "--prime")) g.prime = val;
+        else if (!strcmp(a, "--prime-file")) { /* a prime with newlines, from a file (C37) */
+            size_t len = 0;
+            free(prime_buf);
+            if (!(prime_buf = cli_read_file(val, &len))) {
+                rc = fail("--prime-file: cannot read '%s'", val);
+                goto out;
+            }
+            g.prime = prime_buf;
+        } else if (!strcmp(a, "--top-p")) {
+            if (!cli_parse_double(val, &d) || d < 0 || d > 1) {
+                rc = fail("--top-p must be in 0..1 (0 or 1: off), got '%s'", val);
+                goto out;
+            }
+            g.top_p = (float)d;
+        } else if (!strcmp(a, "--repetition-penalty")) {
+            if (!cli_parse_double(val, &d) || d < 1 || d > 100) {
+                rc = fail("--repetition-penalty must be in 1..100 (1: off), got '%s'", val);
+                goto out;
+            }
+            g.repetition_penalty = (float)d;
+        }
         else if (!strcmp(a, "--length")) {
-            if (!cli_parse_int(val, 1, 1000000, &n)) return fail("--length needs a positive integer, got '%s'", val);
+            if (!cli_parse_int(val, 1, 1000000, &n)) {
+                rc = fail("--length needs a positive integer, got '%s'", val);
+                goto out;
+            }
             g.length = (int)n;
             length_set = 1;
         } else if (!strcmp(a, "--temperature")) {
-            if (!cli_parse_double(val, &d) || d <= 0) return fail("--temperature must be > 0, got '%s'", val);
+            if (!cli_parse_double(val, &d) || d <= 0) {
+                rc = fail("--temperature must be > 0, got '%s'", val);
+                goto out;
+            }
             g.temperature = (float)d;
         } else if (!strcmp(a, "--top-k")) {
-            if (!cli_parse_int(val, 0, 1000000, &n)) return fail("--top-k needs an integer >= 0, got '%s'", val);
+            if (!cli_parse_int(val, 0, 1000000, &n)) {
+                rc = fail("--top-k needs an integer >= 0, got '%s'", val);
+                goto out;
+            }
             g.top_k = (int)n;
         } else if (!strcmp(a, "--seed")) {
-            if (!cli_parse_u64(val, &seed)) return fail("--seed needs a non-negative integer, got '%s'", val);
+            if (!cli_parse_u64(val, &seed)) {
+                rc = fail("--seed needs a non-negative integer, got '%s'", val);
+                goto out;
+            }
         } else if (!strcmp(a, "--count")) {
-            if (!cli_parse_int(val, 1, 10000, &count)) return fail("--count needs a positive integer, got '%s'", val);
+            if (!cli_parse_int(val, 1, 10000, &count)) {
+                rc = fail("--count needs a positive integer, got '%s'", val);
+                goto out;
+            }
         } else if (!strcmp(a, "--data")) {
             data = val;
-        } else if (!strcmp(a, "--stop")) { /* the output ends where this text appears (escapes: \n) */
-            static char stop[256];
-            size_t k = 0, j;
-            for (j = 0; val[j] && k + 1 < sizeof stop; j++) {
-                if (val[j] == '\\' && val[j + 1] == 'n') {
-                    stop[k++] = '\n';
-                    j++;
-                } else {
-                    stop[k++] = val[j];
-                }
+        } else if (!strcmp(a, "--stop")) { /* repeatable (C37): the output ends before the first of them (\\n escapes) */
+            if (n_stops == NMZ_GEN_MAX_STOPS) {
+                rc = fail("at most 16 --stop texts (NMZ_GEN_MAX_STOPS)%s", "");
+                goto out;
             }
-            stop[k] = '\0';
-            g.stop = stop;
+            if (!(stops[n_stops] = stop_text(val))) {
+                rc = fail("out of memory%s", "");
+                goto out;
+            }
+            n_stops++;
         } else if (!strcmp(a, "--context")) {
-            if (!cli_parse_int(val, 1, 100000, &n)) return fail("--context needs a positive integer, got '%s'", val);
+            if (!cli_parse_int(val, 1, 100000, &n)) {
+                rc = fail("--context needs a positive integer, got '%s'", val);
+                goto out;
+            }
             g.context = (int)n;
         } else {
-            return fail("unknown option '%s' for generate (see `help generate`)", a);
+            rc = fail("unknown option '%s' for generate (see `help generate`)", a);
+            goto out;
         }
     }
+    g.stops = (const char *const *)stops;
+    g.n_stops = n_stops;
     /* which items count as "known": --data FILE, else the items stored with
      * the model, else the file it was trained on (decision 111) */
     if (!data && nmz_net_knows_item(st->net, "") < 0 && nmz_net_data_path(st->net) &&
         cli_file_exists(nmz_net_data_path(st->net)))
         data = nmz_net_data_path(st->net);
-    if (new_only && tk) return fail("--new-only is for character models that list items (names)%s", NULL);
-    if (new_only && !data && nmz_net_knows_item(st->net, "") < 0)
-        return fail("--new-only: this model does not record its training items (written by an older NeuroMZ, or "
-                    "not trained on a file); give --data FILE%s", NULL);
-    if (!v || !v->items) { /* running text: one passage per seed, all generated at once */
+    if (new_only && tk) {
+        rc = fail("--new-only is for character models that list items (names)%s", NULL);
+        goto out;
+    }
+    if (new_only && !data && nmz_net_knows_item(st->net, "") < 0) {
+        rc = fail("--new-only: this model does not record its training items (written by an older NeuroMZ, or "
+                  "not trained on a file); give --data FILE%s", NULL);
+        goto out;
+    }
+    if ((!v || !v->items) && count <= 1) { /* one running text: streamed as it comes, the model's cache kept (C37) */
+        char *out = NULL;
+        nmz_status s;
+        if (!length_set) g.length = 300;
+        g.seed = seed;
+        if (!cli_json_enabled()) {
+            g.on_text = print_piece;
+            if (!continuation && g.prime) fputs(g.prime, stdout);
+            fflush(stdout);
+        }
+        if (!st->gen && nmz_gen_session_new(st->net, &st->gen) != NMZ_OK) {
+            rc = lib_fail("generate");
+            goto out;
+        }
+        s = nmz_gen_session_generate(st->gen, &g, &out, NULL);
+        if (s != NMZ_OK) {
+            if (!cli_json_enabled()) printf("\n");
+            rc = lib_fail("generate");
+            goto out;
+        }
+        if (cli_json_enabled()) printf("%s%s\n", continuation || !g.prime ? "" : g.prime, out);
+        else printf("\n");
+        cli_json_int("cached_tokens", nmz_gen_session_reused(st->gen));
+        cli_timing("generate: %d positions of the prime from the session's cache", nmz_gen_session_reused(st->gen));
+        free(out);
+        goto out;
+    }
+    if (!v || !v->items) { /* running texts: one passage per seed, all generated at once */
         char **outs;
-        if (!count) count = 1;
         if (!length_set) g.length = 300;
         g.seed = seed;
         outs = calloc((size_t)count, sizeof *outs);
-        if (!outs) return fail("out of memory%s", NULL);
+        if (!outs) {
+            rc = fail("out of memory%s", NULL);
+            goto out;
+        }
         if (nmz_net_generate_batch(st->net, &g, (int)count, outs, NULL) != NMZ_OK) {
             free(outs);
-            return lib_fail("generate");
+            rc = lib_fail("generate");
+            goto out;
         }
         for (i = 0; i < count; i++) {
-            if (count > 1) printf("--- seed %llu\n", (unsigned long long)(seed + (uint64_t)i));
-            printf("%s%s\n", g.prime ? g.prime : "", outs[i]);
+            printf("--- seed %llu\n", (unsigned long long)(seed + (uint64_t)i));
+            printf("%s%s\n", continuation || !g.prime ? "" : g.prime, outs[i]);
             free(outs[i]);
         }
         free(outs);
-        return 0;
+        goto out;
     }
     /* items (names): stop at the end-of-item token, keep distinct ones. Rows
      * are generated in batches (one forward pass per step for the batch) and
@@ -882,7 +995,10 @@ static int cmd_generate(cli_state *st, int argc, char **argv) {
     if (!length_set) g.length = 64;
     g.stop_at_end = 1;
     seen = calloc((size_t)count, sizeof *seen);
-    if (!seen) return fail("out of memory%s", NULL);
+    if (!seen) {
+        rc = fail("out of memory%s", NULL);
+        goto out;
+    }
     while (made < count && attempts < count * 50) {
         int need = (int)count - made, rows = need, k, r; /* repeated rounds replace duplicates */
         char **outs;
@@ -893,8 +1009,9 @@ static int cmd_generate(cli_state *st, int argc, char **argv) {
         if (!outs || nmz_net_generate_batch(st->net, &g, rows, outs, NULL) != NMZ_OK) {
             for (k = 0; k < made; k++) free(seen[k]);
             free(seen);
+            rc = outs ? lib_fail("generate") : fail("out of memory%s", NULL);
             free(outs);
-            return outs ? lib_fail("generate") : fail("out of memory%s", NULL);
+            goto out;
         }
         for (r = 0; r < rows; r++) {
             char *out = outs[r];
@@ -922,7 +1039,10 @@ static int cmd_generate(cli_state *st, int argc, char **argv) {
     if (made < count) printf("(only %d distinct item(s) after %d attempts)\n", made, attempts);
     for (i = 0; i < made; i++) free(seen[i]);
     free(seen);
-    return 0;
+out:
+    for (i = 0; i < n_stops; i++) free(stops[i]);
+    free(prime_buf);
+    return rc;
 }
 
 /* ----------------------------------------------------------------- train */
@@ -2332,7 +2452,7 @@ static const cmd k_cmds[] = {
     {"step", cmd_step_fwd, "step (same arguments as trace) [--lr X] [--optimizer ...]",
      "Like trace, but in training mode and the weight update is applied: one step you can follow."},
     {"generate", cmd_generate,
-     "generate [--prime TEXT] [--length N] [--temperature X] [--top-k K] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--stop TEXT] [--end]",
+     "generate [--prime TEXT | --prime-file FILE] [--length N] [--temperature X] [--top-k K] [--top-p P] [--repetition-penalty R] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--stop TEXT ...] [--end] [--continuation]",
      "Sample text from a character model. Line-per-item models (names) print --count distinct items\n"
      "  (default 10), each ended by the end-of-item token; items that occur in the training data are\n"
      "  marked and --new-only skips them (the model stores its training file's path and a hash of each\n"
@@ -2343,7 +2463,14 @@ static const cmd k_cmds[] = {
      "  is kept and re-encoded. --context N uses a smaller window; --no-cache recomputes the whole window\n"
      "  at every step (same text, slower: the reference the cache is tested against).\n"
      "  Models with a BPE tokenizer count --length in tokens; --stop TEXT ends the output where TEXT appears\n"
-     "  (\\n for a newline), --end at <|endoftext|>."},
+     "  (\\n for a newline; repeatable: the first of them ends it, and none is printed), --end at\n"
+     "  <|endoftext|>. --top-p P samples among the most likely tokens whose probabilities add up to P\n"
+     "  (nucleus; after --top-k); --repetition-penalty R (> 1) makes tokens already in the text less likely.\n"
+     "  One running text is printed as it is generated (also from a server with generate-stream);\n"
+     "  --continuation prints the generated text only, --prime-file FILE takes a prime with newlines.\n"
+     "  In the shell the model stays loaded and a Transformer's cache is kept between generates: a prime\n"
+     "  that extends the previous text (prime and output) encodes only its new part (a chat's history).\n"
+     "  A program driving the shell: `neuromz --marker TEXT` prints TEXT after each command."},
     {"chat", cmd_chat, "chat [--say TEXT ...] [--length N] [--temperature X] [--top-k K] [--seed S]",
      "A conversation with a text model that has a BPE tokenizer (a dialogue fine-tune, or an imported GPT-2):\n"
      "  each line you type is a turn; the model answers in the format it was trained on\n"
@@ -2446,6 +2573,8 @@ void cli_print_help(const char *topic) {
            "  --ascii  plain ASCII formulas (no Greek letters)\n"
            "  --json   one JSON object per command (stable fields, full precision; docs/USING-NEUROMZ.md section 8)\n"
            "  --echo   a piped shell prints each line it reads (\"> ...\"; by default it prints only the results)\n"
+           "  --marker TEXT  a piped shell prints TEXT on its own line after each command (a program driving it\n"
+           "           knows where a command's output ends, e.g. a streamed generate)\n"
            "  --keep-alive DURATION  remote: the server keeps its GPU loaded this long after each request (30s, 10m, 2h)\n"
            "  --device auto|cpu|cuda  where networks compute (auto: the GPU when this build has CUDA and one\n"
            "           is usable, else the CPU; `show device` says which and why)\n"
@@ -2526,6 +2655,8 @@ static int run_command(cli_state *st, int argc, char **argv) {
                 return fail("%s is for jobs on a neuromz-server; in local mode a command runs here, to its end (use "
                             "--profile NAME with a host, or --host HOST)", argv[k]);
     }
+    /* the generation session's cache is the net's state: any other command may use the net or change it (C37) */
+    if (strcmp(argv[0], "generate")) cli_gen_session_drop(st);
     for (i = 0; i < sizeof k_cmds / sizeof k_cmds[0]; i++)
         if (!strcmp(k_cmds[i].name, argv[0])) {
             int rc, ref = !strcmp(argv[0], "trace") || !strcmp(argv[0], "step") || !strcmp(argv[0], "gradcheck") ||

@@ -450,6 +450,34 @@ neuromz import-gpt2 gpt2/ -o gpt2.nmz             # a Hugging Face GPT-2 checkpo
 neuromz -m F show                                 # layers, normalisation, parameters, stored config
 ```
 
+**Generating text.** One text is printed as it is generated, also from a
+server with `generate-stream`:
+
+```sh
+neuromz -m gpt2.nmz generate --prime "The future of AI is" --length 60 \
+    --top-k 40 --top-p 0.9 --repetition-penalty 1.2 --seed 1
+neuromz -m gpt2.nmz generate --prime-file chat.txt --continuation \
+    --stop '\nUser:' --stop '\nAssistant:' --length 80
+```
+
+`--top-p P` keeps the most likely tokens whose probabilities add up to P
+(after `--top-k`); `--repetition-penalty R` (> 1) makes tokens already in
+the text less likely; `--stop` (repeatable, `\n` for a newline) ends the
+output before the first stop text, which is never printed;
+`--continuation` prints only what was generated; `--prime-file` takes a
+prime with newlines. The same `--seed` gives the same text.
+
+In the shell the model stays loaded, and a Transformer's cache is kept
+between `generate`s: a prime that extends the previous text (its prime
+and output, as a chat's history does) encodes only the new part. Any other
+command lets the cache go. A program can drive the shell through a pipe
+with `neuromz --marker END`, which prints `END` on its own line after each
+command:
+
+```sh
+printf 'load gpt2.nmz\ngenerate --prime-file turn1.txt --length 60\n' | neuromz --marker '<<done>>'
+```
+
 **Every row of a file**:
 
 ```sh
