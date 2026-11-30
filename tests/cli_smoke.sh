@@ -145,6 +145,18 @@ check 0 "seeds of the repeats (one row order each, the same for every group): 7 
 check 0 "both  *2  " "$B" -m "$T/st.nmz" show importance --data "$T/m1.csv" --groups @"$T/groups.txt" --repeats 2   # overlapping: both counted
 check 1 "group 'none' has no inputs" "$B" -m "$T/st.nmz" show importance --data "$T/m1.csv" --groups "a=a;none="
 check 0 '"seeds": \[7, 8\]' "$B" --json -m "$T/st.nmz" show importance --data "$T/m1.csv" --groups @"$T/groups.txt" --repeats 2 --seed 7
+# the verdicts say what holds (C31): a model of y = x, judged on rows where y = -x, does better with x
+# shuffled in every repeat, so its whole interval is below 0 (it was called "no measurable effect")
+awk 'BEGIN { srand(9); print "x,y"; for (i = 0; i < 200; i++) { x = 2 * rand() - 1; printf "%.4f,%.4f\n", x, x } }' >"$T/lin.csv"
+awk -F, 'NR == 1 { print; next } { printf "%s,%.4f\n", $1, -$2 }' "$T/lin.csv" >"$T/inv.csv"
+check 0 "Saved" "$B" new 1 1 --loss mse --seed 2 -o "$T/lin.nmz"
+check 0 "Saved" "$B" -m "$T/lin.nmz" train "$T/lin.csv" --epochs 100 -o "$T/lin.nmz"
+check 0 "below zero (shuffling it lowered the loss: the whole interval is under 0) in 1 group(s): x" \
+    "$B" -m "$T/lin.nmz" show importance --data "$T/inv.csv" --repeats 3
+check_not 0 "measurable" "$B" -m "$T/lin.nmz" show importance --data "$T/inv.csv" --repeats 3
+check 0 '"verdict": "below_zero"' "$B" --json -m "$T/lin.nmz" show importance --data "$T/inv.csv" --repeats 3
+check 0 '"no_effect": false' "$B" --json -m "$T/lin.nmz" show importance --data "$T/inv.csv" --repeats 3
+check 0 "lowered the loss in its one repeat (no interval" "$B" -m "$T/lin.nmz" show importance --data "$T/inv.csv" --repeats 1
 check 0 "Saved" "$B" new 2 20 1 --seed 3 -o "$T/wide.nmz"
 check 0 "more columns: --full shows them" "$B" -m "$T/wide.nmz" show weights
 check 0 "columns j=13..20 of 20" "$B" -m "$T/wide.nmz" show weights --full
@@ -553,6 +565,12 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "" cmp "$T/rp.csv" "$T/lp.csv"   # the server's rows are the program's, bit for bit
     check 0 "per-row predictions and targets" "$B" --profile srv -m sm-st test "$T/m1.csv" --out "$T/rt.csv"
     check 0 "Input importance" "$B" --profile srv -m sm-st show importance --data "$T/m1.csv" --repeats 2
+    # the verdicts remotely: the same model, the same words (C31)
+    check 0 "built on server" "$B" --profile srv new 1 1 --loss mse --seed 2 --name sm-lin --overwrite
+    check 0 "Training model sm-lin" "$B" --profile srv -m sm-lin train "$T/lin.csv" --epochs 100
+    check 0 "below zero (shuffling it lowered the loss: the whole interval is under 0) in 1 group(s): x" \
+        "$B" --profile srv -m sm-lin show importance --data "$T/inv.csv" --repeats 3
+    check 0 '"verdict": "below_zero"' "$B" --json --profile srv -m sm-lin show importance --data "$T/inv.csv" --repeats 3
     # jobs without waiting, batches, deleting (DESIGN C20, S41, S42)
     check 0 "detached: .jobs wait" "$B" --profile srv -m sm-st train "$T/m1.csv" --epochs 2 --detach
     JD=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')

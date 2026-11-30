@@ -200,10 +200,34 @@ static int by_delta(const void *a, const void *b) {
     return (x < y) - (x > y);
 }
 
+/* what a group's loss increase says (C31), each verdict with a reason that holds: with an
+ * interval (2+ repeats) it is above 0, reaches 0, or lies below 0; with one repeat there is no
+ * interval, only the one increase (exactly none, or its sign) */
+enum { V_RAISES, V_NO_EFFECT, V_BELOW, V_UNCHANGED, V_ONE_UP, V_ONE_DOWN, V_NAN, N_VERDICTS };
+static const struct {
+    const char *json, *label, *footer;
+} k_verdict[N_VERDICTS] = {
+    {"raises_loss", "", NULL},
+    {"no_effect", "no measurable effect", "no measurable effect (the interval reaches 0)"},
+    {"below_zero", "below zero", "below zero (shuffling it lowered the loss: the whole interval is under 0)"},
+    {"unchanged", "no effect", "no effect (one repeat: shuffling did not change the loss)"},
+    {"raised_once", "", NULL},
+    {"lowered_once", "lowered the loss", "lowered the loss in its one repeat (no interval: --repeats 2 or more gives one)"},
+    {"not_a_number", "not a number", "not measured (the loss was not a number)"},
+};
+
+static int importance_verdict(const nmz_importance *imp, int g) {
+    double d = imp->delta[g], ci = imp->ci[g];
+    if (isnan(d)) return V_NAN;
+    if (!isnan(ci)) return d - ci > 0.0 ? V_RAISES : d + ci < 0.0 ? V_BELOW : V_NO_EFFECT;
+    if (fabs(d) <= 1e-12 * (1.0 + fabs(imp->base_loss))) return V_UNCHANGED;
+    return d > 0.0 ? V_ONE_UP : V_ONE_DOWN;
+}
+
 /* print and --json an importance result (local and remote alike) */
 void cli_print_importance(const nmz_importance *imp, const char *data) {
     rank_item *it = malloc((size_t)imp->n_groups * sizeof *it + 1);
-    int k, none = 0, shown = 0;
+    int k, shown = 0, v, count[N_VERDICTS] = {0};
     if (!it) return;
     for (k = 0; k < imp->n_groups; k++) {
         it[k].g = k;
@@ -219,18 +243,16 @@ void cli_print_importance(const nmz_importance *imp, const char *data) {
     cli_json_num("scale_ratio", imp->scale_ratio);
     cli_json_begin_arr("groups");
     for (k = 0; k < imp->n_groups; k++) {
-        int g = it[k].g;
-        int no_effect = isnan(imp->delta[g]) || (!isnan(imp->ci[g]) ? imp->delta[g] - imp->ci[g] <= 0.0
-                                                                     : imp->delta[g] <= 1e-12 * (1.0 + imp->base_loss));
+        int g = it[k].g, verdict = importance_verdict(imp, g);
         char ci[48], w[24];
         if (isnan(imp->ci[g])) snprintf(ci, sizeof ci, "%.4g", imp->delta[g]);
         else snprintf(ci, sizeof ci, "%.4g [%.4g, %.4g]", imp->delta[g], imp->delta[g] - imp->ci[g], imp->delta[g] + imp->ci[g]);
         if (isnan(imp->weight[g])) snprintf(w, sizeof w, "-");
         else snprintf(w, sizeof w, "%.4g", imp->weight[g]);
-        none += no_effect;
+        count[verdict]++;
         if (shown < 40 || k == imp->n_groups - 1) {
-            printf("  %4d  %-24.24s %6d  %-26s %-12s%s\n", k + 1, imp->names[g], imp->size[g], ci, w,
-                   no_effect ? "  no measurable effect" : "");
+            printf("  %4d  %-24.24s %6d  %-26s %-12s%s%s\n", k + 1, imp->names[g], imp->size[g], ci, w,
+                   k_verdict[verdict].label[0] ? "  " : "", k_verdict[verdict].label);
             shown++;
         } else if (shown == 40) {
             printf("  ... (%d more; --json has them all)\n", imp->n_groups - 41);
@@ -243,7 +265,8 @@ void cli_print_importance(const nmz_importance *imp, const char *data) {
         cli_json_num("delta", imp->delta[g]);
         cli_json_num("ci95", imp->ci[g]);
         cli_json_num("weight_rms", imp->weight[g]);
-        cli_json_bool("no_effect", no_effect);
+        cli_json_str("verdict", k_verdict[verdict].json);
+        cli_json_bool("no_effect", verdict == V_NO_EFFECT || verdict == V_UNCHANGED);
         if (imp->repeat_delta) { /* each repeat's increase, beside its seed (C26) */
             int r;
             cli_json_begin_arr("repeats");
@@ -290,16 +313,15 @@ void cli_print_importance(const nmz_importance *imp, const char *data) {
             }
         }
     }
-    if (none) {
+    for (v = 0; v < N_VERDICTS; v++) { /* each verdict's groups, with its reason */
         int first = 1;
-        printf("  no measurable effect (the interval reaches 0) in %d group(s):", none);
-        for (k = 0; k < imp->n_groups && none; k++) {
+        if (!count[v] || !k_verdict[v].footer) continue;
+        printf("  %s in %d group(s):", k_verdict[v].footer, count[v]);
+        for (k = 0; k < imp->n_groups; k++) {
             int g = it[k].g;
-            if (isnan(imp->delta[g]) || (!isnan(imp->ci[g]) ? imp->delta[g] - imp->ci[g] <= 0.0
-                                                              : imp->delta[g] <= 1e-12 * (1.0 + imp->base_loss))) {
-                printf("%s %s", first ? "" : ",", imp->names[g]);
-                first = 0;
-            }
+            if (importance_verdict(imp, g) != v) continue;
+            printf("%s %s", first ? "" : ",", imp->names[g]);
+            first = 0;
         }
         printf("\n");
     }
