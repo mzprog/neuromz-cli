@@ -746,8 +746,10 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4
     # generation on the server (C37, P78): streamed, top-p, stops, the penalty, a BPE model
     check 0 "Uploaded" "$B" --profile srv load "$T/b.nmz"
-    "$B" --profile srv -m b $G --continuation 2>/dev/null | grep -a -v "^Using model\|^(generated on" >"$T/rgen"
-    "$B" -m "$T/b.nmz" $G --continuation 2>/dev/null >"$T/lgen"
+    # without the CRs of Windows on both sides: Git Bash's grep keeps or drops a CR depending on how the
+    # streamed pieces reach the pipe, so the last line's CR came and went from run to run
+    "$B" --profile srv -m b $G --continuation 2>/dev/null | tr -d '\r' | grep -a -v "^Using model\|^(generated on" >"$T/rgen"
+    "$B" -m "$T/b.nmz" $G --continuation 2>/dev/null | tr -d '\r' >"$T/lgen"
     check 0 "" cmp "$T/rgen" "$T/lgen"          # the server's text is the program's (the same kernels, the same seed)
     check 0 "generated on" "$B" --profile srv -m b generate --length 5 --prime User: --end
     check 0 "TRACE computed on server" "$B" --profile srv -m sm-names trace --text "Anna"
