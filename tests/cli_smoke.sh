@@ -586,6 +586,21 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         --scale-targets same 2>&1 | grep "^ *loss" >"$T/r_gold"
     check 0 "loss" cat "$T/r_gold"
     check 0 "" cmp "$T/r_gold" "$T/r_gold64"   # the server's windows: the CSV's equal the float64 file's
+    # compressed uploads (C36, P77): zstd when the server takes it; --no-compress and compress = no send it plain
+    awk 'BEGIN { for (i = 0; i < 4000; i++) printf "%.3f,%.3f,%d\n", 2650 + (i % 97) * 0.013, 2649 + (i * 7 % 89) * 0.011, i % 3 }' >"$T/z1.csv"
+    cp "$T/z1.csv" "$T/z2.csv"; echo "1.000,2.000,1" >>"$T/z2.csv"
+    cp "$T/z1.csv" "$T/z3.csv"; echo "1.000,2.000,2" >>"$T/z3.csv"
+    check 0 "sent zstd-compressed" "$B" --profile srv datasets upload "$T/z1.csv"
+    check 0 '"upload_wire_bytes"' "$B" --profile srv --json datasets upload "$T/z2.csv"
+    check_not 0 "zstd" "$B" --profile srv --no-compress datasets upload "$T/z3.csv"
+    { printf 'compress = no\n'; cat "$T/client.conf"; } >"$T/client-nz.conf"   # above every profile
+    cp "$T/z1.csv" "$T/z4.csv"; echo "1.000,2.000,0" >>"$T/z4.csv"
+    NEUROMZ_CLIENT_CONFIG="$T/client-nz.conf"
+    check_not 0 "zstd" "$B" --profile srv datasets upload "$T/z4.csv"
+    { printf 'compress = maybe\n'; cat "$T/client.conf"; } >"$T/client-bad.conf"
+    NEUROMZ_CLIENT_CONFIG="$T/client-bad.conf"
+    check 2 "compress is yes or no" "$B" --profile srv show server
+    NEUROMZ_CLIENT_CONFIG="$T/client.conf"
     check 0 "Training model sm-st" "$B" --profile srv -m sm-st train @"$T/months.txt" --epochs 1 --lr-steps 0.1x1,0.01
     check 0 "Training model sm-st" "$B" --profile srv -m sm-st train "$T/m1.csv" --inputs a,b --targets y --epochs 1
     check 0 "Predicted 5 rows" "$B" --profile srv -m sm-st predict --data "$T/m2.csv" --out "$T/rp.csv" --limit 5

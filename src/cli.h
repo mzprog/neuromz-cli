@@ -42,6 +42,8 @@ typedef struct cli_remote {
     char server_build[192]; /* "neuromz-server 2.0.0-dev, build SHA DATE", asked once when a note names it (C32); room for
                              * the protocol's longest server name and version and a 48-byte build */
     char gpu_driver[16];   /* --gpu-driver or the profile's gpu_driver: sent with every request that computes (C34) */
+    int compress;          /* dataset uploads compressed (zstd) when the server takes them: 1 (default), 0 (C36) */
+    int compress_level;    /* zstd's level, 1..19 (client.conf compress_level; default NMZP_ZSTD_LEVEL) */
 } cli_remote;
 
 typedef struct cli_state {
@@ -117,6 +119,8 @@ const char *cli_server_build(cli_state *st);
 int cli_server_lacks(cli_state *st, char *out, size_t n);
 const char *cli_conf_cpu_kernels(void);
 const char *cli_conf_gpu_driver(void); /* client.conf's gpu_driver, "" = not set (C34) */
+const char *cli_conf_compress(void);       /* client.conf's compress, "" = not set (C36) */
+const char *cli_conf_compress_level(void); /* client.conf's compress_level, "" = not set (C36) */
 const char *cli_conf_cudnn_path(void); /* client.conf's cudnn_path, "" = not set */
 void cli_print_outputs(const float *y, int n_out, int n_cls, const char *const *cls, int ce);
 int cli_read_rows(const char *path, int n_in, float **out, int *n_rows);

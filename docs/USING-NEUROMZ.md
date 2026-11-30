@@ -571,9 +571,25 @@ again three times, from the server's byte, and later the same command
 resumes there too (the server keeps the bytes for 24 hours). The whole
 file is checked against its SHA-256 at the end.
 
+**Uploads are compressed.** Against a server with `upload-zstd` a dataset
+file goes as zstd (a 128 MiB window, as `zstd --long=27`, level 9): a
+study's CSVs travelled as 13–33% of their size, their `.nmzd` copies as
+11–43%, at 30–40 MB/s of compression. The line says it:
+`(uploaded m.csv, 7582.1 KiB, ...: 1047.0 KiB sent zstd-compressed, 14%, 0.3s)`.
+Resuming, dedup and the hash cache work on the file's own bytes, as
+before. `--no-compress` (before the command), or in client.conf
+
+```ini
+compress = no          ; or yes (the default)
+compress_level = 9     ; 1 (fastest) .. 19 (smallest, slow)
+```
+
+above every profile (for all) or inside one.
+
 `--host HOST --token T` uses only what the command line says, not the
 default profile (its token is for its own server), and errors name no
-profile.
+profile; the keys above every profile (`cpu_kernels`, `gpu_driver`,
+`compress`, ...) still apply.
 
 ### Where a call's time goes
 

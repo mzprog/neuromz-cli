@@ -56,6 +56,7 @@ int main(int argc, char **argv) {
     const char *profile = NULL, *host = NULL, *token = NULL, *user = NULL, *project = NULL, *keep_alive = NULL;
     int n_rest = 0, i, rc, quiet = 0;
     const char *kernels = NULL, *gpu_driver = NULL;
+    int no_compress = 0;
     memset(&st, 0, sizeof st);
     cli_timing_init(); /* NEUROMZ_TIMING=1 (C19) */
     cli_timing("main");
@@ -107,6 +108,8 @@ int main(int argc, char **argv) {
                 free(rest);
                 return 2;
             }
+        } else if (!strcmp(a, "--no-compress") && n_rest == 0) { /* dataset uploads as they are (C36) */
+            no_compress = 1;
         } else if ((!strcmp(a, "--gpu-driver") || !strncmp(a, "--gpu-driver=", 13)) && n_rest == 0) { /* C34 */
             gpu_driver = a[12] == '=' ? a + 13 : i + 1 < argc ? argv[++i] : NULL;
             if (!gpu_driver) {
@@ -172,6 +175,24 @@ int main(int argc, char **argv) {
             snprintf(st.remote.gpu_driver, sizeof st.remote.gpu_driver, "%s", want);
         }
         if (cli_conf_cudnn_path()[0]) nmz_cudnn_path_set(cli_conf_cudnn_path());
+    }
+    { /* compressed uploads (C36): --no-compress, else client.conf's compress (yes/no) and compress_level (1..19) */
+        const char *cz = cli_conf_compress(), *lv = cli_conf_compress_level();
+        long level = NMZP_ZSTD_LEVEL;
+        st.remote.compress = 1;
+        if (cz[0] && !strcmp(cz, "no")) st.remote.compress = 0;
+        else if (cz[0] && strcmp(cz, "yes")) {
+            fprintf(stderr, "error: client.conf: compress is yes or no, not '%s'\n", cz);
+            free(rest);
+            return 2;
+        }
+        if (lv[0] && !cli_parse_int(lv, 1, 19, &level)) {
+            fprintf(stderr, "error: client.conf: compress_level is 1..19, not '%s'\n", lv);
+            free(rest);
+            return 2;
+        }
+        st.remote.compress_level = (int)level;
+        if (no_compress) st.remote.compress = 0;
     }
     if (st.remote.active && st.interactive == 0 && n_rest == 0 && cli_stdin_is_tty())
         printf("Remote mode: %s\n", cli_remote_where(&st));

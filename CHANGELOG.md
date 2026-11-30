@@ -14,6 +14,12 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
 ### 2.0.0 items — 2026-11-30
 
+- **Compressed uploads** (C36, P77): dataset files go zstd-compressed
+  (level 9, a 128 MiB window) to a server with `upload-zstd`, resumable by
+  the file's own bytes; the upload line and `--json` (`upload_wire_bytes`)
+  say what was sent. `--no-compress`, or `compress = no` /
+  `compress_level = N` in client.conf. With `--host` and no `--profile`,
+  client.conf's keys above every profile now apply too.
 - **`pack --f64-columns SPEC|auto`** (C35): chosen columns, or every column
   float32 cannot hold exactly (prices), kept as float64 in `.nmzd` version
   2; windows from the file equal the CSV's. A version-2 file is not

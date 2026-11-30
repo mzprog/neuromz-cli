@@ -52,6 +52,10 @@ const char *cli_conf_cpu_kernels(void) { return g_conf_kernels; }
 /* client.conf's gpu_driver and cudnn_path, the same way (C34) */
 static char g_conf_gpu_driver[16], g_conf_cudnn_path[1024];
 const char *cli_conf_gpu_driver(void) { return g_conf_gpu_driver; }
+/* client.conf's compress and compress_level (C36): top level, or the profile's */
+static char g_conf_compress[8], g_conf_compress_level[8];
+const char *cli_conf_compress(void) { return g_conf_compress; }
+const char *cli_conf_compress_level(void) { return g_conf_compress_level; }
 const char *cli_conf_cudnn_path(void) { return g_conf_cudnn_path; }
 
 static void config_path(char *out, size_t n) {
@@ -69,7 +73,9 @@ static char *trim(char *s) {
 
 /* read the profile `want` ("" = the default one) into r; 0 = ok, 1 = no
  * such profile / no file (local), -1 = an error (printed) */
-static int read_profile(const char *want, cli_remote *r, int *is_local) {
+/* top_only: the keys above every profile only (cpu_kernels, gpu_driver, cudnn_path, compress, compress_level), as with
+ * --host and no --profile (C24, C36) */
+static int read_profile(const char *want, cli_remote *r, int *is_local, int top_only) {
     char path[1024], line[1024], section[64] = "", def[64] = "", chosen[64];
     FILE *f;
     int line_no = 0, found = 0, pass;
@@ -88,6 +94,7 @@ static int read_profile(const char *want, cli_remote *r, int *is_local) {
         line_no = 0;
         section[0] = '\0';
         if (pass == 1) {
+            if (top_only) break;
             snprintf(chosen, sizeof chosen, "%s", want && *want ? want : def);
             if (!chosen[0]) break;
         }
@@ -121,6 +128,8 @@ static int read_profile(const char *want, cli_remote *r, int *is_local) {
                 if (!section[0] && !strcmp(k, "cpu_kernels")) snprintf(g_conf_kernels, sizeof g_conf_kernels, "%s", v);
                 if (!section[0] && !strcmp(k, "gpu_driver")) snprintf(g_conf_gpu_driver, sizeof g_conf_gpu_driver, "%s", v);
                 if (!section[0] && !strcmp(k, "cudnn_path")) snprintf(g_conf_cudnn_path, sizeof g_conf_cudnn_path, "%s", v);
+                if (!section[0] && !strcmp(k, "compress")) snprintf(g_conf_compress, sizeof g_conf_compress, "%s", v);
+                if (!section[0] && !strcmp(k, "compress_level")) snprintf(g_conf_compress_level, sizeof g_conf_compress_level, "%s", v);
                 continue;
             }
             if (strcmp(section, chosen)) continue;
@@ -132,6 +141,11 @@ static int read_profile(const char *want, cli_remote *r, int *is_local) {
             if (!strcmp(k, "gpu_driver") || !strcmp(k, "cudnn_path")) { /* the same (C34) */
                 if (k[0] == 'g') snprintf(g_conf_gpu_driver, sizeof g_conf_gpu_driver, "%s", v);
                 else snprintf(g_conf_cudnn_path, sizeof g_conf_cudnn_path, "%s", v);
+                continue;
+            }
+            if (!strcmp(k, "compress") || !strcmp(k, "compress_level")) { /* the same (C36) */
+                if (!strcmp(k, "compress")) snprintf(g_conf_compress, sizeof g_conf_compress, "%s", v);
+                else snprintf(g_conf_compress_level, sizeof g_conf_compress_level, "%s", v);
                 continue;
             }
             if (!strcmp(k, "mode")) {
@@ -290,8 +304,9 @@ int cli_remote_setup(cli_state *st, const char *profile, const char *host, const
     memset(r, 0, sizeof *r);
     r->port = NMZP_DEFAULT_PORT;
     /* --host without --profile: only the command line's settings, not the default profile's (C24): its
-     * token is for its own server, and errors then name no profile that was not used */
-    if (!(host && !profile) && (rc = read_profile(profile, r, &local)) < 0) return 1;
+     * token is for its own server, and errors then name no profile that was not used. The keys above every
+     * profile (the CPU kernels, the GPU driver, compression) still apply (C36). */
+    if ((rc = read_profile(host && !profile ? NULL : profile, r, &local, host && !profile)) < 0) return 1;
     if (user) {
         if (!nmzp_name_valid(user)) {
             fprintf(stderr, "error: --user takes a user name, got '%s'\n", user);
@@ -542,16 +557,58 @@ static int upload(cli_state *st, req *r, const void *data, size_t n, reply *rp) 
     return rp->status;
 }
 
-/* a resumable upload's stream: n bytes from where the server's end, "size" the whole file's */
-static int upload_part(cli_state *st, req *r, const void *data, size_t n, long long total, reply *rp) {
+/* a dataset upload's request (§8.1): resumable from offset when the server can (P67), compressed when it takes
+ * zstd and the program may (C36, P77); the stream is data[offset .. total) */
+typedef struct memrd {
+    const char *p;
+    size_t left;
+} memrd;
+
+static long memrd_read(void *user, void *buf, size_t max) {
+    memrd *m = (memrd *)user;
+    size_t k = m->left < max ? m->left : max;
+    memcpy(buf, m->p, k);
+    m->p += k;
+    m->left -= k;
+    return (long)k;
+}
+
+static int upload_dataset(cli_state *st, const char *name, const char *format, const char *labels, int resume,
+                          long long offset, const char *sha, const char *data, size_t total, int zstd, reply *rp,
+                          uint64_t *wire) {
     nmzp_client *c = remote_client(st);
+    req r;
     memset(rp, 0, sizeof *rp);
-    nmzp_mw_kint(&r->w, "size", total);
-    nmzp_mw_end_map(&r->w);
-    cli_timing("%s: request built", r->op);
-    rp->status = c ? nmzp_call_upload_mem(c, &r->b, data, n, &rp->v, &rp->e) : -1;
-    nmzp_buf_free(&r->b);
-    cli_timing("%s: %.1f MiB sent, answered", r->op, (double)n / 1048576.0);
+    *wire = 0;
+    begin(&r, "datasets.upload");
+    nmzp_mw_kstr(&r.w, "name", name);
+    nmzp_mw_kstr(&r.w, "format", format);
+    if (labels) nmzp_mw_kstr(&r.w, "labels", labels);
+    nmzp_mw_kbool(&r.w, "overwrite", 1);
+    if (resume) {
+        nmzp_mw_kbool(&r.w, "resume", 1);
+        nmzp_mw_kint(&r.w, "offset", offset);
+    }
+    if (resume || zstd) nmzp_mw_kstr(&r.w, "sha256", sha); /* compressed: the server checks what it decoded */
+    if (zstd) nmzp_mw_kstr(&r.w, "encoding", "zstd");
+    nmzp_mw_kint(&r.w, "size", (long long)total);
+    nmzp_mw_end_map(&r.w);
+    cli_timing("%s: request built", r.op);
+    if (!c) {
+        rp->status = -1;
+    } else if (zstd) {
+        memrd m;
+        m.p = data + offset;
+        m.left = total - (size_t)offset;
+        rp->status = nmzp_call_upload_zstd(c, &r.b, (uint64_t)(total - (size_t)offset), st->remote.compress_level, memrd_read,
+                                           &m, &rp->v, &rp->e, wire);
+    } else {
+        rp->status = nmzp_call_upload_mem(c, &r.b, data + offset, total - (size_t)offset, &rp->v, &rp->e);
+        *wire = rp->status == 0 ? (uint64_t)(total - (size_t)offset) : 0;
+    }
+    nmzp_buf_free(&r.b);
+    cli_timing("%s: %.1f MiB sent%s, answered", r.op, (double)(total - (size_t)offset) / 1048576.0,
+               zstd ? " (zstd)" : "");
     return rp->status;
 }
 
@@ -691,9 +748,19 @@ static void hash_store(const char *abs, long long size, long long mtime, const c
 /* upload a local file as a dataset (once: named by its content); the name into out */
 static int need_cap(cli_state *st, const char *cap, const char *what);
 
+/* the server refused the compressed stream itself (its window limit, or compressed uploads switched off) */
+static int zstd_refused(const reply *rp) {
+    return rp->status == 1 && ((!strcmp(rp->e.name, "payload_too_large") && strstr(rp->e.message, "window")) ||
+                               (!strcmp(rp->e.name, "bad_request") && strstr(rp->e.message, "uncompressed")));
+}
+
 static int put_dataset(cli_state *st, const char *file, const char *format, const char *labels, char *out, size_t n) {
     char hex[65], base[48], *abs;
     size_t len = 0, i, w = 0;
+    int zstd = 0;
+    long long sent_from = 0;
+    uint64_t wire = 0;
+    double t0 = 0;
     char *data = NULL;
     const char *b = file;
     long long fsize = 0, mtime = 0;
@@ -744,6 +811,8 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
     }
     reply_free(&rp);
     if (!data && !(data = read_all(file, &len))) return fprintf(stderr, "error: cannot read %s\n", file), 1;
+    zstd = st->remote.compress && nmzp_client_has(remote_client(st), "upload-zstd"); /* C36, P77 */
+    t0 = cli_now();
     if (nmzp_client_has(remote_client(st), "upload-resume")) { /* resumed from the server's bytes (C25, P67) */
         static const int wait_s[] = {2, 5, 10};
         int attempt;
@@ -760,15 +829,15 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
                 printf("(resuming the upload of %s at %.1f of %.1f MiB: the server kept what it received)\n", file,
                        offset / 1048576.0, len / 1048576.0);
             cli_timing("%s: the server holds %lld bytes of it", file, offset);
-            begin(&r, "datasets.upload");
-            nmzp_mw_kstr(&r.w, "name", out);
-            nmzp_mw_kstr(&r.w, "format", format);
-            if (labels) nmzp_mw_kstr(&r.w, "labels", labels);
-            nmzp_mw_kbool(&r.w, "overwrite", 1);
-            nmzp_mw_kbool(&r.w, "resume", 1);
-            nmzp_mw_kint(&r.w, "offset", offset);
-            nmzp_mw_kstr(&r.w, "sha256", hex);
-            upload_part(st, &r, data + offset, len - (size_t)offset, (long long)len, &rp);
+            upload_dataset(st, out, format, labels, 1, offset, hex, data, len, zstd, &rp, &wire);
+            sent_from = offset;
+            if (zstd && zstd_refused(&rp)) { /* this server's window limit (or a switch): the same bytes, uncompressed */
+                fprintf(stderr, "note: %s did not take the compressed stream (%s): sending %s uncompressed\n",
+                        cli_remote_where(st), rp.e.message, file);
+                reply_free(&rp);
+                zstd = 0;
+                continue;
+            }
             if (rp.status >= 0 || attempt == 3) break;
             fprintf(stderr, "(the connection to %s was lost during the upload of %s: %s; trying again in %d s, from what the "
                             "server received)\n",
@@ -777,12 +846,14 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
             cli_sleep_ms(wait_s[attempt] * 1000);
         }
     } else {
-        begin(&r, "datasets.upload");
-        nmzp_mw_kstr(&r.w, "name", out);
-        nmzp_mw_kstr(&r.w, "format", format);
-        if (labels) nmzp_mw_kstr(&r.w, "labels", labels);
-        nmzp_mw_kbool(&r.w, "overwrite", 1);
-        upload(st, &r, data, len, &rp);
+        upload_dataset(st, out, format, labels, 0, 0, hex, data, len, zstd, &rp, &wire);
+        if (zstd && zstd_refused(&rp)) {
+            fprintf(stderr, "note: %s did not take the compressed stream (%s): sending %s uncompressed\n",
+                    cli_remote_where(st), rp.e.message, file);
+            reply_free(&rp);
+            zstd = 0;
+            upload_dataset(st, out, format, labels, 0, 0, hex, data, len, 0, &rp, &wire);
+        }
     }
     free(data);
     if (rp.status != 0) {
@@ -792,7 +863,16 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
         reply_free(&rp);
         return rc;
     }
-    printf("(uploaded %s, %.1f KiB, to %s as dataset %s)\n", file, len / 1024.0, cli_remote_where(st), out);
+    if (zstd) { /* what went over the wire (C36) */
+        double kib = (double)(len - (size_t)sent_from) / 1024.0;
+        printf("(uploaded %s, %.1f KiB, to %s as dataset %s: %.1f KiB%s sent zstd-compressed, %.0f%%, %.1fs)\n", file,
+               len / 1024.0, cli_remote_where(st), out, (double)wire / 1024.0, sent_from ? " of the rest" : "",
+               kib > 0 ? 100.0 * ((double)wire / 1024.0) / kib : 0.0, cli_now() - t0);
+    } else {
+        printf("(uploaded %s, %.1f KiB, to %s as dataset %s)\n", file, len / 1024.0, cli_remote_where(st), out);
+    }
+    cli_json_int("upload_bytes", (long long)len);
+    cli_json_int("upload_wire_bytes", (long long)(zstd ? wire : (uint64_t)(len - (size_t)sent_from)));
     reply_free(&rp);
     return 0;
 }
@@ -1265,7 +1345,7 @@ static const char *const k_known_caps[] = {
     "retention",      "persistent-jobs",  "batches",      "datasets-nmzd",   "data-columns",      "data-windows",
     "train-datasets", "predict-jobs",     "importance-jobs", "gpu-release",  "jobs-delete",       "job-preparing",
     "upload-resume",  "importance-outputs", "data-windows-2", "train-curriculum", "model-queue",   "build-id",
-    "gpu-driver",     "nmzd-f64",
+    "gpu-driver",     "nmzd-f64",       "upload-zstd",
     NULL};
 
 int cli_server_lacks(cli_state *st, char *out, size_t n) {

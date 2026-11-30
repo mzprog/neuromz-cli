@@ -444,3 +444,21 @@ C35. **`pack --f64-columns SPEC|auto`: prices kept exact** (the library's
     file to a server without `nmzd-f64` stops before sending it, naming the
     server's build and what it lacks (`need_cap`): the server would only
     say "version 2 (this library reads 1)" after the upload.
+
+C36. **Dataset uploads compressed** (PROTOCOL P77, the server's S52).
+    When the server announces `upload-zstd`, a dataset file is sent as
+    one zstd frame (level `compress_level`, 9 by default, 1..19; window
+    128 MiB), read and compressed as it is sent, with its SHA-256 in the
+    request so the server checks what it decoded. A resumable upload asks
+    the server's offset (in the file's bytes) and compresses the rest from
+    there. `--no-compress` (before the command) or `compress = no` in
+    client.conf (above every profile, or in one) sends files as they are;
+    a server whose window limit refuses the stream gets the same file
+    uncompressed, with a note. The upload line says what went over the
+    wire ("N KiB sent zstd-compressed, P%"), and `--json` has
+    `upload_bytes` and `upload_wire_bytes`. Model uploads stay plain (an
+    `.nmz` is float32 weights: little to gain). Also: `--host` without
+    `--profile` now reads client.conf's keys above every profile
+    (`cpu_kernels`, `gpu_driver`, `cudnn_path`, `compress`,
+    `compress_level`), still no profile's (C24): those are the program's
+    preferences, not a server's settings.

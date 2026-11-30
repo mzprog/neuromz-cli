@@ -2452,6 +2452,8 @@ void cli_print_help(const char *topic) {
            "  --cpu-kernels fast|reference  the CPU code (fast by default; trace/step/gradcheck: reference)\n"
            "  --gpu-driver native|cudnn  the GPU code: native (default) or cuDNN for the convolutions, where it\n"
            "           is installed (cudnn_path in client.conf or NMZ_CUDNN_PATH); remotely sent with each request\n"
+           "  --no-compress  remote: send dataset files as they are (by default zstd, when the server takes it;\n"
+           "           compress = no and compress_level = 1..19 in client.conf)\n"
            "  --profile NAME  use a profile of client.conf (a neuromz-server, or mode = local)\n"
            "  --host HOST[:PORT] --token TOKEN   a neuromz-server without a profile\n"
            "  --user NAME  a password login (the password: password_command or password_env of the profile,\n"
