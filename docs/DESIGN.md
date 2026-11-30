@@ -357,3 +357,15 @@ C29. **Data on the server without a job.** `datasets upload FILE...` sends
     wins). `help datasets`. With the server's model queue (S44, P71) a
     study submits its curriculum call and its shuffled call at once, into
     one batch.
+
+C30. **The CPU kernels: fast by default, the reference on request.** The
+    library's decision 208 gives two CPU paths. The program uses the fast
+    one for everything that trains or predicts (`--cpu-kernels fast|
+    reference`, or `cpu_kernels = ...` in client.conf, at the top or in a
+    profile; the flag wins), and always the reference for `trace`, `step`,
+    `gradcheck` and `compare`: those commands show the arithmetic, and it
+    is the reference's. `show device` says which kernels run, with their
+    instruction set and threads (and, remotely, the server's). The program
+    is built with OpenMP when the compiler has it (`NMZ_OPENMP` ON):
+    `OMP_NUM_THREADS` sets the threads; on a CPU with hyper-threads the
+    physical cores are usually the fastest choice.

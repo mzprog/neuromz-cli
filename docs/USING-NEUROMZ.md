@@ -392,6 +392,20 @@ configuration. `-o FILE` saves after training; the optimizer state is saved
 too, so a later `train` continues where it stopped (`save --no-optimizer`
 omits it). Out of GPU memory is an error suggesting a smaller `--batch`.
 
+### CPU speed: the fast kernels
+
+On the CPU the program runs the library's fast kernels (a packed GEMM with
+AVX2/FMA when the CPU has it, threads, vectorised element-wise code):
+training is 4–9× faster than with the reference loops, about PyTorch's
+speed on the CPU (library decision 208). Their results are deterministic on
+a machine but differ from the reference in the last digits (1e-7 of a pass,
+up to ~1e-4 of the loss after a few epochs). `--cpu-kernels reference` (or
+`cpu_kernels = reference` in client.conf) runs the reference loops, bit for
+bit what earlier versions computed; `trace`, `step`, `gradcheck` and
+`compare` always do. `show device` says which run. Threads: `OMP_NUM_THREADS`
+(on a CPU with hyper-threads, the number of physical cores is usually
+fastest); a server's `[compute] cpu_threads`.
+
 ## 6. Test, predict, generate, save
 
 ```sh
@@ -715,8 +729,8 @@ Stated as they are on `2.0.0-dev`:
 * **Float32 only.**
 * **Speed**: the GPU backend is im2col + cuBLAS: about 3× slower than
   PyTorch/cuDNN on a VGG-sized CNN, 1.4× slower on a small Transformer,
-  faster than PyTorch eager on very small nets. The CPU is several times
-  slower than PyTorch's (oneDNN). GPU memory for Transformers is about twice
+  faster than PyTorch eager on very small nets. On the CPU the fast kernels train at 0.8–1.3× PyTorch's
+  time on the library's benchmarks (bench/; the reference loops: 4–9×). GPU memory for Transformers is about twice
   PyTorch's (measured in neuromz-experiments).
 * **Remote mode**: no TLS (trusted networks or a tunnel only); one GPU per
   server; datasets and models must fit the server's upload limits.

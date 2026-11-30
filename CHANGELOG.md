@@ -14,6 +14,10 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
 ### The remaining gaps of a study — 2026-11-29
 
+- **Fast CPU kernels by default** (C30; the library's decision 208):
+  `--cpu-kernels fast|reference`, `cpu_kernels` in client.conf; `show
+  device` names them; trace, step, gradcheck and compare always use the
+  reference; built with OpenMP threads.
 - **`datasets upload FILE...`** (C29): data on the server without a job
   (dedup by SHA-256, the hash cache, resume, globs, @LIST), each dataset's
   name printed and in `--json`; job commands take those names; `help
