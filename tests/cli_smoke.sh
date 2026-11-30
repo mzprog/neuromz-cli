@@ -621,7 +621,9 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     cp "$T/z1.csv" "$T/z2.csv"; echo "1.000,2.000,1" >>"$T/z2.csv"
     cp "$T/z1.csv" "$T/z3.csv"; echo "1.000,2.000,2" >>"$T/z3.csv"
     check 0 "sent zstd-compressed" "$B" --profile srv datasets upload "$T/z1.csv"
-    check 0 '"upload_wire_bytes"' "$B" --profile srv --json datasets upload "$T/z2.csv"
+    # the upload's figures inside the file's object, not loose in the array (invalid JSON before)
+    check 0 '"datasets": \[{"file": "[^"]*z2\.csv", "upload_bytes": [0-9]*, "upload_wire_bytes": [0-9]*, "name": "[^"]*", "ok": true}\]' \
+        "$B" --profile srv --json datasets upload "$T/z2.csv"
     check_not 0 "zstd" "$B" --profile srv --no-compress datasets upload "$T/z3.csv"
     { printf 'compress = no\n'; cat "$T/client.conf"; } >"$T/client-nz.conf"   # above every profile
     cp "$T/z1.csv" "$T/z4.csv"; echo "1.000,2.000,0" >>"$T/z4.csv"

@@ -810,14 +810,19 @@ static int c_store(cli_state *st, int argc, char **argv, int models) {
         cli_json_begin_arr("datasets");
         for (k = 0; k < nf; k++) {
             char name[96];
+            /* the file's object first: the upload writes its figures (upload_bytes, upload_wire_bytes; C36) in it,
+             * not loose in the array */
+            cli_json_begin_obj(NULL);
+            cli_json_str("file", files[k]);
             if (remote_put_data(st, files[k], format, name, sizeof name)) {
+                cli_json_bool("ok", 0);
+                cli_json_end_obj();
                 rc = 1;
                 continue;
             }
             printf("Dataset %s: %s\n", name, files[k]);
-            cli_json_begin_obj(NULL);
-            cli_json_str("file", files[k]);
             cli_json_str("name", name);
+            cli_json_bool("ok", 1);
             cli_json_end_obj();
         }
         cli_json_end_arr();
