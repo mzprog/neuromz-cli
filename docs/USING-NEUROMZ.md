@@ -452,8 +452,11 @@ significant digits).
 `show importance --data FILE [--groups SPEC|@FILE] [--repeats N] [--seed N]`
 measures **permutation importance**: how much the loss grows when a group
 of inputs is shuffled between the samples, with a 95 % interval over the
-repeats, ranked, with the first layer's weight norms beside it and the
-groups that have no measurable effect. Groups: `inputs` (each value),
+repeats, ranked, with the first layer's weight norms beside it and a
+verdict for each group that has one, with its reason: **no measurable
+effect** (the interval reaches 0), **below zero** (the whole interval is
+under 0: shuffling the group lowered the loss), and with one repeat (no
+interval) **no effect** or **lowered the loss in its one repeat**. Groups: `inputs` (each value),
 `features` (a window's feature over every step), `ages:N` (N steps of a
 window, from the end), `NAME=COLS;NAME=COLS`, or `@FILE` with one
 `NAME=COLS` per line (blank lines and `#` comments skipped). Groups may
@@ -507,6 +510,18 @@ followed at once by `train @months.txt --shuffle-files --epochs 12 --detach
 --queue-batch b4` queues the second behind the first (`jobs show`: "waiting
 for j31"); if the first fails or is cancelled, the second is cancelled too,
 naming it.
+
+A batch is taken whole, even past the server's queue limits (a server with
+the capability `queue-hold`): a sweep of 20 jobs against a `max_queued_jobs`
+of 16 queues 16 and **holds** the other 4 (`held`, "waiting for room in the
+queue (... max_queued_jobs 16 ...)"), which join the queue in order as jobs
+start. `jobs cancel` ends a held job at once; `batch cancel B` ends all of
+B's jobs, held ones included. Outside a batch a full queue still says
+`queue_full`.
+
+`neuromz --version` and `show server` name the builds ("SHA DATE": the git
+commit and the build date) of the program, the server and their libraries;
+an older server is named by its build, with the capabilities it lacks.
 
 A job is `queued`, then `preparing` (reading its model and data; `jobs
 show` and `jobs list` show the time so far), then `running`, then
@@ -592,7 +607,7 @@ doubles `%.17g`; NaN is `null`):
 | `train` | `history` (`epoch`, `loss`, `accuracy`, `val_loss`, `val_accuracy`, `lr`, `improved`), `files`, `samples`, `epochs`, `loss`, `accuracy`, `val_loss`, `val_accuracy`, `best_epoch`, `converged`, `norm_fit_rows`; remotely also `job` |
 | `test` | `samples`, `loss`, `accuracy`, `perplexity`?, `heads`? (`kind`, `first`, `count`, `weight`, `loss`, `accuracy`), `confusion`?, `out`? |
 | `predict` | `outputs` (one sample); with `--data`: `rows`, `out` |
-| `show importance` | `samples`, `repeats`, `base_loss`, `scale_ratio`, `groups` (`rank`, `name`, `inputs`, `delta`, `ci95`, `weight_rms`, `no_effect`) |
+| `show importance` | `samples`, `repeats`, `base_loss`, `scale_ratio`, `groups` (`rank`, `name`, `inputs`, `delta`, `ci95`, `weight_rms`, `verdict`, `no_effect`, `repeats`?, `targets`?), `seeds`?, `target_base`? |
 | `pack` | `in`, `out`, `rows`, `cols`, `bytes_in`, `bytes_out`, `columns` |
 | `release` | `freed_mb`, `held_mb`, `context_released` |
 | any other | `output` and `messages` |

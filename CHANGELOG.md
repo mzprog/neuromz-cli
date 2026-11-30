@@ -12,6 +12,24 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### A field report's fixes; the Windows check — 2026-11-30
+
+- **Importance verdicts that hold** (C31): an interval wholly below 0 is
+  "below zero (shuffling it lowered the loss ...)", no longer "no
+  measurable effect"; one repeat says "no effect", "lowered the loss in its
+  one repeat" or nothing, never an interval it does not have. `--json`:
+  `verdict` per group; `no_effect` is false for a below-zero group.
+- **Build ids** (C32): `--version` prints the program's, the library's and
+  the protocol's builds ("SHA DATE"); `show server` the server's and its
+  library's, and the capabilities this program uses that an older server
+  lacks; every older-server error or note names the server's build, lists
+  what it lacks, and the importance note says what `--seed` does there.
+- **Held jobs** (C33): a batch's job past the server's queue limits shows
+  as `held` with its reason in `jobs list|show`, batch lines and
+  `--detach`.
+- Smoke test: `predict --rows` compared through the same filter on both
+  sides (Git Bash's sed and grep drop the CR of Windows' CRLF).
+
 ### The remaining gaps of a study — 2026-11-29
 
 - **Fast CPU kernels by default** (C30; the library's decision 208):

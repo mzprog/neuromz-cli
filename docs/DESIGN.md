@@ -225,7 +225,8 @@ C15. **Every row, in full precision, locally and as a server job.**
 C16. **Importance is permutation importance, with intervals.** Weight norms
     alone mislead when inputs are not on one scale (the program says so);
     shuffling a group's columns measures what the model uses. The ranked
-    table marks groups whose interval reaches 0 as "no measurable effect".
+    table marks groups whose interval reaches 0 as "no measurable effect"
+    (C31: and the other verdicts, each with a reason that holds).
     Remotely it is `jobs.importance`.
 
 C17. **Remote calls on known files cost nothing on the client either.** A
@@ -369,3 +370,52 @@ C30. **The CPU kernels: fast by default, the reference on request.** The
     is built with OpenMP when the compiler has it (`NMZ_OPENMP` ON):
     `OMP_NUM_THREADS` sets the threads; on a CPU with hyper-threads the
     physical cores are usually the fastest choice.
+
+### A field report's fixes; the Windows check (2026-11-30)
+
+C31. **Every importance verdict says what holds.** C16's rule called a
+    group "no measurable effect (the interval reaches 0)" whenever the
+    interval's lower end was at or below 0 — also when the whole interval
+    lay below it (-0.00059 to -0.00026 in the field report), where
+    shuffling the group measurably *lowered* the loss. The verdicts now,
+    each with its reason: with an interval (2 or more repeats) above 0, no
+    label (shuffling raises the loss); reaching 0, "no measurable effect
+    (the interval reaches 0)"; wholly below 0, "below zero (shuffling it
+    lowered the loss: the whole interval is under 0)". With one repeat
+    there is no interval: an increase of exactly 0 is "no effect (one
+    repeat: shuffling did not change the loss)", a negative one "lowered
+    the loss in its one repeat", a positive one no label; a loss that is
+    not a number is "not measured". The table shows the short form, the
+    footer each verdict's groups with the reason. `--json` has `verdict`
+    per group (`raises_loss`, `no_effect`, `below_zero`, `unchanged`,
+    `raised_once`, `lowered_once`, `not_a_number`) and `no_effect` true for
+    `no_effect` and `unchanged` only — a below-zero group was `no_effect:
+    true` before. One function prints local and remote results, so both
+    say the same. Tested by the smoke test: a model of y = x judged on rows
+    where y = -x, locally and on the server.
+
+C32. **A build id in every version line; an older server is named and
+    what it lacks is listed.** `neuromz --version` prints the program's,
+    the library's and the protocol library's builds ("SHA DATE": the git
+    short SHA, `-dirty` for a modified tree, the build date; stamped at
+    every build by `cmake/build_id.cmake`). `show server` gives the
+    server's and its library's build (PROTOCOL P73; "build not reported:
+    older than build ids" for an older server) and, when the server lacks
+    capabilities this program uses (a fixed list, leaving out the ones a
+    server's configuration decides), "Older than this program (...): it
+    lacks N capabilities it uses: ...". Every error and note about a
+    missing capability names the server's build and lists everything it
+    lacks. The importance note for an older server says exactly what
+    `--seed` does there: it still decides the permutations (the same seed
+    gives the same ranking), but as one generator for every group and
+    repeat, so there is no seed per repeat and the groups are not compared
+    on the same draws; and there are no per-target terms. The build is
+    asked once (`server.capabilities`), only when a note needs it.
+
+C33. **Held jobs are shown as such** (the server's S46, PROTOCOL P74). A
+    batch's job past the queue's limits is `held`: `jobs list` and `jobs
+    show` print the state and its `waiting` reason, batch lines (`batch
+    list|show`, `show progress-status`) say ", N held for room in the
+    queue", `--detach` says "is held on SERVER ... (for room in the queue
+    ...)" (and `--json` `state`), and a followed job prints "held ..." and
+    then "queued: it has its place in the queue now".
