@@ -20,7 +20,12 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
   of memory", as every other call does.
 - **The smoke test's GPT-2 checks on Windows**: the continuations are
   compared without the CRs of Windows' text-mode output (they were
-  PyTorch's, but none matched).
+  PyTorch's, but none matched); so is the server's streamed text with the
+  program's (it failed about one run in three).
+- **`datasets upload --json` is valid JSON again** (C36): a file that was
+  sent wrote `upload_bytes` and `upload_wire_bytes` loose in the
+  `datasets` array; they are now in the file's object, which also has
+  `ok`.
 
 ### 2.0.0 items — 2026-11-30
 

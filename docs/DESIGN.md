@@ -456,7 +456,9 @@ C36. **Dataset uploads compressed** (PROTOCOL P77, the server's S52).
     a server whose window limit refuses the stream gets the same file
     uncompressed, with a note. The upload line says what went over the
     wire ("N KiB sent zstd-compressed, P%"), and `--json` has
-    `upload_bytes` and `upload_wire_bytes`. Model uploads stay plain (an
+    `upload_bytes` and `upload_wire_bytes` (for `datasets upload`, in each
+    file's object, with `ok`; a file the server has already is not sent
+    and has neither). Model uploads stay plain (an
     `.nmz` is float32 weights: little to gain). Also: `--host` without
     `--profile` now reads client.conf's keys above every profile
     (`cpu_kernels`, `gpu_driver`, `cudnn_path`, `compress`,
