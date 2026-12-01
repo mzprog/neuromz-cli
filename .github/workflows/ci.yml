@@ -79,7 +79,7 @@ jobs:
             b=$(cmake --build "$d" --config Release 2>&1 | grep -E -i "error|undefined reference|unresolved|warning:" | head -25)
             t=""
             if [ -f "$d/Testing/Temporary/LastTestsFailed.log" ]; then
-              t=$(ctest --test-dir "$d" -C Release --rerun-failed --output-on-failure 2>&1 | grep -E -v "^ *[0-9]+: (ok|PASS) " | tail -60)
+              t=$(ctest --test-dir "$d" -C Release --rerun-failed --output-on-failure 2>&1 | grep -E -A5 "FAIL|Sanitizer|runtime error|checks, " | head -80)
             fi
             out="$out[$d] build:%0A$b%0A[$d] tests:%0A$t%0A"
           done
@@ -115,7 +115,7 @@ jobs:
             b=$(cmake --build "$d" --config Release 2>&1 | grep -E -i "error|undefined reference|unresolved|warning:" | head -25)
             t=""
             if [ -f "$d/Testing/Temporary/LastTestsFailed.log" ]; then
-              t=$(ctest --test-dir "$d" -C Release --rerun-failed --output-on-failure 2>&1 | grep -E -v "^ *[0-9]+: (ok|PASS) " | tail -60)
+              t=$(ctest --test-dir "$d" -C Release --rerun-failed --output-on-failure 2>&1 | grep -E -A5 "FAIL|Sanitizer|runtime error|checks, " | head -80)
             fi
             out="$out[$d] build:%0A$b%0A[$d] tests:%0A$t%0A"
           done
@@ -147,7 +147,7 @@ jobs:
             b=$(cmake --build "$d" --config Release 2>&1 | grep -E -i "error|undefined reference|unresolved|warning:" | head -25)
             t=""
             if [ -f "$d/Testing/Temporary/LastTestsFailed.log" ]; then
-              t=$(ctest --test-dir "$d" -C Release --rerun-failed --output-on-failure 2>&1 | grep -E -v "^ *[0-9]+: (ok|PASS) " | tail -60)
+              t=$(ctest --test-dir "$d" -C Release --rerun-failed --output-on-failure 2>&1 | grep -E -A5 "FAIL|Sanitizer|runtime error|checks, " | head -80)
             fi
             out="$out[$d] build:%0A$b%0A[$d] tests:%0A$t%0A"
           done
@@ -194,7 +194,7 @@ jobs:
             b=$(cmake --build "$d" --config Release 2>&1 | grep -E -i "error|undefined reference|unresolved|warning:" | head -25)
             t=""
             if [ -f "$d/Testing/Temporary/LastTestsFailed.log" ]; then
-              t=$(ctest --test-dir "$d" -C Release --rerun-failed --output-on-failure 2>&1 | grep -E -v "^ *[0-9]+: (ok|PASS) " | tail -60)
+              t=$(ctest --test-dir "$d" -C Release --rerun-failed --output-on-failure 2>&1 | grep -E -A5 "FAIL|Sanitizer|runtime error|checks, " | head -80)
             fi
             out="$out[$d] build:%0A$b%0A[$d] tests:%0A$t%0A"
           done
@@ -243,7 +243,7 @@ jobs:
             b=$(cmake --build "$d" --config Release 2>&1 | grep -E -i "error|undefined reference|unresolved|warning:" | head -25)
             t=""
             if [ -f "$d/Testing/Temporary/LastTestsFailed.log" ]; then
-              t=$(ctest --test-dir "$d" -C Release --rerun-failed --output-on-failure 2>&1 | grep -E -v "^ *[0-9]+: (ok|PASS) " | tail -60)
+              t=$(ctest --test-dir "$d" -C Release --rerun-failed --output-on-failure 2>&1 | grep -E -A5 "FAIL|Sanitizer|runtime error|checks, " | head -80)
             fi
             out="$out[$d] build:%0A$b%0A[$d] tests:%0A$t%0A"
           done
@@ -275,7 +275,7 @@ jobs:
             b=$(cmake --build "$d" --config Release 2>&1 | grep -E -i "error|undefined reference|unresolved|warning:" | head -25)
             t=""
             if [ -f "$d/Testing/Temporary/LastTestsFailed.log" ]; then
-              t=$(ctest --test-dir "$d" -C Release --rerun-failed --output-on-failure 2>&1 | grep -E -v "^ *[0-9]+: (ok|PASS) " | tail -60)
+              t=$(ctest --test-dir "$d" -C Release --rerun-failed --output-on-failure 2>&1 | grep -E -A5 "FAIL|Sanitizer|runtime error|checks, " | head -80)
             fi
             out="$out[$d] build:%0A$b%0A[$d] tests:%0A$t%0A"
           done
