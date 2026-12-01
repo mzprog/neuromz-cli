@@ -45,6 +45,26 @@ nmz_host_ok() (  # HOST[:PORT] [PORT]: this machine, on a test port
     nmz_port_ok "$p"
 )
 
+# every profile of a client.conf that names a host which is not this test's own: one line each. A function of
+# its own: bash 3.2 (macOS's sh) misreads a case pattern's ")" inside "$( )"
+nmz_profiles_bad() (
+    c=$1
+    awk '
+    function flush() { if (host != "") print host, port; host = ""; port = "" }
+    /^[ \t]*\[/ { flush(); next }
+    { sub(/\r$/, "") }
+    /^[ \t]*host[ \t]*=/ { v = $0; sub(/^[^=]*=[ \t]*/, "", v); sub(/[ \t]+(#.*)?$/, "", v); host = v
+                   if (v ~ /^\[/) { if (v ~ /\]:[0-9]+$/) { p = v; sub(/.*\]:/, "", p); port = p } }
+                   else if (v ~ /:/) { p = v; sub(/^[^:]*:/, "", p); port = p } next }
+    /^[ \t]*port[ \t]*=/ { v = $0; sub(/^[^=]*=[ \t]*/, "", v); sub(/[ \t]+(#.*)?$/, "", v); if (port == "") port = v; next }
+    END { flush() }' "$c" | while read -r h p; do
+        hh=$h
+        case $hh in \[*\]:*) hh=${hh%:*} ;; \[*\]) ;; *:*) hh=${hh%%:*} ;; esac
+        hh=$(printf '%s' "$hh" | tr -d '[]')
+        nmz_host_ok "$hh" "$p" || echo "$h (port '${p}')"
+    done
+)
+
 nmz_guard() (  # DIR [ARGS...]
     d=$1
     shift
@@ -59,20 +79,7 @@ nmz_guard() (  # DIR [ARGS...]
     esac
     if [ -f "$c" ]; then
         # every profile with a host: HOST PORT (PORT empty when neither host:port nor port = gives one)
-        bad=$(awk '
-            function flush() { if (host != "") print host, port; host = ""; port = "" }
-            /^[ \t]*\[/ { flush(); next }
-            { sub(/\r$/, "") }
-            /^[ \t]*host[ \t]*=/ { v = $0; sub(/^[^=]*=[ \t]*/, "", v); sub(/[ \t]+(#.*)?$/, "", v); host = v
-                                   if (v ~ /^\[/) { if (v ~ /\]:[0-9]+$/) { p = v; sub(/.*\]:/, "", p); port = p } }
-                                   else if (v ~ /:/) { p = v; sub(/^[^:]*:/, "", p); port = p } next }
-            /^[ \t]*port[ \t]*=/ { v = $0; sub(/^[^=]*=[ \t]*/, "", v); sub(/[ \t]+(#.*)?$/, "", v); if (port == "") port = v; next }
-            END { flush() }' "$c" | while read -r h p; do
-                hh=$h
-                case $hh in \[*\]:*) hh=${hh%:*} ;; \[*\]) ;; *:*) hh=${hh%%:*} ;; esac
-                hh=$(printf '%s' "$hh" | tr -d '[]')
-                nmz_host_ok "$hh" "$p" || echo "$h (port '${p}')"
-            done)
+        bad=$(nmz_profiles_bad "$c")
         [ -z "$bad" ] || { nmz_guard_fail "$d" "$c names a server that is not this test's own: $bad (test ports: ${NMZ_TEST_PORTS:-none})"; return 1; }
     fi
     while [ $# -gt 0 ]; do
