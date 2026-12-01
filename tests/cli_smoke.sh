@@ -204,6 +204,8 @@ check 0 '"ok": false' sh -c "\"$B\" --json -m '$T/st.nmz' train '$T/none.csv'; t
 printf 'new 2 3 1\nshow\n' >"$T/piped"
 check_not 0 "^> new" sh -c "\"$B\" < '$T/piped'"   # a piped shell does not echo (the guide's promise)
 check 0 "^> new" sh -c "\"$B\" --echo < '$T/piped'"
+printf '\357\273\277new 2 3 1\nshow\n' >"$T/piped-bom"   # a UTF-8 BOM first (Windows PowerShell 5.1 writes one)
+check 0 "^> new 2 3 1" sh -c "\"$B\" --echo < '$T/piped-bom'"
 check 0 "Saved" "$B" new 2 4 1 --normalize zscore -o "$T/nz.nmz"
 check 0 "fitted on $T/m2.csv: 60 rows" "$B" -m "$T/nz.nmz" train "$T/m1.csv" --normalize-from "$T/m2.csv" --epochs 1
 check 0 "Saved" "$B" new 2 4 1 --normalize zscore -o "$T/nz2.nmz"

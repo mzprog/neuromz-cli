@@ -11,7 +11,7 @@
 #include <string.h>
 
 static int repl(cli_state *st) {
-    int errors = 0;
+    int errors = 0, first = 1;
     if (st->interactive) {
         printf("NeuroMZ %s — type `help`, or start with `new 2 4 1`. Ctrl-D to quit.\n", NMZ_CLI_VERSION);
     }
@@ -32,6 +32,9 @@ static int repl(cli_state *st) {
             if (st->interactive) printf("\n");
             break;
         }
+        if (first && !strncmp(line, "\xEF\xBB\xBF", 3)) /* a UTF-8 BOM: Windows PowerShell 5.1 writes one into */
+            memmove(line, line + 3, strlen(line + 3) + 1); /* files (Set-Content -Encoding utf8) and pipes */
+        first = 0;
         n = cli_tokenize(line, &tok, &err);
         if (n < 0) {
             fprintf(stderr, "error: %s\n", err);
