@@ -176,10 +176,10 @@ int cli_glob(const char *pattern, char ***out, int *n);
 int cli_capture_begin(void);
 void cli_capture_end(char **out_text, char **err_text);
 
-/* commands.c: every row's predictions as CSV (%.9g), "-" = stdout */
+/* cmd_train.c: every row's predictions as CSV (%.9g), "-" = stdout */
 int cli_write_predictions(cli_state *st, const char *path, const nmz_dataset *ds, const float *y, int header,
                           int with_targets);
-/* commands.c: an importance result, printed and in --json (local and remote) */
+/* cmd_show.c: an importance result, printed and in --json (local and remote) */
 void cli_print_importance(const nmz_importance *imp, const char *data);
 /* util.c: an output value as both modes print it (%.6g; JSON and files: full precision) */
 const char *cli_fmt_output(float v);
@@ -214,7 +214,7 @@ void cli_device_describe(const cli_state *st, char *value, size_t nv, const char
 void cli_device_memory_report(void); /* on a GPU: "GPU memory: ... at most" */
 int cli_show_device(cli_state *st);
 
-/* remote.c: the same commands against a neuromz-server */
+/* remote*.c: the same commands against a neuromz-server */
 /* choose local or remote from client.conf, --profile, --host, --token; 0 = ok */
 int cli_remote_setup(cli_state *st, const char *profile, const char *host, const char *token, const char *user,
                      const char *project);
@@ -222,7 +222,7 @@ int cli_remote_setup(cli_state *st, const char *profile, const char *host, const
 int cli_remote_run(cli_state *st, int argc, char **argv, int *handled);
 void cli_remote_free(cli_state *st);
 const char *cli_remote_where(const cli_state *st); /* "server HOST:PORT (profile P)" */
-/* commands.c: the epoch line of train (shared with remote training) */
+/* cmd_train.c: the epoch line of train (shared with remote training) */
 void cli_print_epoch(const nmz_epoch_info *info, int ce, int has_val, double t0);
 void cli_print_acc(double acc);
 
