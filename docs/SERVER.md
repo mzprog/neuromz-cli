@@ -21,13 +21,23 @@ command below was run against test servers on one Linux machine
 as `/home/me/nmz-test` (tokens mode) and `/home/me/nmz-users` (users
 mode). The test servers listened on a random free port (`--port 0
 --port-file port`); the text shows that port as 6769. Tokens and their
-hashes are cut to `nmz_…` and `sha256:…`. Not run here: the builds, the
+hashes are cut to `nmz_…` and `sha256:…`. Not run there: the builds, the
 systemd and Windows services, the SSH tunnel and everything that needs a
 GPU; those sections say so.
 
+**On Windows** (Windows 11, MSVC 19.52, a GTX 1660 Ti; 2026-12-01) the
+build of section 1 in a fresh clone, sections 2 and 3, the GPU settings
+(section 10) and the service options without an administrator (section 11)
+were run the same way, and printed what this guide shows (section 10's
+outputs are the Windows machine's). In PowerShell an environment variable
+is set before the command
+(`$env:NEUROMZ_SERVER_JOBS_QUEUE_SIZE = 8`), `Select-String` stands for
+`grep` and `Get-ChildItem` for `ls`.
+
 ## 1. Build
 
-From the server's README (not run here):
+From the server's README (not run on Linux for this guide; run on Windows
+in a fresh clone, below):
 
 ```sh
 git clone https://github.com/mzprog/neuromz-server && cd neuromz-server
@@ -39,7 +49,13 @@ ctest --test-dir build -C Release --output-on-failure   # unit + integration (th
 
 CMake 3.21 or newer, a C11 compiler (GCC, Clang or MSVC) and git; the
 library and the protocol are fetched at pinned commits. For GPU jobs:
-the CUDA Toolkit to build, an NVIDIA driver to run.
+the CUDA Toolkit to build, an NVIDIA driver to run. On Windows the tests
+make their servers' state inside `build\`: keep the clone out of `%TEMP%`
+and its path short. In a clone 129 characters deep in `%TEMP%` the
+build passed, but an upload's partial file passed Windows' 260-character
+limit (fixed in the server, its S59) and the accounts test's restarts,
+each reading 2,008 model files while Windows Defender scanned them, ran
+out of time.
 
 ```
 $ neuromz-server --version
@@ -102,7 +118,15 @@ error: the tokens file /home/me/nmz-test/tokens.conf does not exist: add a token
 
 (exit status 2). The tokens file is the secret of the handshake (below):
 the server created it with the process's default permissions (0644
-here), so restrict it yourself: `chmod 600 tokens.conf`.
+here), so restrict it yourself: `chmod 600 tokens.conf`. On Windows the
+server does not change permissions either, and a file under
+`%ProgramData%` is readable by every local user; keep it to your
+account, SYSTEM and the Administrators (in PowerShell; the SIDs work in
+any language):
+
+```powershell
+icacls tokens.conf /inheritance:r /grant:r "$($env:USERNAME):(F)" "*S-1-5-18:(F)" "*S-1-5-32-544:(F)"
+```
 
 ### The client's profile
 
@@ -121,8 +145,8 @@ token = nmz_…            ; the token the server showed
 save = server            ; trained models stay in the server's store (client: kept for download)
 ```
 
-The file holds a token: keep it private (`chmod 600`). Check the
-connection:
+The file holds a token: keep it private (`chmod 600`; on Windows
+`%APPDATA%` is your account's alone already). Check the connection:
 
 ```
 $ neuromz show device
@@ -344,8 +368,8 @@ admin root is ready in /home/me/nmz-users/state/accounts.json (PBKDF2, 600000 it
 
 The accounts file keeps a salt and two keys derived from the password
 (PBKDF2), not the password. It was created with the default permissions
-too (0644 here): restrict it (`chmod 600`), since a reader could guess
-passwords offline.
+too (0644 here): restrict it (`chmod 600`, or on Windows the `icacls`
+line above), since a reader could guess passwords offline.
 
 A profile that logs in with a password names the user and where the
 password comes from: `password_command` (a password manager),
@@ -754,6 +778,18 @@ The cache
 matters for large models: GPT-2 small takes about 5 s to read, a
 fraction of a second from memory. A trace always loads its own copy.
 
+On the GPU a cached model keeps its parameters on the card between
+requests (GPT-2 small: 488 MiB): its first token came after 0.015 s
+there, against 5.6 s from the file (GTX 1660 Ti, 100 tokens streamed). The
+card is given back for anything that needs it, and the model's copy in
+memory stays: a job that starts on the GPU first takes the cached models'
+GPU copies back (its log line says so, `message="the model cache gave back
+the GPU copies of 1 cached model(s), 483.8 MiB, before the job …"`), and
+until it ends a GPU request does not leave its copy on the card; the
+GPU's idle release and `neuromz release` free them too. The next GPU
+request then uploads the parameters again without reading the file
+(0.19 s to the first token, the CUDA context included).
+
 ## 9. Compressed uploads
 
 Against a server that announces `upload-zstd` (`show server` lists the
@@ -793,10 +829,8 @@ time the same file is sent.
 
 ## 10. GPU settings
 
-None of this was tested here: the test machine has no GPU, and the
-server was built without CUDA (`cuda   not usable: not built in`). This
-section describes the keys from the configuration's own documentation
-and the server's design notes. A CUDA build needs `-DNMZ_CUDA=ON`.
+The Linux machine of this guide has no GPU; this section was run on the
+Windows machine (a GTX 1660 Ti, a CUDA build: `-DNMZ_CUDA=ON`).
 
 | key | default | what it does |
 |---|---|---|
@@ -818,6 +852,27 @@ From the client:
   what the server holds, how long it has been idle and when it will be
   released, and the GPU driver.
 
+```
+$ neuromz --keep-alive 30m --device cuda -m iris predict 5.1 3.5 1.4 0.2
+…
+$ neuromz show device
+Device on server 127.0.0.1:6769 (profile test), user admin, project default: cuda (the server's default; --device or `set --device` asks for another)
+  cpu    ready: host CPU (6 threads), CPU kernels fast (avx2+fma)
+  cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6143 MiB (5118 free; jobs hold 4.0 MiB, may hold 5132)
+         per-thread GPU states: 1 (0 held by a thread now), 4.0 MiB of the 4.0 MiB held
+         GPU driver: native by default (cuDNN 9.28.1 there, 0 convolution calls so far; --gpu-driver chooses per command)
+         holding: idle 0 s, released in 1800 s (kept alive 1800 s more)
+Server: neuromz-server 2.0.0-dev, protocol 1.0, library 2.0.0-dev; you are admin (session c4)
+
+$ neuromz release
+Released the GPU of server 127.0.0.1:6769 (profile test), user admin, project default: 4.0 MiB given back, and the CUDA context; 0.0 MiB still held by models in use
+```
+
+After the release `show device` says `free not asked: released` (asking
+would start the GPU again) and `holding: nothing`; the next GPU request
+starts it. A release gives back the cached models' GPU copies too (section
+8): with GPT-2 small cached, `487.1 MiB given back, and the CUDA context`.
+
 On a server without a usable GPU these say so:
 
 ```
@@ -830,9 +885,11 @@ error: server 127.0.0.1:6769 (profile test), user admin, project default: unavai
 
 ## 11. As a service
 
-Neither service was run here (no root on the test machine for systemd,
-and Windows not available); this section follows the server's README,
-`dist/neuromz-server.service` and its Windows service code.
+Neither service was installed for this guide (no root on the Linux
+machine for systemd, no administrator on the Windows machine); this
+section follows the server's README, `dist/neuromz-server.service` and its
+Windows service code, and the Windows options' answers without an
+administrator are shown below.
 
 **Linux, systemd.** `dist/neuromz-server.service` runs the server in the
 foreground as the user `neuromz`, with its state in `/var/lib/neuromz`
@@ -862,9 +919,22 @@ line). `systemctl disable --now neuromz-server` removes it from the boot.
 
 ```powershell
 .\neuromz-server.exe --new-token admin admin        # put its line into C:\ProgramData\NeuroMZ\tokens.conf
+icacls C:\ProgramData\NeuroMZ\tokens.conf /inheritance:r /grant:r "*S-1-5-18:(F)" "*S-1-5-32-544:(F)"   # SYSTEM (the service) and the Administrators only
 .\neuromz-server.exe --install-service              # NeuroMZServer, starts with Windows (LocalSystem)
 sc.exe start NeuroMZServer
 .\neuromz-server.exe --uninstall-service            # stops and removes it
+```
+
+(`sc.exe`, not `sc`: in Windows PowerShell `sc` is `Set-Content`.) Without
+an administrator the options say so and change nothing:
+
+```
+PS> .\neuromz-server.exe --install-service --config server.conf
+error: cannot open the service manager (run this as administrator): error 5
+PS> .\neuromz-server.exe --uninstall-service
+error: the service NeuroMZServer is not installed (or this is not an administrator)
+PS> .\neuromz-server.exe --service --config server.conf
+error: --service is for the Windows service manager (install with --install-service)
 ```
 
 `--install-service` registers the service `NeuroMZServer` (automatic

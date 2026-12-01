@@ -12,6 +12,26 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### The Windows check of the model cache and the layout — 2026-12-01
+
+- **The shell skips a UTF-8 BOM at the start of its input**: Windows
+  PowerShell 5.1 puts one in front of what it pipes to a program
+  (`Get-Content lesson.txt | neuromz --echo`, QUICKSTART's pipe) and into
+  every file it saves as UTF-8, and the shell took it for part of the first
+  command ("unknown command '\ufeffload'"). The smoke test pipes a script
+  that starts with one.
+- **QUICKSTART and SERVER checked on Windows** (Windows 11, MSVC 19.52, a
+  GTX 1660 Ti): QUICKSTART's build and every command print the guide's
+  output; PowerShell has no `<`, so the guide pipes the file in (or lets
+  `cmd` redirect it) and names `Get-Content` for `head` and `cat`.
+  SERVER.md: the build, the first run, the configuration and the service
+  options without an administrator were run there; the GPU section (until
+  now untested) shows a GPU server's `show device` and `release`, and the
+  model cache's GPU behaviour (the server's S57, S58); on Windows the
+  tokens and accounts files are restricted with `icacls` (the server does
+  not change permissions, and `%ProgramData%` is readable by every local
+  user), and the service starts with `sc.exe`, not `sc` (`Set-Content`).
+
 ### The source layout — 2026-12-01
 
 - **The two largest files split** (C39): `commands.c` into `commands.c`,
