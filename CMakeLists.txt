@@ -117,7 +117,7 @@ endif()
 
 # ----------------------------------------------------------------- the CLI
 add_executable(neuromz_cli
-    src/main.c src/commands.c src/cmd_new.c src/cmd_seq.c src/cmd_chat.c src/device.c src/remote.c src/cmd_server.c src/util.c src/line.c src/platform.c src/json.c
+    src/main.c src/commands.c src/cmd_show.c src/cmd_generate.c src/cmd_train.c src/cmd_new.c src/cmd_seq.c src/cmd_chat.c src/device.c src/remote.c src/cmd_server.c src/util.c src/line.c src/platform.c src/json.c
     src/print.c src/print_conv.c src/print_seq.c src/print_attn.c src/build.c)
 set_target_properties(neuromz_cli PROPERTIES OUTPUT_NAME neuromz C_STANDARD 11 C_STANDARD_REQUIRED ON
                                              C_EXTENSIONS OFF)
