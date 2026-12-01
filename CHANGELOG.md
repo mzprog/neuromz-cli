@@ -45,6 +45,9 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
   trace's printing use the model's structure and the values each view
   prints (GPT-2 small: 1.1 MiB instead of 476 MiB); `show gates` and
   `show attention` ask you to `save` first. Only `save` downloads.
+- **Every command has its help**: `help models`, `project`, `grant`,
+  `revoke`, `user`, `token`, `quota`, `retention`, `settings` and
+  `release` printed "No help for".
 - A login with no password to be had (no `password_env` variable, no
   terminal) says so alone; it was followed by a misleading "out of memory".
 - **The user's files stay the user's** (C41): a warning when others can

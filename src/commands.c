@@ -955,6 +955,52 @@ static const struct {
      "  puts a job into it; `list` and `show progress-status` show each batch's jobs and mini-batches; `show B`\n"
      "  lists its jobs; `cancel B` stops its queued and running jobs; `delete B` forgets a finished batch and\n"
      "  its jobs. (--batch N is something else: the mini-batch size of training.)"},
+    {"models", "models list | models delete NAME...",
+     "The models on the server (remote mode), in the current project: `list` shows each one's version,\n"
+     "  size, owner and storage (server, or client: kept until downloaded, then by retention); `delete`\n"
+     "  removes them (refused while a job trains one). Use one with -m NAME or `load NAME`; `save FILE`\n"
+     "  downloads it (the only command that does: `show` describes it without the weights)."},
+    {"project", "project create NAME [--owner USER] | project list | project show [NAME] | project delete NAME [--force] | project use NAME|-",
+     "Projects group a server's models and datasets (users mode). `create` makes one (you, or --owner USER, own\n"
+     "  it); `list` and `show` give its members and their roles; `delete` removes an empty one (--force: with\n"
+     "  its models and datasets). `use NAME` remembers the project for this profile (client.state), `use -`\n"
+     "  goes back to the user's default; --project NAME or NEUROMZ_PROJECT picks one for a command. Members:\n"
+     "  `help grant`."},
+    {"grant", "grant USER reader|trainer|owner [--project P]",
+     "Gives USER a role in the project (its owners or an admin): reader (looks at models, datasets and\n"
+     "  jobs, predicts), trainer (also creates, uploads and trains; acts on its own jobs), owner (also\n"
+     "  manages the members and every job). `revoke USER` takes the role back."},
+    {"revoke", "revoke USER [--project P]",
+     "Takes USER's role in the project back (its owners or an admin). The user's jobs and models stay."},
+    {"user", "user create NAME [--admin] [--password-stdin | --no-password] | user list | user show [NAME] | user delete NAME | user passwd [NAME] [--password-stdin]",
+     "The server's users (users mode; an admin, except `passwd` of yourself and `show` of yourself).\n"
+     "  `create` asks for a password twice on a terminal (--password-stdin: one line of standard input;\n"
+     "  --no-password: none yet, only API tokens); --admin makes an administrator. `passwd` changes a\n"
+     "  password (yours, or NAME's as an admin). Passwords never go into client.conf: a profile names the\n"
+     "  user and password_env or password_command."},
+    {"token", "token create NAME [--scope read|train|admin] [--expires-hours H] [--user U] | token list [--all] | token delete NAME",
+     "API tokens for scripts (users mode): `create` prints a token once (the server keeps only its hash),\n"
+     "  with your rights or fewer (--scope), valid for H hours (--expires-hours) or until deleted; an admin\n"
+     "  makes one for another user with --user. A profile uses it as `token =`. `list` (--all: every user's,\n"
+     "  an admin) shows names, scopes and expiry, never the tokens; `delete` revokes one."},
+    {"quota", "quota show | quota set MB|unlimited|inherit [--user U | --project P]",
+     "The storage of models and datasets, in MiB, at a level: the system (an admin, --system), a user\n"
+     "  (--user U) or a project (--project P). A lower level may only tighten the level above; inherit\n"
+     "  removes its own value. `show` prints the effective values and where each comes from."},
+    {"retention", "retention show | retention set datasets|models|client-models POLICY|inherit [--user U | --project P]",
+     "When the server deletes data by itself. POLICY is keep, or any of these, comma-separated, each of\n"
+     "  which deletes: delete_after_training (datasets), downloaded (models), ttl:HOURS (unused that long),\n"
+     "  e.g. downloaded,ttl:12. A lower level keeps every condition of the level above (a ttl as short or\n"
+     "  shorter): a refused setting says why. `show` gives the effective policies and their sources."},
+    {"settings", "settings show [--user U | --project P | --system] | settings set KEY VALUE|inherit [--user U | --project P | --system]",
+     "Every setting at a level, effective values and their sources: quota_mb, max_concurrent_jobs,\n"
+     "  max_queued_jobs, max_epochs, max_upload_mb, gpu_minutes_per_day, max_keep_alive_minutes and the\n"
+     "  three retentions (`help quota`, `help retention`). The system level is an admin's; a lower level\n"
+     "  may only tighten the one above."},
+    {"release", "release",
+     "An admin's: the server gives its GPU memory back now (the cached models' device copies, then the\n"
+     "  CUDA context), as it does by itself after its idle minutes; the next GPU request starts it again.\n"
+     "  It prints what was freed. `show device` then says the GPU was released and why."},
 };
 
 void cli_print_help(const char *topic) {

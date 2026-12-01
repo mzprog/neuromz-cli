@@ -88,6 +88,9 @@ if ! command -v cygpath >/dev/null 2>&1; then
 fi
 check 0 "^neuromz-cli 2\.[0-9]*\.[0-9]*[^ ]* (build [^ ]* [0-9-]*; library 2\.[^ ]*, build [^;]*; protocol 1\.[^ ]*, build [^)]*)" "$B" --version   # the builds (C32)
 check 0 "trace (X1" "$B" help trace
+for t in models datasets jobs batch project grant revoke user token quota retention settings release; do
+    check_not 0 "No help for" "$B" help "$t" # every command has its help
+done
 check 1 "unknown command" "$B" frobnicate
 
 # --- nothing loaded: every command fails cleanly
