@@ -1,0 +1,982 @@
+# Running neuromz-server
+
+[neuromz-server](https://github.com/mzprog/neuromz-server) holds NeuroMZ
+models and data sets and runs training and inference for clients over
+the network: start it on a machine (one with a GPU, say) and point the
+`neuromz` program at it from another. The program's commands stay the
+same; a profile in `client.conf` says where they run. This guide covers
+running the server: a first start, the configuration, tokens and
+accounts, the job queue, remote training, the caches, compressed
+uploads, the GPU settings, running it as a service, and the errors you
+are likely to meet.
+
+The server speaks the NeuroMZ protocol (protocol 1, binary, over TCP; no
+HTTP) on port 6769 by default. There is no TLS yet: tokens and passwords
+never cross the network, but models, data and answers do, readable on
+the path. Use it on a trusted network, or through an SSH tunnel or a VPN.
+
+**How this guide was checked.** Every `neuromz` and `neuromz-server`
+command below was run against test servers on one Linux machine
+(without a GPU), each with its state in a scratch directory, shown here
+as `/home/me/nmz-test` (tokens mode) and `/home/me/nmz-users` (users
+mode). The test servers listened on a random free port (`--port 0
+--port-file port`); the text shows that port as 6769. Tokens and their
+hashes are cut to `nmz_…` and `sha256:…`. Not run here: the builds, the
+systemd and Windows services, the SSH tunnel and everything that needs a
+GPU; those sections say so.
+
+## 1. Build
+
+From the server's README (not run here):
+
+```sh
+git clone https://github.com/mzprog/neuromz-server && cd neuromz-server
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release          # add -DNMZ_CUDA=ON for GPU jobs
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure   # unit + integration (the conformance suite)
+./build/neuromz-server                                  # Windows: build\Release\neuromz-server.exe
+```
+
+CMake 3.21 or newer, a C11 compiler (GCC, Clang or MSVC) and git; the
+library and the protocol are fetched at pinned commits. For GPU jobs:
+the CUDA Toolkit to build, an NVIDIA driver to run.
+
+```
+$ neuromz-server --version
+neuromz-server 2.0.0-dev (build 83d52e0-dirty 2026-12-01; library 2.0.0-dev, build 5788ea6 2026-12-01; protocol 1.0.0-dev, build 585e4e5 2026-12-01)
+```
+
+## 2. A first run
+
+A small configuration file keeps the test's state in one directory
+(without it the server uses `~/.config/neuromz/` and
+`~/.local/share/neuromz/`, below):
+
+```ini
+; /home/me/nmz-test/server.conf
+[auth]
+tokens_file = /home/me/nmz-test/tokens.conf
+accounts_file = /home/me/nmz-test/state/accounts.json
+
+[storage]
+models_dir = /home/me/nmz-test/state/models
+datasets_dir = /home/me/nmz-test/state/datasets
+
+[jobs]
+dir = /home/me/nmz-test/state/jobs
+max_concurrent = 1
+
+[logging]
+file = /home/me/nmz-test/server.log
+audit_file = /home/me/nmz-test/state/audit.log
+```
+
+Authentication is on by default, with tokens. On its first start **in a
+terminal** the server creates the tokens file with one admin token and
+shows that token once:
+
+```
+$ neuromz-server --config server.conf
+neuromz-server: created /home/me/nmz-test/tokens.conf with one admin token (it is stored hashed; keep it now):
+  nmz_…
+```
+
+It then runs in the foreground until Ctrl+C or SIGTERM. The log (here in
+`server.log`; without `[logging] file`, on standard error) has one line
+per event, in logfmt:
+
+```
+ts=2026-12-01T06:13:10Z level=info event=accounts mode=tokens users=0 tokens=0 projects=1 file=/home/me/nmz-test/state/accounts.json
+ts=2026-12-01T06:13:10Z level=info event=store models=0 datasets=0 models_dir=/home/me/nmz-test/state/models datasets_dir=/home/me/nmz-test/state/datasets
+ts=2026-12-01T06:13:10Z level=info event=start version=2.0.0-dev build="83d52e0-dirty 2026-12-01" protocol=1.0 library=2.0.0-dev library_build="5788ea6 2026-12-01" device=cpu cuda="not built in (configure with -DNMZ_CUDA=ON)" auth=tokens tokens=1 max_concurrent=1 config=server.conf
+ts=2026-12-01T06:13:10Z level=info event=listen address=127.0.0.1 port=6769 protocol=1.0
+```
+
+It listens on 127.0.0.1 only: this machine. Started without a terminal
+(standard error redirected, under a service manager) and without a tokens
+file, it refuses to start rather than print a token into a log:
+
+```
+error: the tokens file /home/me/nmz-test/tokens.conf does not exist: add a token with `neuromz-server --new-token NAME PERMS` (it prints the line for the file), or start the server once in a console
+```
+
+(exit status 2). The tokens file is the secret of the handshake (below):
+the server created it with the process's default permissions (0644
+here), so restrict it yourself: `chmod 600 tokens.conf`.
+
+### The client's profile
+
+The `neuromz` program finds servers in `client.conf`:
+`~/.config/neuromz/client.conf` on Linux and macOS,
+`%APPDATA%\NeuroMZ\client.conf` on Windows, or the file named by
+`NEUROMZ_CLIENT_CONFIG`. A profile for this server:
+
+```ini
+default = test           ; the profile used without --profile (without a default: local mode)
+
+[test]
+host = 127.0.0.1         ; or host = 127.0.0.1:6769 (not a URL)
+port = 6769
+token = nmz_…            ; the token the server showed
+save = server            ; trained models stay in the server's store (client: kept for download)
+```
+
+The file holds a token: keep it private (`chmod 600`). Check the
+connection:
+
+```
+$ neuromz show device
+Device on server 127.0.0.1:6769 (profile test), user admin, project default: cpu (the server's default; --device or `set --device` asks for another)
+  cpu    ready: host CPU (1 thread), CPU kernels fast (avx2+fma)
+  cuda   not usable: not built in (configure with -DNMZ_CUDA=ON)
+Server: neuromz-server 2.0.0-dev, protocol 1.0, library 2.0.0-dev; you are admin (session c1)
+```
+
+Every remote command says where it ran: the server, the profile, the
+user and the project. `--profile NAME` picks another profile; `--host
+HOST[:PORT] --token TOKEN` reaches a server without one (all before the
+command). `--profile local`, or a profile with `mode = local`, computes
+locally.
+
+### The same commands, on the server
+
+```
+$ neuromz new 4 8 3 --name iris
+…
+Created a network with 67 parameters.
+(built on server 127.0.0.1:6769 (profile test), user admin, project default as model iris, kept in the server's model store)
+
+$ neuromz -m iris train iris_train.csv
+Using model iris on server 127.0.0.1:6769 (profile test), user admin, project default (67 parameters, version 1).
+(uploaded iris_train.csv, 3.3 KiB, to server 127.0.0.1:6769 (profile test), user admin, project default as dataset iris-train-csv-c62f436bfe: 0.9 KiB sent zstd-compressed, 28%, 0.0s)
+Training model iris on server 127.0.0.1:6769 (profile test), user admin, project default: job j1, dataset iris-train-csv-c62f436bfe
+  preparing: reading the model and the data
+  running on device cpu (after 0.00s of setup): sgd lr 0.02, momentum 0.9, batch 32, max epochs 5000, target loss 0.07, shuffle on
+  epoch      1   loss 1.5431     (ppl   4.68)  train accuracy  33.3%   lr 0.02        0.0s
+  …
+Converged after 593 epoch(s): loss 0.0699966 <= target 0.07, accuracy  97.5% on the training set, 1.0s (on server 127.0.0.1:6769 (profile test), user admin, project default)
+
+$ neuromz -m iris test iris_test.csv
+…
+Tested on iris_test.csv: 30 samples (on server 127.0.0.1:6769 (profile test), user admin, project default, device cpu)
+  loss 0.0561373   accuracy  96.7%
+  …
+
+$ neuromz -m iris predict 5.1 3.5 1.4 0.2
+Using model iris on server 127.0.0.1:6769 (profile test), user admin, project default (67 parameters, version 2).
+output:  setosa 0.9985  versicolor 0.0015  virginica 0.0000
+predicted class: setosa (99.9%)
+(computed on server 127.0.0.1:6769 (profile test), user admin, project default)
+
+$ neuromz -m iris save iris.nmz
+…
+Saved model iris from server 127.0.0.1:6769 (profile test), user admin, project default to iris.nmz (965 bytes; the same file on every device).
+```
+
+`new … --name NAME` builds a model in the server's store; `-m NAME` uses
+it. Data files named on the command line are uploaded when a command
+needs them, once: the server names a dataset after the file and its
+SHA-256, and the program remembers each file's hash (in `client.hashes`
+beside `client.conf`), so a known file is not even read again. Training
+is a job on the server; the program shows its epochs as the server
+pushes them. The numbers are those of a local run with the same seed
+(the [quick start](QUICKSTART.md) trains the same model locally).
+`save FILE` downloads the model. `step`, `gradcheck`, `compare`,
+`reinit` and `set` run locally only, and `chat` and `import-gpt2` too.
+
+## 3. The configuration
+
+One INI file, read from `--config PATH`, else:
+
+| system | file(s) |
+|---|---|
+| Linux | `/etc/neuromz/server.conf`, then `~/.config/neuromz/server.conf` (its values win) |
+| Windows | `%ProgramData%\NeuroMZ\server.conf` |
+
+Precedence: **defaults < file < environment < flags**. Every key has an
+environment variable `NEUROMZ_SERVER_<SECTION>_<KEY>` and a flag `--set
+SECTION.KEY=VALUE`; the common ones have short flags (`--port`, `--bind`,
+`--backend`, `--models-dir`, `--datasets-dir`, `--tokens-file`,
+`--log-file`, `--log-level`, `--no-auth`). `--print-config` prints the
+effective value of every key and where it came from:
+
+```
+$ NEUROMZ_SERVER_JOBS_QUEUE_SIZE=8 neuromz-server --config server.conf --set compute.model_cache_mb=512 --print-config
+# neuromz-server: the effective configuration (defaults < file < environment < flags)
+# file read: server.conf
+
+[network]
+bind = 127.0.0.1                                 # default
+port = 6769                                      # default
+max_connections = 64                             # default
+…
+[compute]
+…
+model_cache_mb = 512                             # flag --set
+model_cache_idle_minutes = 30                    # default
+
+[jobs]
+max_concurrent = 1                               # server.conf:11
+queue_size = 8                                   # env NEUROMZ_SERVER_JOBS_QUEUE_SIZE
+max_held = 1000                                  # default
+…
+```
+
+Unknown keys and values out of range stop the server at start, with the
+key named:
+
+```
+$ neuromz-server --config server.conf --set jobs.queue_sizes=3 --print-config
+error: --set: unknown key jobs.queue_sizes
+$ neuromz-server --config server.conf --set network.port=99999 --print-config
+error: --set: [network] port: must be an integer in 0..65535, got '99999'
+```
+
+`neuromz-server --example-config` prints a complete `server.conf` with
+every key, its default, its range and what it does (it is also
+`dist/server.conf.example` in the server's repository). Paths left empty
+default to a directory per system: on Linux `~/.config/neuromz/` for the
+tokens file and `~/.local/share/neuromz/` for the state (models,
+datasets, jobs, accounts; as root `/var/lib/neuromz`, under systemd its
+`StateDirectory`), on Windows `%ProgramData%\NeuroMZ`.
+
+The keys you are most likely to change (defaults from `--print-config`):
+
+| key | default | what it does |
+|---|---|---|
+| `[network] bind` | `127.0.0.1` | the address to listen on; `0.0.0.0` for every interface |
+| `[network] port` | `6769` | the TCP port (0 = any free port) |
+| `[network] max_connections`, `idle_timeout_s`, `heartbeat_s` | 64, 300, 5 | connections at once; a silent idle connection is closed; the server answers a ping within this many seconds |
+| `[auth] enabled`, `mode` | `true`, `tokens` | authentication; `tokens` (the tokens file), `users` (accounts and their API tokens) or `both` |
+| `[auth] tokens_file`, `accounts_file` | state paths | the tokens file; the accounts (users mode) |
+| `[compute] backend` | `auto` | the device of requests that name none: `auto` (the GPU if usable), `cpu`, `cuda` |
+| `[compute] cpu_threads`, `cpu_kernels` | 0, `fast` | threads of a CPU job (0 = OpenMP's default); the fast kernels or the reference loops |
+| `[storage] models_dir`, `datasets_dir` | state paths | the model and data set stores |
+| `[storage] default_save`, `allowed_save` | `server`, `server,client` | where a trained model goes when the request does not say; what clients may choose |
+| `[storage] max_model_mb`, `quota_per_user_mb` | 512, 0 | the largest model; storage per user and project (0 = unlimited) |
+| `[jobs] max_concurrent`, `queue_size`, `max_held` | 2, 16, 1000 | jobs at once; jobs waiting; batch jobs held past the queue's limits |
+| `[jobs] keep_finished_hours`, `dir` | 24, state path | how long finished jobs stay listed; the queue on disk |
+| `[limits] max_upload_mb`, `max_epochs` | 64, 10000 | the largest upload; the epochs of one job |
+| `[logging] level`, `file`, `audit_file` | `info`, stderr, state path | the log; logins and admin actions |
+
+The GPU keys and the caches have their own sections below. Every key is
+read at start: a change needs a restart.
+
+## 4. Tokens
+
+In tokens mode (the default) a client authenticates with a token. The
+tokens file has one line per token, `NAME PERMISSIONS TOKEN`:
+
+```
+$ cat tokens.conf
+# neuromz-server tokens: NAME PERMISSIONS TOKEN (permissions read, train, admin)
+# add lines with: neuromz-server --new-token NAME PERMISSIONS
+admin            admin            sha256:…
+```
+
+The permissions: `read` (list, describe, download, predict, test,
+generate, trace, follow jobs), `train` (also create, upload, train and
+delete one's own models, datasets and jobs), `admin` (everything, on
+everyone's resources). The file keeps only the token's SHA-256. A new
+token:
+
+```
+$ neuromz-server --new-token reader read
+token (give it to the user; it is not stored): nmz_…
+line for the tokens file:
+reader           read             sha256:…
+```
+
+Add the line to the file and restart the server: the file is read at
+start. The token never travels: the client proves it holds it with an
+HMAC-SHA256 over fresh nonces from both sides, keyed by the token's
+SHA-256, and the server proves the same back. That key is what the file
+holds, so **whoever can read the tokens file can authenticate as its
+users**: keep it readable by the server's account only.
+
+`--no-auth` (or `[auth] enabled = false`) turns authentication off, for a
+server nobody else can reach. A client that holds a token refuses such a
+server (anyone could pose as it); one without a token uses it as
+`anonymous`.
+
+## 5. Users, projects and API tokens
+
+With `[auth] mode = users` (or `both`: accounts and the tokens file) the
+server has **user accounts**: people log in with a name and a password,
+scripts with API tokens of their own, and models, datasets and jobs live
+in **projects**. The test server for this section (`/home/me/nmz-users`)
+has this configuration:
+
+```ini
+[auth]
+mode = users
+accounts_file = /home/me/nmz-users/state/accounts.json
+tokens_file = /home/me/nmz-users/state/tokens.conf
+
+[storage]
+models_dir = /home/me/nmz-users/state/models
+datasets_dir = /home/me/nmz-users/state/datasets
+
+[jobs]
+dir = /home/me/nmz-users/state/jobs
+
+[logging]
+file = /home/me/nmz-users/server.log
+audit_file = /home/me/nmz-users/state/audit.log
+```
+
+Users mode does not start without an admin:
+
+```
+$ neuromz-server --config server.conf
+error: [auth] mode = users needs an admin account first: run `neuromz-server --create-admin NAME` (the password is read from the terminal or standard input)
+```
+
+`--create-admin` runs on the server's machine with the same
+configuration. It asks for the password twice on a terminal, or reads
+one line of standard input; never from the command line:
+
+```
+$ printf '%s\n' "$PW" | neuromz-server --config server.conf --create-admin root
+ts=2026-12-01T06:15:36Z level=info event=audit action=admin_created user=root via=--create-admin
+admin root is ready in /home/me/nmz-users/state/accounts.json (PBKDF2, 600000 iterations); the server takes passwords with [auth] mode = users or both
+```
+
+The accounts file keeps a salt and two keys derived from the password
+(PBKDF2), not the password. It was created with the default permissions
+too (0644 here): restrict it (`chmod 600`), since a reader could guess
+passwords offline.
+
+A profile that logs in with a password names the user and where the
+password comes from: `password_command` (a password manager),
+`password_env` (a variable) or, on a terminal, a prompt. `password =` in
+`client.conf` is refused.
+
+```ini
+default = work
+
+[work]
+host = 127.0.0.1
+port = 6769
+user = root
+password_env = NMZ_ROOT_PW
+```
+
+The admin creates users (each gets a project of their own), projects,
+memberships and API tokens from the program:
+
+```
+$ neuromz user create alice --password-stdin <<< "$ALICE_PW"
+Created user alice on server 127.0.0.1:6769 (profile work), user root, project default (own project alice); the password did not travel, its verifier did.
+
+$ neuromz project create forecasts --owner alice
+Created project forecasts on server 127.0.0.1:6769 (profile work), user root, project default (owner alice). `project use forecasts` works in it.
+
+$ neuromz grant bob trainer --project forecasts
+bob is trainer of project forecasts on server 127.0.0.1:6769 (profile work), user root, project default now.
+
+$ neuromz project list
+Projects you can see on server 127.0.0.1:6769 (profile work), user root, project default (* = your default):
+   alice                owner alice          0 B        alice (owner)
+   bob                  owner bob            0 B        bob (owner)
+  *default              owner root           0 B        root (owner)
+   forecasts            owner alice          0 B        alice (owner), bob (trainer)
+
+$ neuromz user list
+Users on server 127.0.0.1:6769 (profile work), user root, project default:
+  alice                       password  default alice            alice (owner)
+  bob                         password  default bob              bob (owner)
+  root                 admin  password  default default          default (owner)
+
+$ neuromz token create ci --scope read --user alice
+Created API token ci (scope read) on server 127.0.0.1:6769 (profile work), user root, project default:
+  nmz_…
+It is shown this once and stored hashed on the server: put it in a profile (`token = ...`).
+```
+
+(bob was created the same way as alice. On a terminal `user create`
+asks for the password twice; `--password-stdin` reads one line.)
+
+Roles, per project: a **reader** lists, describes, predicts, tests,
+generates, traces and downloads; a **trainer** also uploads, creates and
+trains, and deletes what is their own; an **owner** does everything in
+the project. An admin is owner of every project. A token's scope caps
+the role: alice's `read` token reads her project but may not train in it:
+
+```
+$ neuromz --profile ci --project forecasts models list
+Models in forecasts on server 127.0.0.1:6769 (profile ci), user alice, project forecasts (1):
+  iris                         server  v2    965 B      alice          2026-12-01 06:16
+
+$ neuromz --profile ci --project forecasts -m iris train iris_train.csv --epochs 1
+error: server 127.0.0.1:6769 (profile ci), user alice, project forecasts: forbidden: alice may not do jobs.train (needs train)
+```
+
+Limits come in three levels, system → user → project; each level may
+only tighten the one above. `quota`, `settings` and `retention` show and
+set them:
+
+```
+$ neuromz quota set 100 --user alice
+Set quota_mb of user alice on server 127.0.0.1:6769 (profile work), user root, project default:
+  quota_mb                 100                        from user:alice              (set here)
+
+$ neuromz --profile alice settings show
+Settings of project forecasts on server 127.0.0.1:6769 (profile alice), user alice, project forecasts (each value as strict as the level above allows: system -> user -> project):
+  quota_mb                 100                        from user:alice            
+  max_concurrent_jobs      2                          from system                
+  max_queued_jobs          16                         from system                
+  max_epochs               10000                      from system                
+  max_upload_mb            64                         from system                
+  gpu_minutes_per_day      0 (unlimited)              from system                
+  max_keep_alive_minutes   240                        from system                
+  dataset_retention        keep                       from system                
+  model_retention          keep                       from system                
+  client_model_retention   ttl:24                     from system                
+  usage now: 0 B
+```
+
+Logins and admin actions go to the audit log, one line each:
+
+```
+$ tail -2 state/audit.log
+ts=2026-12-01T06:16:18Z action=login method=hmac-sha256 user=alice token=ci ip=127.0.0.1:46128 session=c16
+ts=2026-12-01T06:16:23Z action=login_failed method=password user=alice ip=127.0.0.1:54654 session=c17
+```
+
+Five failed logins lock a name, twenty an address, for `lockout_s`
+(300 s, doubling each time). Moving an existing tokens-mode server to
+users mode without losing data, the retention rules and the quotas are
+in the server's README ("From tokens mode to users mode", "Quotas, limits
+and retention").
+
+## 6. The queue: jobs and batches
+
+Training, `predict --data`, `test --out` and `show importance` are
+**jobs** on the server. They wait in a queue (`queue_size`, and in users
+mode each user's and project's `max_queued_jobs`) and run up to
+`max_concurrent` at once (1 on the test server), taken in turn between
+users. A job is `queued`, then `preparing` (reading its model and data),
+then `running`, then `succeeded`, `failed` or `cancelled`. Jobs on the
+same model run in the order they were submitted.
+
+### Without waiting: `--detach`
+
+```
+$ neuromz -m names train names_en.txt --epochs 2 --detach
+Using model names on server 127.0.0.1:6769 (profile test), user admin, project default (26245 parameters, version 1).
+Training model names on server 127.0.0.1:6769 (profile test), user admin, project default: job j3, dataset names-en-txt-ee168df922
+Job j3 (train) is preparing on server 127.0.0.1:6769 (profile test), user admin, project default; detached: `jobs wait j3` follows it to the end
+
+$ neuromz -m iris train iris_train.csv --epochs 50 --detach
+…
+Job j4 (train) is queued on server 127.0.0.1:6769 (profile test), user admin, project default; detached: `jobs wait j4` follows it to the end
+
+$ neuromz jobs list
+Jobs on server 127.0.0.1:6769 (profile test), user admin, project default (4 in all, newest first):
+  job      type        state       progress                       model              dataset            created
+  j4       train       queued      0/? mini-batches               iris               iris-train-csv-c62f436bfe 2026-12-01 06:13
+  j3       train       running     5/128 mini-batches (4%)        names              names-en-txt-ee168df922 2026-12-01 06:13
+  j2       train       succeeded   4/20 mini-batches (20%)        iris               iris-train-csv-c62f436bfe 2026-12-01 06:13
+  j1       train       succeeded   2372/20000 mini-batches (12%)  iris               iris-train-csv-c62f436bfe 2026-12-01 06:13
+
+$ neuromz jobs wait j3 j4
+Job j3 (train of names on names-en-txt-ee168df922) succeeded on server 127.0.0.1:6769 (profile test), user admin, project default:
+  Finished 2 epoch(s): loss 2.25903, accuracy  29.7% on the training set
+  validation: loss 2.28517
+  trained model: names
+Job j4 (train of iris on iris-train-csv-c62f436bfe) succeeded on server 127.0.0.1:6769 (profile test), user admin, project default:
+  Converged after 1 epoch(s): loss 0.0699278 <= target 0.07, accuracy  97.5% on the training set
+  trained model: iris
+2 of 2 job(s) succeeded
+```
+
+Progress counts mini-batches of the job's maximum (a run that converges
+early, as j1, ends below 100%). `jobs show ID` prints one job with its
+setup time and result; `jobs wait ID…` follows each job to its end and
+exits with 0 only when all succeeded.
+
+### Batches
+
+A batch groups jobs (one per file of a study, say) and adds up their
+progress. Three models with different seeds, trained in one batch:
+
+```
+$ neuromz batch create "three seeds"
+Created batch b2 on server 127.0.0.1:6769 (profile test), user admin, project default, label three seeds: `--queue-batch b2` puts a job into it
+
+$ neuromz -m iris-s1 train iris_train.csv --epochs 300 --detach --queue-batch b2
+…
+Job j8 (train) is preparing on server 127.0.0.1:6769 (profile test), user admin, project default, in batch b2; detached: `jobs wait j8` follows it to the end
+$ neuromz -m iris-s2 train iris_train.csv --epochs 300 --detach --queue-batch b2
+…
+$ neuromz -m iris-s3 train iris_train.csv --epochs 300 --detach --queue-batch b2
+…
+
+$ neuromz show progress-status
+Progress on server 127.0.0.1:6769 (profile test), user admin, project default:
+  batch b2     running     jobs 0/3 finished, 627/1200+ mini-batches  three seeds
+Jobs on server 127.0.0.1:6769 (profile test), user admin, project default (7 in all, newest first):
+  job      type        state       progress                       model              dataset            created
+  j10      train       queued      0/? mini-batches               iris-s3            iris-train-csv-c62f436bfe 2026-12-01 06:14  in batch b2
+  j9       train       queued      0/? mini-batches               iris-s2            iris-train-csv-c62f436bfe 2026-12-01 06:14  in batch b2
+  j8       train       running     627/1200 mini-batches (52%)    iris-s1            iris-train-csv-c62f436bfe 2026-12-01 06:14  in batch b2
+  …
+
+$ neuromz jobs wait j8 j9 j10
+Job j8 (train of iris-s1 on iris-train-csv-c62f436bfe) succeeded on server 127.0.0.1:6769 (profile test), user admin, project default:
+  Converged after 209 epoch(s): loss 0.0698047 <= target 0.07, accuracy  97.5% on the training set
+  trained model: iris-s1
+…
+3 of 3 job(s) succeeded
+
+$ neuromz batch list
+Batches on server 127.0.0.1:6769 (profile test), user admin, project default (1, newest first):
+  b2       succeeded   jobs 3/3 finished, 2216/3600 mini-batches  admin  2026-12-01 06:14  three seeds
+
+$ neuromz batch delete b2
+Deleted batch b2 and its 3 job(s) on server 127.0.0.1:6769 (profile test), user admin, project default.
+```
+
+(The models were made with `new 4 8 3 --seed N --name iris-sN`.) `1200+`
+says that the queued jobs' totals are not known yet. `batch show B` lists
+a batch's jobs, `jobs list --queue-batch B` too; `batch cancel B` stops
+its queued and running jobs. Jobs submitted into one model one after
+another would continue each other's training, in order: give each
+experiment its own model.
+
+A **batch is accepted whole**. Past the queue's limits its jobs are
+`held` and join the queue in order as places free (up to `max_held`
+server-wide), where a job outside a batch gets `queue_full` (see
+troubleshooting).
+
+### Predict jobs and their rows
+
+```
+$ neuromz -m iris predict --data iris_test.csv --detach
+…
+Job j11 (predict) is succeeded on server 127.0.0.1:6769 (profile test), user admin, project default; detached: `jobs wait j11` follows it to the end, `jobs output ID --out FILE` then fetches its rows
+
+$ neuromz jobs wait j11
+Job j11 (predict of iris on iris-test-csv-dd243e5c1d) succeeded on server 127.0.0.1:6769 (profile test), user admin, project default:
+  30 rows predicted; `jobs output j11 --out FILE.csv` fetches them
+
+$ neuromz jobs output j11 --out pred.csv
+Wrote the rows of job j11 to pred.csv (1.2 KiB)
+
+$ head -2 pred.csv
+p_setosa,p_versicolor,p_virginica
+0.999752223,0.000247758377,3.86563316e-11
+```
+
+(This small job had finished before the command printed its state.)
+Finished jobs stay listed for `keep_finished_hours` (24); `jobs delete
+ID…` and `batch delete B` forget them earlier.
+
+### Cancelling, and later jobs on the same model
+
+`jobs cancel ID` stops a running job after its current mini-batch.
+Later jobs on the same model are cancelled with it, each naming the
+reason:
+
+```
+$ neuromz jobs cancel j15
+Cancelling job j15 on server 127.0.0.1:6769 (profile test), user admin, project default:
+  j15      train       running     320/384 mini-batches (83%)     names              names-en-txt-ee168df922 2026-12-01 06:14
+           attempt 1, project default, owner admin
+
+$ neuromz jobs list --limit 3
+Jobs on server 127.0.0.1:6769 (profile test), user admin, project default (7 in all, newest first):
+  job      type        state       progress                       model              dataset            created
+  j17      train       cancelled   0/? mini-batches               names              names-en-txt-ee168df922 2026-12-01 06:14  in batch b1
+           cancelled: job j16, ahead of it on model names, was cancelled
+  j16      train       cancelled   0/? mini-batches               names              names-en-txt-ee168df922 2026-12-01 06:14
+           cancelled: job j15, ahead of it on model names, was cancelled
+  j15      train       cancelled   320/384 mini-batches (83%)     names              names-en-txt-ee168df922 2026-12-01 06:14
+  … more: --limit N shows more
+```
+
+`jobs retry ID` runs a failed, cancelled or interrupted job again.
+
+### The queue survives a restart
+
+The queue is on disk (`[jobs] dir`, one file per job). A clean stop
+(Ctrl+C, SIGTERM, the service's stop) interrupts running jobs after
+their current mini-batch and writes nothing for them; at the next start
+a job whose model and data are unchanged is queued again by itself.
+Stopping the server while job j12 ran:
+
+```
+ts=2026-12-01T06:14:33Z level=info event=stop message="stopping: running jobs are interrupted and resume after the restart"
+ts=2026-12-01T06:14:34Z level=info event=job id=j12 state=interrupted project=default model=names dataset=names-en-txt-ee168df922 device=cpu save=server user=admin attempt=1 error="the server stopped while job j12 ran: nothing was written; it runs again after the restart when that is safe, or with jobs.retry"
+ts=2026-12-01T06:14:34Z level=info event=stop message=stopped
+```
+
+and after the restart:
+
+```
+ts=2026-12-01T06:14:44Z level=info event=job id=j12 state=queued project=default model=names dataset=names-en-txt-ee168df922 device=cpu save=server user=admin attempt=2
+ts=2026-12-01T06:14:44Z level=info event=jobs queued=0 held=0 promoted=0 resumed=1 interrupted=0 message="the queue after the restart"
+…
+ts=2026-12-01T06:14:44Z level=info event=job id=j12 state=running project=default model=names dataset=names-en-txt-ee168df922 device=cpu save=server user=admin attempt=2
+```
+
+Training is deterministic, so the second attempt gives what the first
+would have. A job whose model or data changed meanwhile waits as
+`interrupted` for `jobs retry`.
+
+## 7. Training from another machine
+
+The server listens on 127.0.0.1 by default. To serve other machines:
+
+* **On a trusted network** (a home or lab LAN): `bind = 0.0.0.0` in
+  `[network]`, and a firewall rule for the port, e.g. with ufw: `sudo ufw
+  allow from 192.168.1.0/24 to any port 6769 proto tcp`; on Windows
+  (private networks only):
+
+  ```powershell
+  New-NetFirewallRule -DisplayName "NeuroMZ server" -Direction Inbound -Protocol TCP -LocalPort 6769 -Action Allow -Profile Private
+  ```
+
+  The client's profile then names the server's address:
+
+  ```ini
+  [gpu]
+  host = 192.168.1.20
+  port = 6769
+  token = nmz_…
+  save = server
+  ```
+
+* **Anywhere else**, keep `bind = 127.0.0.1` and reach the port through
+  an SSH tunnel (or put both machines on a VPN such as WireGuard or
+  Tailscale and bind to its address):
+
+  ```sh
+  ssh -N -L 6769:127.0.0.1:6769 user@gpu-box        # then: neuromz --host 127.0.0.1 ...
+  ```
+
+  The tunnel forwards the laptop's port 6769 to the server's; the profile
+  says `host = 127.0.0.1`.
+
+These two set-ups were not run here (one machine, no SSH server); the
+commands are the server's README's. An HTTP reverse proxy does not
+apply: the server has no HTTP. A server with authentication off warns
+when it listens beyond 127.0.0.1.
+
+`save = server` keeps trained models in the server's store; `save =
+client` keeps them apart, for this client to download with `save FILE`
+(until their retention deletes them; by default 24 hours unused).
+
+`NEUROMZ_TIMING=1` splits a call's time on standard error (the result
+lines stay on standard output), to see whether the network, the upload
+or the computation takes it:
+
+```
+$ NEUROMZ_TIMING=1 neuromz -m iris test iris_test.csv
+timing: 0.0000 s (+0.0000) main
+timing: 0.0001 s (+0.0001) configuration read (server 127.0.0.1:6769 (profile test))
+timing: 0.0007 s (+0.0006) connected to 127.0.0.1:6769 (TCP, greeting, authentication)
+timing: 0.0007 s (+0.0000) models.describe: request built
+timing: 0.0009 s (+0.0002) models.describe: answered (round trip)
+timing: 0.0009 s (+0.0001) iris_test.csv: size and time read
+timing: 0.0010 s (+0.0000) iris_test.csv: client.hashes hit (the file is not read)
+timing: 0.0010 s (+0.0000) datasets.describe: request built
+timing: 0.0012 s (+0.0002) datasets.describe: answered (round trip)
+timing: 0.0012 s (+0.0000) models.test: request built
+timing: 0.0752 s (+0.0740) models.test: answered (round trip)
+timing: 0.0753 s (+0.0000) exit 0
+…
+```
+
+## 8. The dataset cache and the model cache
+
+**Datasets are parsed once.** The first job that reads a CSV data set
+turns it into a table and writes it to `[storage] cache_dir` (default
+`datasets_dir/.cache`) as `SHA256.f64.nmzd`, named by the file's
+content, not its name. Tables also stay in memory, up to
+`dataset_cache_mb` (default 1024; least recently used first out; 0 = read
+the `.nmzd` copy for each job). After a restart the copy is read in
+binary. The same content uploaded twice, under two names or into two
+projects, is parsed once. Here `small.csv` and a copy of it,
+`small2.csv`, became two datasets with one table:
+
+```
+$ neuromz -m tiny train small-csv-117e65a7cb --epochs 1 --quiet
+…
+$ neuromz -m tiny train small2.csv --epochs 1 --quiet
+…
+$ ls state/datasets/.cache
+117e65a7cb6f6f08bcd21b22b4dace927fe56ba2d265ed090b7b00e551ab5295.f64.nmzd
+c62f436bfeb147f3744d280510ae0880a9fff300c443b2c792421010438e2c74.f64.nmzd
+dd243e5c1d4407a3113dba6aa253c343cadc3794d75f3334b286575329642d39.f64.nmzd
+```
+
+The log's timing line of each training job says where its table came
+from: `parsed` (the CSV was read), `memory`, `disk` (the `.nmzd` copy) or
+`nmzd` (an uploaded `.nmzd`):
+
+```
+ts=2026-12-01T06:15:13Z level=info event=job id=j18 message=timing model_s=0.0000 data_s=0.0035 data=parsed train_s=0.0066 save_s=0.0002 cleanup_s=0.0002
+ts=2026-12-01T06:15:13Z level=info event=job id=j19 message=timing model_s=0.0000 data_s=0.0000 data=memory train_s=0.0030 save_s=0.0004 cleanup_s=0.0002
+```
+
+The copy is derived data: not counted in quotas, removed with the last
+dataset of its content. `show server` does not report the dataset cache;
+the log and the directory do.
+
+**Models stay loaded for inference.** `predict`, `test` and `generate`
+take a recently used model from memory instead of reading its file
+again. An entry is keyed by the project, the model's name, a stamp the
+store gives each write of the model's file, and the device; any write to the model (an upload, an
+overwrite, a training job) makes the next request read the file again,
+so no request sees an old version. A cached model keeps its parameters
+only (no gradients, no optimizer state). `[compute] model_cache_mb`
+(default 2048; 0 = off) bounds the memory, least recently used first out;
+`model_cache_idle_minutes` (default 30) frees a model nobody used for
+that long. A remote `generate` says where its model came from, and `show
+server` prints the cache:
+
+```
+$ neuromz -m names generate --count 3 --seed 1
+…
+(generated on server 127.0.0.1:6769 (profile test), user admin, project default; the model was read from its file in 0.0 s)
+
+$ neuromz -m names generate --count 3 --seed 1
+…
+(generated on server 127.0.0.1:6769 (profile test), user admin, project default; the model was in the server's memory)
+
+$ neuromz show server | grep 'Model cache'
+Model cache: 1 model held (0 in use), 0.1 MiB of 2048 MiB, freed after 30 unused minutes; 1 hit, 1 miss
+```
+
+The cache
+matters for large models: GPT-2 small takes about 5 s to read, a
+fraction of a second from memory. A trace always loads its own copy.
+
+## 9. Compressed uploads
+
+Against a server that announces `upload-zstd` (`show server` lists the
+capabilities), the program sends dataset files zstd-compressed, and the
+upload line says how much went over the wire:
+
+```
+$ neuromz datasets upload small.csv iris_train.csv
+(uploaded small.csv, 74.2 KiB, to server 127.0.0.1:6769 (profile test), user admin, project default as dataset small-csv-117e65a7cb: 30.5 KiB sent zstd-compressed, 41%, 0.0s)
+Dataset small-csv-117e65a7cb: small.csv
+Dataset iris-train-csv-c62f436bfe: iris_train.csv
+2 of 2 file(s) on server 127.0.0.1:6769 (profile test), user admin, project default; job commands take the names (train NAME ...)
+
+$ neuromz --no-compress datasets upload small2.csv
+(uploaded small2.csv, 74.2 KiB, to server 127.0.0.1:6769 (profile test), user admin, project default as dataset small2-csv-117e65a7cb)
+Dataset small2-csv-117e65a7cb: small2.csv
+```
+
+`iris_train.csv` was not sent again: the server had it. `datasets upload`
+sends data without starting a job; job commands then take the dataset's
+name where they take a file. The dataset's name and SHA-256 are those of
+the file itself, compressed or not, so deduplication works either way.
+
+On the client, `--no-compress` (before the command) or in `client.conf`,
+above every profile or inside one:
+
+```ini
+compress = no          ; or yes (the default)
+compress_level = 9     ; 1 (fastest) .. 19 (smallest, slow)
+```
+
+On the server, `[limits] upload_zstd_window_mb` (128) bounds the
+decoder's window; 0 takes plain uploads only and does not announce the
+capability. `max_upload_mb` counts the file's own size, not the
+compressed size. An upload cut off resumes where the server is, the next
+time the same file is sent.
+
+## 10. GPU settings
+
+None of this was tested here: the test machine has no GPU, and the
+server was built without CUDA (`cuda   not usable: not built in`). This
+section describes the keys from the configuration's own documentation
+and the server's design notes. A CUDA build needs `-DNMZ_CUDA=ON`.
+
+| key | default | what it does |
+|---|---|---|
+| `[compute] backend` | `auto` | the device of requests that name none; each job or request may ask for `cpu`, `cuda` or `auto` (`--device`) |
+| `[compute] cuda_device` | 0 | which NVIDIA GPU |
+| `[compute] max_vram_mb` | 0 | the GPU memory all jobs together may hold (0 = what was free when the GPU started). A job that runs out of memory beside others waits and runs again alone; out of memory alone, it fails with `out_of_memory` and a message suggesting a smaller batch |
+| `[compute] gpu_driver` | `native` | the GPU code of requests that name none: `native`, or `cudnn` (NVIDIA's cuDNN 9 for the convolutions, 2–4× faster on large ones, where it is installed). A request chooses with `neuromz --gpu-driver cudnn …` |
+| `[compute] cudnn_path` | `""` | cuDNN's directory, if it is not on the search path |
+| `[compute] gpu_idle_release_minutes` | 5 | after this many minutes without a GPU job or request, the server gives back everything it holds on the card (CUDA context, streams, cuBLAS handles, buffers, cached models' GPU copies); the next GPU job starts them again (a second or so). 0 = never |
+| `[compute] max_keep_alive_minutes` | 240 | the longest keep-alive a request may ask (users and projects may lower it) |
+| `[jobs] gpu_minutes_per_day` | 0 | GPU time per user and per project per day (UTC); over it, `auto` runs on the CPU and `cuda` waits. 0 = no budget |
+
+From the client:
+
+* `neuromz --keep-alive 30m …` asks the server to keep the GPU loaded for
+  30 minutes after the request, for a series of jobs.
+* `neuromz release` (an admin) releases the GPU now.
+* `neuromz show device` shows the server's devices, the GPU's memory,
+  what the server holds, how long it has been idle and when it will be
+  released, and the GPU driver.
+
+On a server without a usable GPU these say so:
+
+```
+$ neuromz release
+error: server 127.0.0.1:6769 (profile test), user admin, project default: unavailable: this server has no usable GPU: nothing to release
+
+$ neuromz --device cuda -m iris predict 5.1 3.5 1.4 0.2
+error: server 127.0.0.1:6769 (profile test), user admin, project default: unavailable: the cuda device is not available on this server: not built in (configure with -DNMZ_CUDA=ON)
+```
+
+## 11. As a service
+
+Neither service was run here (no root on the test machine for systemd,
+and Windows not available); this section follows the server's README,
+`dist/neuromz-server.service` and its Windows service code.
+
+**Linux, systemd.** `dist/neuromz-server.service` runs the server in the
+foreground as the user `neuromz`, with its state in `/var/lib/neuromz`
+(systemd's `StateDirectory`) and the configuration and tokens file in
+`/etc/neuromz` (`ConfigurationDirectory`). Its header has the steps:
+
+```sh
+sudo install -m 755 build/neuromz-server /usr/local/bin/
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin neuromz
+sudo install -D -m 644 dist/server.conf.example /etc/neuromz/server.conf    # then edit it
+neuromz-server --new-token admin admin        # prints a token and its line for the file:
+sudo sh -c 'echo "admin  admin  sha256:..." > /etc/neuromz/tokens.conf'
+sudo chown root:neuromz /etc/neuromz/tokens.conf && sudo chmod 640 /etc/neuromz/tokens.conf
+sudo install -m 644 dist/neuromz-server.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now neuromz-server
+journalctl -u neuromz-server -f              # the log
+```
+
+The unit starts `neuromz-server --foreground --config
+/etc/neuromz/server.conf`, stops it with SIGTERM (running jobs stop after
+their current batch and resume at the next start; `TimeoutStopSec=60`)
+and restarts it on failure. A service has no terminal to show a new
+token on, so the tokens file must exist first (`--new-token` prints the
+line). `systemctl disable --now neuromz-server` removes it from the boot.
+
+**Windows, a native service** (from an administrator's PowerShell):
+
+```powershell
+.\neuromz-server.exe --new-token admin admin        # put its line into C:\ProgramData\NeuroMZ\tokens.conf
+.\neuromz-server.exe --install-service              # NeuroMZServer, starts with Windows (LocalSystem)
+sc.exe start NeuroMZServer
+.\neuromz-server.exe --uninstall-service            # stops and removes it
+```
+
+`--install-service` registers the service `NeuroMZServer` (automatic
+start, account LocalSystem) with the command `neuromz-server.exe
+--service --config PATH`, where PATH is the `--config` given at
+installation or `%ProgramData%\NeuroMZ\server.conf`. The service logs to
+`%ProgramData%\NeuroMZ\server.log` unless `[logging] file` says
+otherwise, and its stop is the same clean shutdown as Ctrl+C.
+`--uninstall-service` leaves models, datasets and tokens where they are.
+On Linux these options only point elsewhere:
+
+```
+$ neuromz-server --install-service
+error: --install-service is for Windows; on Linux use dist/neuromz-server.service (README)
+```
+
+## 12. Troubleshooting
+
+Errors go to standard error as `error: …` lines, with exit status 1 (2
+for a start-up error). A server error names the server, the profile,
+the user and the project, then a stable error name and the message.
+
+**Nothing listens on that port** (a wrong port, or the server is not
+running):
+
+```
+$ neuromz --host 127.0.0.1:6768 --token nmz_… show device
+error: server 127.0.0.1:6768: cannot connect to 127.0.0.1:6768: Connection refused (nothing listens on that port: is the server running, is the port right?)
+```
+
+Check the `event=listen` line of the server's log for its address and
+port; a server bound to 127.0.0.1 is not reachable from other machines.
+
+**A wrong token:**
+
+```
+$ neuromz --host 127.0.0.1:6769 --token nmz_not_a_real_token show device
+error: server 127.0.0.1:6769: unauthorized: the token is not valid
+  (the token is missing or wrong: `token =` in the profile, or --token)
+```
+
+The server logs it as a warning (the token itself never arrives):
+`level=warn event=connection session=c47 ip=127.0.0.1:50970
+error=unauthorized message="the token is not valid"`. A token added to
+the tokens file works only after a restart.
+
+**A wrong or missing password** (users mode):
+
+```
+$ neuromz --profile alice models list
+error: server 127.0.0.1:6769 (profile alice), user alice, project forecasts: unauthorized: the user name or the password is not valid
+  (the user name or the password is wrong)
+```
+
+Without a password source and without a terminal:
+`error: no password for alice: set password_command or password_env in
+the profile, the variable NMZ_ALICE_PW, or run on a terminal to be
+asked` (the program then also prints a misleading `out of memory` line).
+
+**A token client and a server without authentication:**
+
+```
+$ neuromz --host 127.0.0.1:6769 --token nmz_… show device
+error: server 127.0.0.1:6769: 127.0.0.1:6769 does not authenticate clients (auth = none), but this client has a token: it stops, since anyone on the path could pose as that server. Remove the token to use it.
+```
+
+**A full queue.** With `queue_size = 1` (the test server restarted with
+`--set jobs.queue_size=1`), one job running and one queued, a third job
+is refused; the same job in a batch is held instead:
+
+```
+$ neuromz -m names train names_en.txt --epochs 6 --detach
+error: server 127.0.0.1:6769 (profile test), user admin, project default: queue_full: 1 jobs are waiting already (the server's queue_size); try again later
+
+$ neuromz -m names train names_en.txt --epochs 6 --detach --queue-batch b1
+…
+Job j17 (train) is held on server 127.0.0.1:6769 (profile test), user admin, project default, in batch b1 (for room in the queue (1 jobs are waiting already (the server's queue_size)); held jobs join it in the order they came); detached: `jobs wait j17` follows it to the end
+```
+
+Wait (`jobs wait`), raise `queue_size` (or a user's or project's
+`max_queued_jobs`), or submit into a batch.
+
+**An upload larger than the limit** (`--set limits.max_upload_mb=1`):
+
+```
+$ neuromz -m iris train big.csv --epochs 1
+error: server 127.0.0.1:6769 (profile test), user admin, project default: payload_too_large: the file is 1.4 MiB; project default takes at most 1 MiB (max_upload_mb)
+```
+
+**Other errors met while writing this guide:**
+
+| error | meaning |
+|---|---|
+| `not_found: no model named 'nosuch' in project default` | a model name that is not on the server (or in a project you are not a member of: it does not exist for you) |
+| `not_found: no batch b3 in project default` | a batch id that does not exist in the project (`batch list` shows them) |
+| `invalid_argument: sample 0 has 2 number(s); the model takes 4` | the input does not fit the model |
+| `unavailable: the cuda device is not available on this server: …` | `--device cuda` on a server without a usable GPU |
+| `forbidden: alice may not do jobs.train (needs train)` | the token's scope or the user's role is too low |
+| `` `step` runs locally only (this is server …): `save FILE`, then use it with --profile local `` | `step`, `gradcheck`, `compare`, `reinit`, `set` are local only |
+| `error: [auth] mode = users needs an admin account first: …` | users mode without an admin: `neuromz-server --create-admin NAME` |
+
+The server's log has one line per connection, request and job event;
+a request that failed has its error name and message
+(`op=models.predict result=invalid_argument … message="sample 0 has 2
+number(s); the model takes 4"`).
+
+## Where next
+
+* The server's [README](https://github.com/mzprog/neuromz-server#readme):
+  quotas and retention, moving from tokens mode to users mode, security,
+  the log, the protocol.
+* [USING-NEUROMZ.md](USING-NEUROMZ.md) sections 2 and 7: the client side
+  of remote mode, what runs remotely, jobs and batches in scripts.
+* [QUICKSTART.md](QUICKSTART.md) and [TRACE.md](TRACE.md): the program on
+  its own.
