@@ -136,7 +136,7 @@ static int parse_sample(cli_state *st, int argc, char **argv, sample_args *a, in
             nmz_dataset_free(ds);
             return 1;
         }
-        memcpy(a->x, ds->x + (size_t)(a->sample - 1) * n_in, sizeof(float) * (size_t)n_in);
+        nmz_dataset_inputs(ds, NULL, (int)(a->sample - 1), 1, a->x); /* (cut now from lazy windows) */
         if (!a->have_t) {
             memcpy(a->t, ds->y + (size_t)(a->sample - 1) * n_out, sizeof(float) * (size_t)n_out);
             a->have_t = 1;
@@ -819,7 +819,9 @@ static const cmd k_cmds[] = {
      "  [--stride S] [--horizon H] [--series COL] [--window-scale none|minmax|zscore|last] [--scale-columns SPEC]\n"
      "  [--scale-ref COL] [--scale-targets none|same|diff, or one per target: diff,diff,none] [--window-scale\n"
      "  minmax:LO,HI] [--scale-only COLS: divided by the window's scale, not shifted] [--window-rows COL: only rows\n"
-     "  where COL is nonzero end a window]. --shuffle-files-from N: the listed order for the epochs before N, then\n"
+     "  where COL is nonzero end a window] [--val-window-rows COL: those of the --val-file, which may be the same\n"
+     "  file; default the --window-rows column]. Windows are cut from the series when each batch needs them:\n"
+     "  memory is the series, not the windows. --shuffle-files-from N: the listed order for the epochs before N, then\n"
      "  a new order every epoch. Normalisation: --normalize-from FILE, --normalize-groups\n"
      "  feature|channel (a warning when it was fitted on few rows). Remotely: --detach (print the job and\n"
      "  return; `jobs wait ID`), --queue-batch B (the job joins batch B, `help batch`).\n"

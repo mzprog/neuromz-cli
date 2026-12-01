@@ -596,3 +596,16 @@ C42. **A server's model is described, not downloaded** (PROTOCOL P80,
     `show params`, `show weights` (and `--full`, `--csv`), `show sample`
     and a conv model's `show filters` print what they print for the same
     model saved here, and gates and attention are refused.
+
+C43. **Windows from the series, and a validation mask.** Local windows
+    are lazy too (the library's decision 223): `train`, `test`, `test
+    --out`, `predict --data`, `show importance` and a sample's `trace` or
+    `show sample` cut each window from one copy of the series when it is
+    needed, with the numbers of windows made at once. `--val-window-rows
+    COL` gives the `--val-file`'s column of window ends (default the
+    `--window-rows` column), so one bar file is both splits; remotely it is
+    `window.val_rows` (P82, capability `val-window-rows`). It needs
+    `--val-file` and `--window`. `show server` prints the datasets the
+    server's jobs hold and the limit for one job's (its S65). Tested: the
+    smoke test's split file validates on its 30 marked windows, and the
+    same run here and on the server gives the same validation loss.

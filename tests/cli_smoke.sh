@@ -261,6 +261,13 @@ check 0 "windows of 6 rows x 2 features" "$B" -m "$T/w.nmz" train "$T/ser.csv" -
 check 0 "Tested on" "$B" -m "$T/w.nmz" test "$T/ser.csv" --window 6 --inputs open,close --targets next --series sym \
     --window-scale last --scale-ref close --scale-targets same
 check 1 "--window needs the columns" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6
+# one bar file, both splits: --window-rows marks the training windows, --val-window-rows the validation ones (C43)
+awk 'BEGIN { srand(9); p = 100; print "open,close,next,tr,va"; for (i = 0; i < 120; i++) { o = p; p = p + rand() - 0.5;
+    printf "%.4f,%.4f,%.4f,%d,%d\n", o, p, p + 0.1, i < 80, i >= 90 } }' >"$T/split.csv"
+check 0 "Validating on $T/split.csv: 30 samples" "$B" -m "$T/w.nmz" train "$T/split.csv" --window 6 --inputs open,close \
+    --targets next --window-rows tr --val-file "$T/split.csv" --val-window-rows va --epochs 1
+check 1 "give it with --val-file" "$B" -m "$T/w.nmz" train "$T/split.csv" --window 6 --inputs open,close --targets next \
+    --val-window-rows va --epochs 1
 check 0 "windows of 6 rows x 2 features" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6 --inputs open,close --targets next \
     --series sym --window-scale minmax:-1,1 --scale-columns close --scale-only open --scale-targets diff --epochs 1
 check 1 "LO < HI" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6 --inputs open,close --targets next --window-scale minmax:1,1
@@ -779,6 +786,14 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "built on server" "$B" --profile srv new 6x2 lstm:6 last 1 --name sm-w --overwrite
     check 0 "Training model sm-w" "$B" --profile srv -m sm-w train "$T/ser.csv" --window 6 --stride 2 --inputs open,close \
         --targets next --series sym --window-scale last --scale-ref close --scale-targets same --epochs 1
+    # one bar file, both splits, on the server too (C43, P82): the same validation loss as here
+    check 0 "Saved" "$B" new 6x2 lstm:6 last 1 --seed 5 -o "$T/vw.nmz"
+    check 0 "Uploaded" "$B" --profile srv load "$T/vw.nmz"
+    VW="--window 6 --inputs open,close --targets next --window-rows tr --val-file $T/split.csv --val-window-rows va --epochs 2"
+    # shellcheck disable=SC2086
+    check 0 "" sh -c "'$B' --json --profile srv -m vw train '$T/split.csv' $VW | grep -o '\"val_loss\": [-0-9.e]*' >'$T/vw-remote' &&
+        '$B' --json -m '$T/vw.nmz' train '$T/split.csv' $VW | grep -o '\"val_loss\": [-0-9.e]*' >'$T/vw-local' &&
+        test -s '$T/vw-local' && cmp '$T/vw-remote' '$T/vw-local'"
     # study windows on the server (P69)
     check 0 "Training model sm-w" "$B" --profile srv -m sm-w train "$T/ser.csv" --window 6 --inputs open,close --targets next \
         --series sym --window-scale minmax:-1,1 --scale-columns close --scale-only open --scale-targets diff --epochs 1

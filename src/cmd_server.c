@@ -870,6 +870,19 @@ static int show_server(cli_state *st) {
         long long v;
         if (nmzp_int(lim->items[i], &v)) printf("  %-24s %lld\n", lim->items[i]->key, v);
     }
+    { /* the datasets its jobs and requests hold, and the limit for one job's (its S65; C43) */
+        const nmzp_val *dm = nmzp_get(rp.v, "datasets");
+        if (dm && dm->type == NMZP_MAP) {
+            double mb = 0, peak = 0;
+            long long held = int_or(dm, "held", 0);
+            nmzp_get_num(dm, "mb", &mb);
+            nmzp_get_num(dm, "peak_mb", &peak);
+            printf("Datasets in memory: %.1f MiB in %lld job%s or request%s now (at most %.1f MiB so far); a job's at most "
+                   "%lld MiB (windows: the series and their targets; each batch's windows are cut when needed)\n",
+                   mb, held, CLI_S(held), CLI_S(held), peak, int_or(dm, "limit_mb", 0));
+            cli_json_num("datasets_mb", mb);
+        }
+    }
     { /* the models it keeps loaded for inference (its S55; C38) */
         const nmzp_val *mc = nmzp_get(rp.v, "model_cache");
         if (mc && mc->type == NMZP_MAP) {

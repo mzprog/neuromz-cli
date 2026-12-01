@@ -284,10 +284,19 @@ in remote mode:
 | `--window-scale minmax:LO,HI` | minmax to the range [LO, HI] instead of [0, 1], e.g. `minmax:-1,1`: `LO + (x−min)·(HI−LO)/(max−min)` |
 | `--scale-only SPEC` | input columns divided by the window's scale **without** the shift (`x·mul`): an ATR in units of the window's range; not also in `--scale-columns` |
 | `--window-rows COL` | only rows where COL is nonzero end a window: every 8th bar, a seeded offset per symbol, the training split's bars only — whatever the column says (the stride stays 1) |
+| `--val-window-rows COL` | the same for the `--val-file` (default: the `--window-rows` column), so one bar file holds both splits: `train bars.csv --window-rows train_end --val-file bars.csv --val-window-rows val_end` (C43) |
 
 `--window` needs `--inputs` and `--targets`. Every scaling is
 `x' = (x − off)·mul` per window (`+ LO` with a range); a scale-only column is
 `x·mul`, a `diff` target `y·mul`.
+
+Windows are not built in memory: the program (and the server) keep one
+copy of the columns the windows read, and cut each mini-batch's windows
+when it is needed (the library's decision 223), with the same numbers as
+windows made at once. Memory is the series plus one batch: an M5 series of
+2,000,000 bars × 72 features is about 549 MiB, where its 200-bar windows
+would take 107 GiB. A server bounds a job's series and targets with
+`max_dataset_memory_mb` (`show server`).
 
 ### Images (IDX, CIFAR-10)
 
@@ -846,8 +855,8 @@ Stated as they are on `2.0.0-dev`:
   not.
 * **CSV**: comma only (or another delimiter for `pack --delimiter`), no
   quoted commas, numeric class ids are a regression target, at most 10 000
-  classes. Windows are built in memory (the server bounds them with
-  `max_dataset_memory_mb`).
+  classes. Windows are cut from the series per batch; a server bounds a
+  job's series with `max_dataset_memory_mb`.
 * **Float32 only.**
 * **Speed**: the GPU backend is im2col + cuBLAS: about 3× slower than
   PyTorch/cuDNN on a VGG-sized CNN, 1.4× slower on a small Transformer,

@@ -438,6 +438,7 @@ void put_selection(nmzp_mw *w, const cli_data_opts *d) {
     }
     if (d->win.scale_only) nmzp_mw_kstr(w, "scale_only", d->win.scale_only);
     if (d->win.rows) nmzp_mw_kstr(w, "rows", d->win.rows);
+    if (d->val_rows) nmzp_mw_kstr(w, "val_rows", d->val_rows); /* the validation dataset's (P82, C43) */
     nmzp_mw_end_map(w);
 }
 
@@ -446,6 +447,8 @@ int selection_caps(cli_state *st, const cli_data_opts *d) {
     if (d->windowed && need_cap(st, "data-windows", "--window")) return 1;
     if (d->windowed && (d->win.has_range || d->win.scale_only || d->win.target_modes || d->win.rows) &&
         need_cap(st, "data-windows-2", "--window-scale minmax:LO,HI, --scale-only, a --scale-targets mode per target or --window-rows"))
+        return 1;
+    if (d->val_rows && need_cap(st, "val-window-rows", "--val-window-rows"))
         return 1;
     return 0;
 }
@@ -619,6 +622,14 @@ static int r_train(cli_state *st, int argc, char **argv) {
     }
     nmzp_mw_end_arr(&r.w);
     d.header = header;
+    if (d.val_rows && (!val || !d.windowed)) { /* as locally (C43) */
+        nmzp_buf_free(&r.b);
+        free(specs);
+        return cli_fail(!val ? "--val-window-rows is for the validation file: give it with --val-file FILE (it may be the "
+                               "same file)%s"
+                             : "--val-window-rows is for windows: give --window N too%s",
+                        NULL);
+    }
     if (!n_specs) {
         nmzp_buf_free(&r.b);
         free(specs);

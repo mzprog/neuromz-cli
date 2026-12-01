@@ -70,6 +70,7 @@ static void show_filters(cli_state *st) {
 static int show_sample(cli_state *st, long idx, const char *spec, int header) {
     nmz_dataset *ds = NULL;
     const float *x;
+    float *xrow = NULL;
     int i;
     if (cli_load_data(st, spec, 1, (int)idx, header, 0, &ds)) return 1;
     if (idx < 1 || idx > ds->n_samples) {
@@ -77,7 +78,12 @@ static int show_sample(cli_state *st, long idx, const char *spec, int header) {
         nmz_dataset_free(ds);
         return 1;
     }
-    x = ds->x + (size_t)(idx - 1) * ds->n_inputs;
+    if (!(xrow = malloc((size_t)ds->n_inputs * sizeof *xrow + 1)) || nmz_dataset_inputs(ds, NULL, (int)(idx - 1), 1, xrow) != NMZ_OK) {
+        free(xrow);
+        nmz_dataset_free(ds);
+        return fail("out of memory%s", NULL);
+    }
+    x = xrow; /* (cut now from lazy windows) */
     printf("Sample %ld of %s", idx, spec);
     if (ds->n_classes)
         printf(", label %s\n", ds->class_names[argmax(ds->y + (size_t)(idx - 1) * ds->n_outputs, ds->n_outputs)]);
@@ -146,6 +152,7 @@ static int show_sample(cli_state *st, long idx, const char *spec, int header) {
         }
         free(y);
     }
+    free(xrow);
     nmz_dataset_free(ds);
     return 0;
 }

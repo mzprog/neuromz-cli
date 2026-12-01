@@ -227,9 +227,18 @@ static int train_body(cli_state *st, int argc, char **argv) {
         cli_timing("%s: read and parsed (%d sample%s)", files[k], parts[k]->n_samples, CLI_S(parts[k]->n_samples));
         total += parts[k]->n_samples;
     }
+    if (d.val_rows && !val_file) {
+        fail("--val-window-rows is for the validation file: give it with --val-file FILE (it may be the same file)%s", NULL);
+        goto out;
+    }
+    if (d.val_rows && !d.windowed) {
+        fail("--val-window-rows is for windows: give --window N too%s", NULL);
+        goto out;
+    }
     if (val_file) {
         cli_data_opts dv = d;
         dv.limit = 0;
+        if (d.val_rows) dv.win.rows = d.val_rows; /* the validation file's own window ends (C43) */
         if (cli_load_data_ex(st, val_file, 1, &dv, &vds)) goto out;
     }
     if (norm_from) { /* fitted on a file you choose, before the run (decision C14) */
@@ -484,9 +493,10 @@ int cmd_test(cli_state *st, int argc, char **argv) {
                (y = malloc(sizeof(float) * (size_t)n_out)) != NULL) {
         /* a confusion matrix for a classifier only: regression (accuracy n/a) has no classes to confuse */
         int *cm = calloc((size_t)(n_out * n_out), sizeof *cm), r, c;
-        if (cm) {
+        float *xr = malloc((size_t)ds->n_inputs * sizeof *xr + 1); /* a row (cut now from lazy windows) */
+        if (cm && xr) {
             for (r = 0; r < ds->n_samples; r++) {
-                if (nmz_net_predict(st->net, ds->x + (size_t)r * ds->n_inputs, y) != NMZ_OK) break;
+                if (nmz_dataset_inputs(ds, NULL, r, 1, xr) != NMZ_OK || nmz_net_predict(st->net, xr, y) != NMZ_OK) break;
                 cm[argmax(ds->y + (size_t)r * n_out, n_out) * n_out + argmax(y, n_out)]++;
             }
             printf("  confusion matrix (rows = true class, columns = predicted)\n  %14s", "");
@@ -506,7 +516,8 @@ int cmd_test(cli_state *st, int argc, char **argv) {
                 printf("\n");
             }
             cli_json_end_arr();
-            free(cm);
+            free(xr);
+        free(cm);
         }
         free(y);
         y = NULL;
@@ -517,7 +528,7 @@ int cmd_test(cli_state *st, int argc, char **argv) {
             goto out;
         }
         y = malloc(sizeof(float) * (size_t)ds->n_samples * (size_t)n_out + 1);
-        if (!y || nmz_net_predict_batch(st->net, ds->x, ds->n_samples, y) != NMZ_OK) {
+        if (!y || cli_predict_dataset(st->net, ds, y) != 0) {
             lib_fail("test --out");
             goto out;
         }
@@ -567,7 +578,7 @@ int predict_file(cli_state *st, int argc, char **argv) {
     }
     t0 = cli_now();
     y = malloc(sizeof(float) * (size_t)ds->n_samples * (size_t)nmz_net_output_size(st->net) + 1);
-    if (!y || nmz_net_predict_batch(st->net, ds->x, ds->n_samples, y) != NMZ_OK) {
+    if (!y || cli_predict_dataset(st->net, ds, y) != 0) {
         lib_fail("predict");
         goto out;
     }

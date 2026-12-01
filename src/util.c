@@ -356,7 +356,7 @@ int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
     const char *a = argv[*i], *v;
     long n;
     if (!strcmp(a, "--inputs") || !strcmp(a, "--targets") || !strcmp(a, "--scale-columns") || !strcmp(a, "--scale-ref") ||
-        !strcmp(a, "--series") || !strcmp(a, "--scale-only") || !strcmp(a, "--window-rows")) {
+        !strcmp(a, "--series") || !strcmp(a, "--scale-only") || !strcmp(a, "--window-rows") || !strcmp(a, "--val-window-rows")) {
         if (!(v = cli_opt_value(argc, argv, i))) return -1;
         if (!strcmp(a, "--inputs")) d->inputs = v;
         else if (!strcmp(a, "--targets")) d->targets = v;
@@ -364,6 +364,7 @@ int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
         else if (!strcmp(a, "--scale-ref")) d->win.scale_ref = v;
         else if (!strcmp(a, "--scale-only")) d->win.scale_only = v; /* C27: divided by the window's scale, no shift */
         else if (!strcmp(a, "--window-rows")) d->win.rows = v;      /* C27: the rows that end a window */
+        else if (!strcmp(a, "--val-window-rows")) d->val_rows = v;  /* C43: those of the validation file */
         else d->win.series = v;
         return 1;
     }
@@ -491,7 +492,11 @@ int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_d
     sel.name = spec;
     sel.inputs_only = d->inputs_only;
     if (!d->inputs && !d->targets) sel.n_inputs = st->net ? nmz_net_input_size(st->net) : 0;
-    if (d->windowed) s = nmz_table_windows(t, &sel, &d->win, out);
+    if (d->windowed) { /* one copy of the series, each batch's windows cut when needed (library 223) */
+        nmz_window_opts w = d->win;
+        w.lazy = 1;
+        s = nmz_table_windows(t, &sel, &w, out);
+    }
     else s = nmz_table_dataset(t, &sel, out);
     nmz_table_free(t);
     if (s != NMZ_OK) return cli_lib_fail("cannot read data");
@@ -642,4 +647,21 @@ const char *cli_job_state_phrase(const char *state) {
     else if (!strcmp(state, "cancelled") || !strcmp(state, "interrupted")) snprintf(out, sizeof out, "was %s", state);
     else snprintf(out, sizeof out, "is %s", state);
     return out;
+}
+
+/* every row's outputs, in chunks of whole library chunks (256 rows: the same numbers as one call); the inputs
+ * copied, or a lazy dataset's windows cut now (library decision 223). 0 = ok */
+int cli_predict_dataset(nmz_net *net, const nmz_dataset *ds, float *y) {
+    int at, chunk = 256 * 64, n_out = nmz_net_output_size(net);
+    float *xb = malloc((size_t)chunk * (size_t)ds->n_inputs * sizeof *xb + 1);
+    if (!xb) return -1;
+    for (at = 0; at < ds->n_samples; at += chunk) {
+        int b = ds->n_samples - at < chunk ? ds->n_samples - at : chunk;
+        if (nmz_dataset_inputs(ds, NULL, at, b, xb) != NMZ_OK || nmz_net_predict_batch(net, xb, b, y + (size_t)at * n_out) != NMZ_OK) {
+            free(xb);
+            return -1;
+        }
+    }
+    free(xb);
+    return 0;
 }

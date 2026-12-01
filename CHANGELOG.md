@@ -32,6 +32,18 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
   not change permissions, and `%ProgramData%` is readable by every local
   user), and the service starts with `sc.exe`, not `sc` (`Set-Content`).
 
+### Lazy windows, a validation mask — 2026-12-01
+
+- **Windows from the series** (C43, the library's decision 223): `train`,
+  `test`, `test --out`, `predict --data`, `show importance`, `trace` and
+  `show sample` cut each window from one copy of the series when needed;
+  the same numbers, a fraction of the memory.
+- **`--val-window-rows COL`** (C43): the `--val-file`'s own column of
+  window ends, so one bar file holds both splits; remotely
+  `window.val_rows` (P82).
+- `show server` prints the datasets the server's jobs hold and the limit
+  for one job's.
+
 ### The last 2.0.0 features — 2026-12-01
 
 - **Tests cannot reach a real server** (C40): every script that runs the
