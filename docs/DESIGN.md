@@ -520,3 +520,35 @@ C39. **The two largest files split by command.** `commands.c` (2,673
     and nothing else. No logic changed; the flat `src/` stays (the
     library's layout is its decision 219). Tested: GCC and Clang with
     warnings as errors, the smoke test with its remote section.
+
+### Tests that cannot reach a real server (2026-12-01)
+
+C40. **Every script that runs the program is isolated, and proves it.**
+    The default profile of a user's `client.conf` may be a real server
+    (on the development laptop it is the production server). Setting
+    `NEUROMZ_CLIENT_CONFIG` at the top of a script was not enough: on
+    2026-12-01 a golden-probe run from a new wrapper that did not set it
+    sent its 43 commands four times to production (172 sessions). Now:
+    - `tests/isolate.sh` is sourced by every script that runs `neuromz`:
+      `tests/cli_smoke.sh`, `tests/golden_probe.sh` (the golden probe, now
+      in the repository) and the example benchmarks. `nmz_isolate DIR
+      PROGRAM` sets `NEUROMZ_CLIENT_CONFIG` to `DIR/no-client.conf` and
+      replaces the program by a guard that runs it only when
+      `NEUROMZ_CLIENT_CONFIG` is a file inside DIR, every host in that file
+      (and any `--host`) is this machine (127.0.0.1, localhost, ::1), and
+      its port is one of the script's own test servers (`NMZ_TEST_PORTS`);
+      a profile without a port (the default, 6769) is refused. A refusal
+      marks DIR, and the script stops with status 2: the smoke test before
+      its first check when the start is wrong, otherwise at the next check.
+    - The smoke test stops (status 1) before any remote check when its test
+      server did not write its port, rather than writing a profile without
+      one.
+    - `tests/isolation_test.sh` (ctest `isolation`) runs the smoke test and
+      the probe with the mistakes switched on (`NMZ_SMOKE_SELFTEST`,
+      `NMZ_PROBE_SELFTEST`: no `NEUROMZ_CLIENT_CONFIG`, or the user's file)
+      and the guard against eleven bad and good configurations, all around a
+      fake program that only leaves a mark: nothing is refused late, and the
+      program never starts when it must not.
+    The guard is a shell script (POSIX `sh`, `awk`): it adds a few
+    milliseconds per run. The library's `scripts/linux-check.sh` keeps its
+    own `NEUROMZ_CLIENT_CONFIG` in its build directory, as before.

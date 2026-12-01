@@ -4,6 +4,12 @@
 # Usage: sh examples/benchmark_mnist.sh [path/to/neuromz]
 set -e
 B=${1:-./build/neuromz}
+# never the user's client.conf: local mode, every run guarded (tests/isolate.sh, C40)
+NMZ_ISOLATE_SH="$(cd "$(dirname "$0")/../tests" && pwd)/isolate.sh"
+. "$NMZ_ISOLATE_SH"
+NMZ_ISO=$(mktemp -d "${TMPDIR:-/tmp}/nmz_iso.XXXXXX") || exit 1
+trap 'rm -rf "$NMZ_ISO"' EXIT
+nmz_isolate "$NMZ_ISO" "$B" || exit 2
 OUT=build/bench
 mkdir -p "$OUT"
 [ -f data/train-images-idx3-ubyte ] || { echo "MNIST missing: run: cmake --build build --target data" >&2; exit 1; }

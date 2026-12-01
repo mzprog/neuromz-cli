@@ -1683,8 +1683,24 @@ server with projects and tokens, a wrong token, no server). In a CUDA build with
 GPU the whole script runs on the GPU (`auto`). Every command must exit with the
 expected status and never crash; `--target sanitize` runs it under ASan +
 UBSan with leak detection. The library's own tests (gradient checks,
-hand-computed values, file formats, ~106 000 checks) are in
+hand-computed values, file formats, ~111 000 checks) are in
 [neuromz](https://github.com/mzprog/neuromz#tests).
+
+**No test reaches a real server** (DESIGN C40). Your `client.conf` may name
+a real server as its default profile, so every script that runs the
+program — the smoke test, `tests/golden_probe.sh`, the example benchmarks —
+goes through the guard in `tests/isolate.sh`: `NEUROMZ_CLIENT_CONFIG` must
+be a file inside the script's own temporary directory, and every host in
+it (and any `--host`) must be this machine on a port of the script's own
+test servers. Otherwise the script stops with status 2 before the program
+runs. `tests/isolation_test.sh` (the `isolation` test) proves it with a fake
+program: no client.conf, the user's client.conf, a LAN server, a missing or
+foreign port, `--host` elsewhere.
+
+`tests/golden_probe.sh NEUROMZ OUTDIR [reference|fast]` is the golden probe:
+seeded trainings, inferences and traces whose every file and output (timings
+removed) gets a SHA-256 in `OUTDIR/SUMS`. Two builds compute the same when
+their SUMS are equal (run both in the same OUTDIR path).
 
 CI (GitHub Actions) builds and runs the smoke test with GCC and Clang on
 Linux (also under ASan + UBSan), MSVC on Windows and Apple Clang on macOS,
@@ -1701,8 +1717,9 @@ not part of CI.
 src/            the neuromz program (C11; src/platform.c is the only OS-specific file;
                 src/remote*.c are the remote mode, on the protocol's nmzp library;
                 the commands are in commands.c and cmd_*.c: DESIGN C39)
-tests/          cli_smoke.sh, model files written by earlier phases (fixtures), GPT-2's greedy
-                continuations (gpt2_greedy.tsv)
+tests/          cli_smoke.sh, golden_probe.sh, isolate.sh (the guard every script uses) and
+                isolation_test.sh, model files written by earlier phases (fixtures), GPT-2's
+                greedy continuations (gpt2_greedy.tsv)
 examples/       XOR, XOR+AND, Iris, English and Arabic names; run_examples.sh; the benchmarks
 data/           MNIST, Alice, Kalila (downloaded by --target data / data-text, gitignored)
 ```

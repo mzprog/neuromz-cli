@@ -151,6 +151,9 @@ add_test(NAME version COMMAND neuromz_cli --version)
 set_tests_properties(version PROPERTIES FIXTURES_REQUIRED built PASS_REGULAR_EXPRESSION
                      "^neuromz-cli 2\\.[0-9]+\\.[0-9]+[^ ]* \\(build [^ ]+ [0-9-]+; library 2\\.[^ ]+, build [^;]+; protocol 1\\.[^ ]+, build [^)]+\\)")
 if(NMZ_SH)
+  # the guard every script that runs the program goes through (tests/isolate.sh, C40): it refuses a
+  # client.conf outside the test's own directory and any server but the test's own (a fake program)
+  add_test(NAME isolation COMMAND ${NMZ_SH} tests/isolation_test.sh WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
   add_test(NAME cli_smoke COMMAND ${NMZ_SH} tests/cli_smoke.sh $<TARGET_FILE:neuromz_cli>
            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
   set_tests_properties(cli_smoke PROPERTIES FIXTURES_REQUIRED built)

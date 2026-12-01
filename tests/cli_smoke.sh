@@ -10,9 +10,22 @@ trap 'rm -rf "$T"' EXIT
 # works for both bash and the program (also inside script files)
 if command -v cygpath >/dev/null 2>&1; then T=$(cygpath -m "$T"); fi
 # local mode unless a check names a profile: the user's client.conf (its
-# default profile may be a real server) is never read
-NEUROMZ_CLIENT_CONFIG="$T/no-client.conf"
-export NEUROMZ_CLIENT_CONFIG
+# default profile may be a real server) is never read. Every run of the
+# program goes through tests/isolate.sh's guard (C40): NEUROMZ_CLIENT_CONFIG
+# inside $T, every host in it this machine on a port of this test's own
+# servers; else the script stops (status 2) before the program runs.
+NMZ_ISOLATE_SH="$(cd "$(dirname "$0")" && pwd)/isolate.sh"
+. "$NMZ_ISOLATE_SH"
+NMZ_TEST_PORTS=1 # 127.0.0.1:1, where nothing listens: the "cannot connect" check
+nmz_isolate "$T" "$B" >/dev/null 2>&1 || true
+case ${NMZ_SMOKE_SELFTEST:-} in # tests/isolation_test.sh: the mistakes the guard must stop
+unisolated) unset NEUROMZ_CLIENT_CONFIG ;;
+outside) NEUROMZ_CLIENT_CONFIG="${HOME:-/home/user}/.config/neuromz/client.conf" ;;
+esac
+if ! nmz_guard "$T"; then
+    echo "cli_smoke: refusing to start: the program would not be isolated from the user's client.conf"
+    exit 2
+fi
 export ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}exitcode=99"
 export UBSAN_OPTIONS="${UBSAN_OPTIONS:+$UBSAN_OPTIONS:}exitcode=99"
 fails=0
@@ -23,6 +36,11 @@ check() { # check WANT_RC PATTERN-or-"" CMD...
     count=$((count + 1))
     "$@" >"$T/out" 2>"$T/err"
     rc=$?
+    if nmz_refused "$T"; then
+        cat "$T/err"
+        echo "cli_smoke: stopped: the isolation guard refused a run of the program (see above)"
+        exit 2
+    fi
     if [ "$rc" -ne "$want" ] || grep -q "Sanitizer\|runtime error" "$T/err" ||
         { [ -n "$pat" ] && ! grep -q -- "$pat" "$T/out" "$T/err"; }; then
         echo "FAIL (rc=$rc, want $want${pat:+, pattern '$pat'}): $*"
@@ -38,6 +56,11 @@ check_not() { # check_not WANT_RC PATTERN CMD...: the output must NOT contain PA
     count=$((count + 1))
     "$@" >"$T/out" 2>"$T/err"
     rc=$?
+    if nmz_refused "$T"; then
+        cat "$T/err"
+        echo "cli_smoke: stopped: the isolation guard refused a run of the program (see above)"
+        exit 2
+    fi
     if [ "$rc" -ne "$want" ] || grep -q "Sanitizer\|runtime error" "$T/err" || grep -q -- "$pat" "$T/out" "$T/err"; then
         echo "FAIL (rc=$rc, want $want, without '$pat'): $*"
         head -20 "$T/out" "$T/err"
@@ -563,7 +586,13 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     SRV_PID=$!
     i=0
     while [ ! -s "$S/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
-    PORT=$(tr -d '\r\n' <"$S/port")
+    PORT=$(tr -d '\r\n' <"$S/port" 2>/dev/null)
+    case $PORT in '' | *[!0-9]* | 0) # never a profile without its port (it would mean the default, 6769)
+        echo "FAIL: the test server did not write its port (see $S/out): stopping before any remote check"
+        kill "$SRV_PID" 2>/dev/null
+        exit 1 ;;
+    esac
+    NMZ_TEST_PORTS="$NMZ_TEST_PORTS $PORT"
     echo "     (a neuromz-server on port $PORT: the remote checks run)"
     printf 'default = local\n[srv]\nhost = 127.0.0.1:%s\ntoken = %s\nsave = server\n[local]\nmode = local\n' \
         "$PORT" "$TOK" >"$T/client.conf"
@@ -811,7 +840,13 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     USR_PID=$!
     i=0
     while [ ! -s "$U/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
-    UPORT=$(tr -d '\r\n' <"$U/port")
+    UPORT=$(tr -d '\r\n' <"$U/port" 2>/dev/null)
+    case $UPORT in '' | *[!0-9]* | 0)
+        echo "FAIL: the users-mode test server did not write its port (see $U/out): stopping"
+        kill "$USR_PID" "$SRV_PID" 2>/dev/null
+        exit 1 ;;
+    esac
+    NMZ_TEST_PORTS="$NMZ_TEST_PORTS $UPORT"
     printf '[root]\nhost = 127.0.0.1:%s\nuser = root\npassword_env = SMOKE_ROOT_PW\n[alice]\nhost = 127.0.0.1:%s\nuser = alice\npassword_env = SMOKE_ALICE_PW\n[bob]\nhost = 127.0.0.1:%s\nuser = bob\npassword_env = SMOKE_BOB_PW\n[bad]\nhost = 127.0.0.1:%s\nuser = root\npassword = plain\n' \
         "$UPORT" "$UPORT" "$UPORT" "$UPORT" >"$T/client3.conf"
     NEUROMZ_CLIENT_CONFIG="$T/client3.conf"
@@ -888,4 +923,5 @@ stdin_check 0 "" "$T/empty"                     # immediate EOF
 
 echo
 echo "$count CLI checks, $fails failure(s)"
+if nmz_refused "$T"; then echo "cli_smoke: the isolation guard refused a run of the program"; exit 2; fi
 [ "$fails" -eq 0 ]

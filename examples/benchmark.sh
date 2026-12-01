@@ -5,6 +5,10 @@ B=${1:-./build/neuromz}
 N=${2:-20}
 T=$(mktemp -d "${TMPDIR:-/tmp}/nmz_bench.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
+# never the user's client.conf: local mode, every run guarded (tests/isolate.sh, C40)
+NMZ_ISOLATE_SH="$(cd "$(dirname "$0")/../tests" && pwd)/isolate.sh"
+. "$NMZ_ISOLATE_SH"
+nmz_isolate "$T" "$B" || exit 2
 
 # run NAME TRAIN_CSV TEST_CSV(or -) NEW_ARGS...
 run() {

@@ -32,6 +32,15 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
   not change permissions, and `%ProgramData%` is readable by every local
   user), and the service starts with `sc.exe`, not `sc` (`Set-Content`).
 
+### The last 2.0.0 features — 2026-12-01
+
+- **Tests cannot reach a real server** (C40): every script that runs the
+  program (the smoke test, the new `tests/golden_probe.sh`, the example
+  benchmarks) goes through `tests/isolate.sh`'s guard, which runs it only
+  with a client.conf inside the script's own directory naming only the
+  script's own test servers; the smoke test stops before its remote checks
+  when its server wrote no port. New test `isolation`.
+
 ### The source layout — 2026-12-01
 
 - **The two largest files split** (C39): `commands.c` into `commands.c`,
