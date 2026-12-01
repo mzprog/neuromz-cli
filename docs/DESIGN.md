@@ -49,8 +49,11 @@ C2. **Versions move in lockstep by MAJOR; neuromz-protocol versions the
     neuromz-protocol: CMake's `project(VERSION)` holds numbers only, so it
     says 2.0.0 (1.0.0), and the full string is carried in a variable next to
     it and in a macro in the code. `neuromz --version` names the program,
-    the library and the protocol (`neuromz-cli 2.0.0-dev (library 2.0.0-dev,
-    protocol 1.0.0-dev)`), and `neuromz-server --version` the same way.
+    the library and the protocol, each with its build since C32 (the git
+    short SHA, `-dirty` for a modified tree, and the build date):
+    `neuromz-cli 2.0.0-dev (build 76af9b8 2026-12-01; library 2.0.0-dev,
+    build 7f5ab9e 2026-12-01; protocol 1.0.0-dev, build 3293fdf
+    2026-12-01)`; `neuromz-server --version` the same way.
 
 C3. **Development happens on the `-dev` branches; `master` waits for the
     release; testing is local.** Every repository has a development branch
@@ -144,9 +147,13 @@ C7. **`chat` is generation in a dialogue format, nothing more.** A chat
     model never sees half a turn. There is no system prompt and no special
     chat tokens, because a model fine-tuned here has none; a model trained
     on another format can still be used with `generate --stop`. `chat` and
-    `import-gpt2` are local only: the protocol has no streaming generation
-    or import operation, and a 500 MB upload is the wrong way to start a
-    conversation.
+    `import-gpt2` are local only. (Updated 2026-12-01: generation streams
+    from a server since P78/C37, and a remote `generate` uses it, but a
+    remote `chat` is not written: a server keeps no conversation cache, so
+    every turn would encode the whole history again, while the local shell
+    keeps GPT-2's attention cache between turns. `import-gpt2` reads a
+    checkpoint directory here and the protocol has no import operation:
+    import here, then `load FILE` uploads the model.)
 
 For users, projects and the server's own commands (2026-11-29; server
 decisions S28–S35, protocol decisions P48–P54):
