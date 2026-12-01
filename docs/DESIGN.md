@@ -88,7 +88,7 @@ C4. **The repositories pin each other by full commit SHA.** Every
 
 C6. **Platform code stays in the portability layers; nothing depends on
     Python.** Code that differs between operating systems lives only in each
-    repository's portability layer: the library's `src/platform.c` (file
+    repository's portability layer: the library's `src/platform/platform.c` (file
     names, the process-wide lock, loading shared libraries such as cuBLAS),
     the program's `src/platform.c`, the protocol's `src/sock.c` (sockets,
     randomness, sleeping, clocks) and the server's `src/plat.c` (with
