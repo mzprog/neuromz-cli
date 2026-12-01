@@ -12,6 +12,14 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### The source layout — 2026-12-01
+
+- **The two largest files split** (C39): `commands.c` into `commands.c`,
+  `cmd_show.c`, `cmd_generate.c` and `cmd_train.c`; `remote.c` into
+  `remote.c`, `remote_config.c`, `remote_data.c` and `remote_run.c`;
+  whole sections unchanged, with the private headers `commands.h` and
+  `remote_internal.h`. No change in behaviour.
+
 ### The model cache — 2026-11-30
 
 - **The server's model cache, shown** (C38, PROTOCOL P79): `show server`
