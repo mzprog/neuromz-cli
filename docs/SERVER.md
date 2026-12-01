@@ -43,7 +43,7 @@ the CUDA Toolkit to build, an NVIDIA driver to run.
 
 ```
 $ neuromz-server --version
-neuromz-server 2.0.0-dev (build 83d52e0-dirty 2026-12-01; library 2.0.0-dev, build 5788ea6 2026-12-01; protocol 1.0.0-dev, build 585e4e5 2026-12-01)
+neuromz-server 2.0.0-dev (build 83d52e0 2026-12-01; library 2.0.0-dev, build 5788ea6 2026-12-01; protocol 1.0.0-dev, build 585e4e5 2026-12-01)
 ```
 
 ## 2. A first run
@@ -88,7 +88,7 @@ per event, in logfmt:
 ```
 ts=2026-12-01T06:13:10Z level=info event=accounts mode=tokens users=0 tokens=0 projects=1 file=/home/me/nmz-test/state/accounts.json
 ts=2026-12-01T06:13:10Z level=info event=store models=0 datasets=0 models_dir=/home/me/nmz-test/state/models datasets_dir=/home/me/nmz-test/state/datasets
-ts=2026-12-01T06:13:10Z level=info event=start version=2.0.0-dev build="83d52e0-dirty 2026-12-01" protocol=1.0 library=2.0.0-dev library_build="5788ea6 2026-12-01" device=cpu cuda="not built in (configure with -DNMZ_CUDA=ON)" auth=tokens tokens=1 max_concurrent=1 config=server.conf
+ts=2026-12-01T06:13:10Z level=info event=start version=2.0.0-dev build="83d52e0 2026-12-01" protocol=1.0 library=2.0.0-dev library_build="5788ea6 2026-12-01" device=cpu cuda="not built in (configure with -DNMZ_CUDA=ON)" auth=tokens tokens=1 max_concurrent=1 config=server.conf
 ts=2026-12-01T06:13:10Z level=info event=listen address=127.0.0.1 port=6769 protocol=1.0
 ```
 

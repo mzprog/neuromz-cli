@@ -27,11 +27,11 @@ cmake --build build -j
 The first `cmake` downloads the NeuroMZ library and the protocol library
 (at commits pinned in `CMakeLists.txt`), so it needs the network once.
 `--version` names the program, the library and the protocol, each with
-its build (git commit and date):
+its build (git commit and date; yours will differ):
 
 ```
 $ ./build/neuromz --version
-neuromz-cli 2.0.0-dev (build 0a5828b-dirty 2026-12-01; library 2.0.0-dev, build 5788ea6 2026-12-01; protocol 1.0.0-dev, build 585e4e5 2026-12-01)
+neuromz-cli 2.0.0-dev (build 0a5828b 2026-12-01; library 2.0.0-dev, build 5788ea6 2026-12-01; protocol 1.0.0-dev, build 585e4e5 2026-12-01)
 ```
 
 Options you do not need for this guide: `-DNMZ_OPENMP=ON` (several CPU
