@@ -108,7 +108,7 @@ Device: cuda [auto] NVIDIA GeForce GTX 1660 Ti, 6144 MiB: a usable GPU was found
   compute capability 7.5; memory 6144 MiB, 5122 MiB free
   held by this program: 0.0 MiB now, 0.0 MiB at most; it may hold 5122 MiB (NMZ_CUDA_MEMORY)
   requested: auto (the default); how it was chosen: auto: CUDA device found (NVIDIA GeForce GTX 1660 Ti)
-CPU kernels: fast (avx2+fma, 1 thread); --cpu-kernels reference for the reference loops (trace, step and gradcheck always use them)
+CPU kernels: fast (avx2+fma, 1 thread); --cpu-kernels reference for the reference loops (trace, step, gradcheck and compare always use them)
 GPU driver: native (cuDNN: ...)
 Devices:
   cpu    ready: host CPU (1 thread)

@@ -4,7 +4,7 @@
  *
  * Feature maps are [1, C, H, W] (one sample). For each spatial layer one
  * output position is "in focus": --at C,Y,X (1-based, clamped to the layer's
- * map), otherwise channel 1 at the centre of the map. */
+ * map), otherwise channel 1 where its output is largest. */
 #include "cli.h"
 
 #include <math.h>
