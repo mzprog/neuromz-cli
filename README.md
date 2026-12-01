@@ -1,6 +1,6 @@
 # neuromz-cli
 
-[![CI](https://github.com/mzprog/neuromz-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/mzprog/neuromz-cli/actions/workflows/ci.yml)
+[![CI](https://github.com/mzprog/neuromz-cli/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mzprog/neuromz-cli/actions/workflows/ci.yml?query=branch%3Amain)
 
 **`neuromz`, the command-line program of [NeuroMZ](https://github.com/mzprog/neuromz)** — an educational
 neural-network engine in C. Build a network in one command, train it, and
