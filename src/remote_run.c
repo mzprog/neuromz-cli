@@ -1,0 +1,544 @@
+/* remote_run.c — `test`, `predict` and `generate` on a server (remote.c). */
+#include "cli.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "nmzp.h"
+#include "nmzp_json.h"
+#include "remote.h"
+#include "remote_internal.h"
+
+/* ------------------------------------------------ test, predict, generate */
+
+int r_test(cli_state *st, int argc, char **argv) {
+    const char *spec = NULL, *out_path = NULL;
+    long limit = 0;
+    int i, header = -1, seq;
+    char ds[96];
+    req r;
+    reply info, rp;
+    cli_data_opts d;
+    cli_data_defaults(&d);
+    if (!need_model(st) || model_info(st, &info)) return 1;
+    seq = is_sequence(&info);
+    reply_free(&info);
+    for (i = 1; i < argc; i++) {
+        int dr = cli_is_option(argv[i]) ? cli_data_option(argc, argv, &i, &d) : 0;
+        if (dr < 0) return 1;
+        if (dr) continue;
+        if (!strcmp(argv[i], "--limit") && i + 1 < argc) limit = atol(argv[++i]);
+        else if (!strcmp(argv[i], "--out") && i + 1 < argc) out_path = argv[++i];
+        else if (!strcmp(argv[i], "--header") || !strcmp(argv[i], "--no-header")) header = !strcmp(argv[i], "--header");
+        else if (cli_is_option(argv[i])) return cli_fail("unknown option '%s' for test", argv[i]);
+        else spec = argv[i];
+    }
+    d.header = header;
+    if (!spec) return cli_fail("usage: test DATA [--limit N] [--out FILE.csv]%s", NULL);
+    if (selection_caps(st, &d) || remote_data(st, spec, 1, seq, ds, sizeof ds)) return 1;
+    if (out_path || st->remote.detach) { /* the rows as a predict job (with the targets), then the aggregate from its result */
+        follow s;
+        nmzp_val *res = NULL;
+        double loss = NAN, acc = NAN;
+        long long rows = 0;
+        int rc = predict_job(st, ds, &d, 1, limit, out_path ? out_path : "-", &s);
+        if (rc || s.detached) {
+            nmzp_buf_free(&s.result);
+            return rc;
+        }
+        if (s.result.len) res = nmzp_decode(s.result.data, s.result.len, NULL, 0);
+        nmzp_get_int(res, "rows", &rows);
+        nmzp_get_num(res, "loss", &loss);
+        nmzp_get_num(res, "accuracy", &acc);
+        printf("Tested on %s: %lld samples (on %s, a predict job)\n  loss %.6g   ", spec, rows, cli_remote_where(st), loss);
+        cli_print_acc(acc);
+        printf("\n");
+        if (strcmp(out_path, "-")) printf("  per-row predictions and targets: %s (%lld rows)\n", out_path, rows);
+        cli_json_int("samples", rows);
+        cli_json_num("loss", loss);
+        cli_json_num("accuracy", acc);
+        cli_json_str("out", out_path);
+        nmzp_val_free(res);
+        nmzp_buf_free(&s.result);
+        return 0;
+    }
+    begin(&r, "models.test");
+    put_selection(&r.w, &d);
+    keep_alive_arg(st, &r.w);
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    nmzp_mw_kstr(&r.w, "dataset", ds);
+    if (limit > 0) nmzp_mw_kint(&r.w, "limit", limit);
+    if (header >= 0) nmzp_mw_kbool(&r.w, "header", header);
+    device_arg(st, &r.w);
+    if (remote_call(st, &r, &rp) != 0) {
+        int rc = server_error(st, &rp);
+        reply_free(&rp);
+        return rc;
+    }
+    {
+        long long n = 0;
+        double loss = NAN, acc = NAN, ppl = NAN;
+        const nmzp_val *cm = nmzp_get(rp.v, "confusion"), *cls = nmzp_get(rp.v, "classes");
+        const char *dev = nmzp_get_str(rp.v, "device");
+        nmzp_get_int(rp.v, "samples", &n);
+        nmzp_get_num(rp.v, "loss", &loss);
+        nmzp_get_num(rp.v, "accuracy", &acc);
+        printf("Tested on %s: %lld samples (on %s, device %s)\n  loss %.6g   ", spec, n, cli_remote_where(st),
+               dev ? dev : "?", loss);
+        cli_json_int("samples", n);
+        cli_json_num("loss", loss);
+        cli_json_num("accuracy", acc);
+        if (nmzp_get_num(rp.v, "perplexity", &ppl)) {
+            printf("perplexity %.3f (per character)   ", ppl);
+            cli_json_num("perplexity", ppl);
+        }
+        cli_print_acc(acc);
+        printf("\n");
+        if (cm && cm->type == NMZP_ARRAY && cm->n > 1 && isfinite(acc)) { /* an older server sends one for regression too */
+            size_t ri, c, k = cm->n;
+            int named = cls && cls->type == NMZP_ARRAY && cls->n == k;
+            printf("  confusion matrix (rows = true class, columns = predicted)\n  %14s", "");
+            for (c = 0; c < k; c++) printf(" %*.10s", k > 8 ? 6 : 10, named ? nmzp_str(cls->items[c]) : "");
+            printf("\n");
+            for (ri = 0; ri < k; ri++) {
+                char lbl[32];
+                snprintf(lbl, sizeof lbl, "%lu", (unsigned long)ri + 1);
+                printf("  %14.14s", named ? nmzp_str(cls->items[ri]) : lbl);
+                for (c = 0; c < k; c++) {
+                    long long v = 0;
+                    nmzp_int(nmzp_at(nmzp_at(cm, ri), c), &v);
+                    printf(" %*lld", k > 8 ? 6 : 10, v);
+                }
+                printf("\n");
+            }
+        }
+    }
+    reply_free(&rp);
+    return 0;
+}
+
+/* predict --rows FILE|-: the rows in requests that fit the server's
+ * max_frame, and their answers in its max_frame_out (C23, PROTOCOL §12.5) */
+static int r_predict_rows(cli_state *st, const char *path, int ce) {
+    nmzp_client *c = remote_client(st);
+    reply info;
+    float *x = NULL, *y = NULL;
+    long long n_in = 0, n_out = 0;
+    int n = 0, at, rc = 1, per, requests = 0, k;
+    const char **cls = NULL;
+    int n_cls = 0;
+    if (model_info(st, &info)) return 1;
+    { /* the input size: the product of input_shape */
+        const nmzp_val *sh = nmzp_get(info.v, "input_shape");
+        size_t q;
+        long long d;
+        n_in = sh && sh->type == NMZP_ARRAY && sh->n ? 1 : 0;
+        for (q = 0; sh && q < sh->n; q++) n_in *= nmzp_int(sh->items[q], &d) ? d : 0;
+    }
+    nmzp_get_int(info.v, "outputs", &n_out);
+    reply_free(&info);
+    if (n_in < 1 || n_out < 1) return cli_fail("the server did not say the model's input and output sizes%s", NULL);
+    if (cli_read_rows(path, (int)n_in, &x, &n)) return 1;
+    if (!c || (!c->connected && fetch_caps(st))) goto out;
+    { /* a request: 4 bytes a value and some room for the map; an answer likewise */
+        long long room_in = (long long)c->max_frame - 4096, room_out = (long long)c->max_frame_out - 4096 - 16LL * n_out;
+        long long by_in = room_in / (4 * n_in), by_out = room_out / (4 * n_out + 12);
+        long long p = by_in < by_out ? by_in : by_out;
+        if (p > 100000) p = 100000; /* the reference server's own limit per request */
+        if (p < 1) {
+            cli_fail("one row of the model's inputs does not fit the server's max_frame: use predict --data FILE (a job)%s", NULL);
+            goto out;
+        }
+        per = (int)p;
+    }
+    cli_json_begin_arr("rows");
+    for (at = 0; at < n; at += per) {
+        req r;
+        reply rp;
+        int b = n - at < per ? n - at : per, i;
+        size_t on = 0;
+        const unsigned char *ob;
+        begin(&r, "models.predict");
+        keep_alive_arg(st, &r.w);
+        nmzp_mw_kstr(&r.w, "name", st->remote.model);
+        nmzp_mw_key(&r.w, "inputs");
+        nmzp_mw_f32(&r.w, x + (size_t)at * n_in, (size_t)b * (size_t)n_in);
+        device_arg(st, &r.w);
+        if (remote_call(st, &r, &rp) != 0) {
+            rc = server_error(st, &rp);
+            reply_free(&rp);
+            cli_json_end_arr();
+            goto out;
+        }
+        requests++;
+        ob = nmzp_bin(nmzp_get(rp.v, "outputs"), &on);
+        if (!cls) {
+            const nmzp_val *cv = nmzp_get(rp.v, "classes");
+            if (cv && cv->type == NMZP_ARRAY && (long long)cv->n == n_out && (cls = calloc(cv->n, sizeof *cls)) != NULL) {
+                n_cls = (int)cv->n;
+                for (k = 0; k < n_cls; k++) cls[k] = cli_strdup(nmzp_str(cv->items[k]) ? nmzp_str(cv->items[k]) : "?");
+            }
+        }
+        if (!ob || on < (size_t)b * (size_t)n_out * 4 || !(y = realloc(y, (size_t)b * (size_t)n_out * sizeof *y))) {
+            reply_free(&rp);
+            cli_json_end_arr();
+            cli_fail("the server's answer has fewer outputs than rows%s", NULL);
+            goto out;
+        }
+        nmzp_f32_read(ob, (size_t)b * (size_t)n_out, y);
+        for (i = 0; i < b; i++) {
+            cli_print_outputs(y + (size_t)i * n_out, (int)n_out, n_cls, cls, ce);
+            if (n_out > 1 && ce) printf("\n");
+            cli_json_floats(NULL, y + (size_t)i * n_out, (int)n_out);
+        }
+        reply_free(&rp);
+    }
+    cli_json_end_arr();
+    cli_timing("predict --rows: %d rows in %d request(s) of at most %d", n, requests, per);
+    if (!st->remote.quiet && !st->remote.shown_where)
+        printf("(computed on %s: %d rows in %d request(s))\n", cli_remote_where(st), n, requests);
+    st->remote.shown_where = 1;
+    rc = 0;
+out:
+    if (cls)
+        for (k = 0; k < n_cls; k++) free((char *)cls[k]);
+    free(cls);
+    free(x);
+    free(y);
+    return rc;
+}
+
+int r_predict(cli_state *st, int argc, char **argv) {
+    req r;
+    reply info, rp;
+    const char *data = NULL;
+    long sample = 0;
+    int i, seq, ce;
+    if (!need_model(st) || model_info(st, &info)) return 1;
+    seq = is_sequence(&info);
+    ce = cross_entropy(&info);
+    reply_free(&info);
+    if (seq) return cli_fail("predict takes numbers; for a text model use `generate` (or `trace --text`)%s", NULL);
+    if (argc == 3 && !strcmp(argv[1], "--rows")) return r_predict_rows(st, argv[2], ce);
+    for (i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--sample") && i + 1 < argc) sample = atol(argv[++i]);
+        else if (!strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
+    }
+    if (sample <= 0) {
+        int batch = 0;
+        for (i = 1; i < argc; i++) batch |= !strcmp(argv[i], "--data") || !strcmp(argv[i], "--out");
+        if (batch) { /* every row of a file: a predict job, the rows downloaded (DESIGN C15) */
+            const char *out_path = NULL;
+            long limit = 0;
+            char ds[96];
+            follow s;
+            double t0 = cli_now();
+            cli_data_opts d;
+            int rc;
+            cli_data_defaults(&d);
+            for (i = 1; i < argc; i++) {
+                int dr = cli_is_option(argv[i]) ? cli_data_option(argc, argv, &i, &d) : 0;
+                if (dr < 0) return 1;
+                if (dr) continue;
+                if (!strcmp(argv[i], "--data") && i + 1 < argc) i++;
+                else if (!strcmp(argv[i], "--out") && i + 1 < argc) out_path = argv[++i];
+                else if (!strcmp(argv[i], "--limit") && i + 1 < argc) limit = atol(argv[++i]);
+                else if (!strcmp(argv[i], "--header") || !strcmp(argv[i], "--no-header")) d.header = !strcmp(argv[i], "--header");
+                else return cli_fail("unknown argument '%s' for predict --data", argv[i]);
+            }
+            if (!data) return cli_fail("usage: predict --data FILE [--out FILE.csv] [--limit N]%s", NULL);
+            if (selection_caps(st, &d) || remote_data(st, data, 1, 0, ds, sizeof ds)) return 1;
+            rc = predict_job(st, ds, &d, 0, limit, out_path ? out_path : "-", &s);
+            if (!rc && !s.detached) {
+                nmzp_val *res = s.result.len ? nmzp_decode(s.result.data, s.result.len, NULL, 0) : NULL;
+                long long rows = 0;
+                double dt = cli_now() - t0;
+                nmzp_get_int(res, "rows", &rows);
+                if (out_path)
+                    printf("Predicted %lld rows of %s into %s (%.2fs, %.0f rows/s, on %s)\n", rows, data, out_path, dt,
+                           dt > 0 ? (double)rows / dt : 0.0, cli_remote_where(st));
+                cli_json_int("rows", rows);
+                cli_json_str("out", out_path ? out_path : "-");
+                nmzp_val_free(res);
+            }
+            nmzp_buf_free(&s.result);
+            return rc;
+        }
+    }
+    begin(&r, "models.predict");
+    keep_alive_arg(st, &r.w);
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    if (sample > 0) {
+        char ds[96];
+        if (remote_data(st, data ? data : "mnist:test", 1, 0, ds, sizeof ds)) {
+            nmzp_buf_free(&r.b);
+            return 1;
+        }
+        nmzp_mw_kstr(&r.w, "dataset", ds);
+        nmzp_mw_kint(&r.w, "sample", sample - 1); /* the program counts from 1, the protocol from 0 */
+    } else {
+        nmzp_mw_key(&r.w, "inputs");
+        nmzp_mw_arr(&r.w);
+        for (i = 1; i < argc; i++) {
+            double d;
+            if (!cli_parse_double(argv[i], &d)) {
+                nmzp_buf_free(&r.b);
+                return cli_fail("predict X1 ... Xn: '%s' is not a number (or --sample N [--data SPEC])", argv[i]);
+            }
+            nmzp_mw_float(&r.w, d);
+        }
+        nmzp_mw_end_arr(&r.w);
+    }
+    device_arg(st, &r.w);
+    if (remote_call(st, &r, &rp) != 0) {
+        int rc = server_error(st, &rp);
+        reply_free(&rp);
+        return rc;
+    }
+    { /* outputs and targets: float32 (PROTOCOL §4.4) */
+        size_t on = 0, tn = 0, k, n, best = 0;
+        const unsigned char *ob = nmzp_bin(nmzp_get(rp.v, "outputs"), &on), *tb = nmzp_bin(nmzp_get(rp.v, "targets"), &tn);
+        const nmzp_val *cls = nmzp_get(rp.v, "classes");
+        long long width = 0;
+        float *y = NULL, *t = NULL;
+        int named;
+        nmzp_int(nmzp_at(nmzp_get(rp.v, "shape"), 1), &width);
+        n = width > 0 && ob && on >= (size_t)width * 4 ? (size_t)width : 0; /* the first sample */
+        if (n && (y = malloc(n * sizeof *y)) != NULL) nmzp_f32_read(ob, n, y);
+        if (n && tb && tn >= n * 4 && (t = malloc(n * sizeof *t)) != NULL) nmzp_f32_read(tb, n, t);
+        if (!y) n = 0;
+        named = cls && cls->type == NMZP_ARRAY && cls->n == n;
+        printf("output:");
+        for (k = 0; k < n; k++) {
+            if (y[k] > y[best]) best = k;
+            if (named) printf("  %s %.4f", nmzp_str(cls->items[k]), y[k]);
+            else printf("  %s", cli_fmt_output(y[k])); /* as locally (C13) */
+        }
+        printf("\n");
+        if (y) cli_json_floats("outputs", y, (int)n);
+        if (n > 1 && ce) {
+            if (named) printf("predicted class: %s (%.1f%%)", nmzp_str(cls->items[best]), 100.0 * y[best]);
+            else printf("predicted class: %lu (%.1f%%)", (unsigned long)best + 1, 100.0 * y[best]);
+            if (t && named) {
+                size_t tc = 0;
+                for (k = 1; k < n; k++)
+                    if (t[k] > t[tc]) tc = k;
+                printf("   true class: %s", nmzp_str(cls->items[tc]));
+            }
+            printf("\n");
+        }
+        if (!st->remote.quiet && !st->remote.shown_where) /* once a session, none with --quiet (C22) */
+            printf("(computed on %s)\n", cli_remote_where(st));
+        st->remote.shown_where = 1;
+        free(y);
+        free(t);
+    }
+    reply_free(&rp);
+    return 0;
+}
+
+/* a streamed generation's text (C37): printed as it comes */
+static int r_piece(void *user, const void *p, size_t n) {
+    (void)user;
+    fwrite(p, 1, n, stdout);
+    fflush(stdout);
+    return 0;
+}
+
+/* where the server's net came from (its model cache, S55; C38): "" from an older server */
+static void model_source(const nmzp_val *v, char *out, size_t n) {
+    const char *mc = nmzp_get_str(v, "model_cache");
+    double s = 0;
+    out[0] = '\0';
+    if (!mc) return;
+    nmzp_get_num(v, "load_s", &s);
+    if (!strcmp(mc, "hit")) snprintf(out, n, "; the model was in the server's memory");
+    else snprintf(out, n, "; the model was read from its file in %.1f s", s);
+    cli_timing("model: %s (%.3f s)", !strcmp(mc, "hit") ? "from the server's model cache" : "read from its file", s);
+}
+
+int r_generate(cli_state *st, int argc, char **argv) {
+    static const struct {
+        const char *flag, *key;
+        int kind; /* 0 string, 1 number (int), 2 flag, 3 number (float) */
+    } map[] = {{"--prime", "prime", 0},  {"--length", "length", 1},   {"--temperature", "temperature", 3},
+               {"--top-k", "top_k", 1},  {"--seed", "seed", 1},       {"--count", "count", 1},
+               {"--context", "context", 1}, {"--new-only", "new_only", 2}, {"--no-cache", "no_cache", 2},
+               {"--top-p", "top_p", 3}, {"--repetition-penalty", "repetition_penalty", 3}, {"--end", "end", 2},
+               {NULL, NULL, 0}};
+    req r;
+    reply rp;
+    int i, k, continuation = 0, n_stops = 0, count = 0, newer = 0, stream;
+    char *stops[16], *prime_buf = NULL, how[96] = "";
+    const char *prime = NULL;
+    if (!need_model(st)) return 1;
+    for (i = 1; i < argc; i++) { /* first: what the request needs from the server */
+        if (!strcmp(argv[i], "--top-p") || !strcmp(argv[i], "--repetition-penalty") || !strcmp(argv[i], "--stop") ||
+            !strcmp(argv[i], "--end"))
+            newer = 1;
+        if (!strcmp(argv[i], "--count") && i + 1 < argc) count = atoi(argv[i + 1]);
+    }
+    if (newer && need_cap(st, "generate-2", "top-p, several stops, the repetition penalty or --end (generate)")) return 1;
+    stream = nmzp_client_has(remote_client(st), "generate-stream") && count <= 1 && !cli_json_enabled();
+again:
+    begin(&r, stream ? "models.generate_stream" : "models.generate");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    n_stops = 0;
+    for (i = 1; i < argc; i++) {
+        for (k = 0; map[k].flag && strcmp(map[k].flag, argv[i]); k++) {
+        }
+        if (!strcmp(argv[i], "--data") && i + 1 < argc) {
+            char ds[96];
+            if (remote_data(st, argv[++i], 0, 1, ds, sizeof ds)) {
+                nmzp_buf_free(&r.b);
+                goto fail;
+            }
+            nmzp_mw_kstr(&r.w, "dataset", ds);
+            continue;
+        }
+        if (!strcmp(argv[i], "--continuation")) {
+            continuation = 1;
+            continue;
+        }
+        if ((!strcmp(argv[i], "--stop") || !strcmp(argv[i], "--prime-file")) && i + 1 < argc) {
+            if (argv[i][2] == 's') { /* repeatable, \n escapes (C37) */
+                size_t j, q = 0, len = strlen(argv[i + 1]);
+                char *t = malloc(len + 1);
+                if (!t || n_stops == 16) {
+                    free(t);
+                    nmzp_buf_free(&r.b);
+                    cli_fail("at most 16 --stop texts%s", "");
+                    goto fail;
+                }
+                for (j = 0; j < len; j++) {
+                    if (argv[i + 1][j] == '\\' && argv[i + 1][j + 1] == 'n') {
+                        t[q++] = '\n';
+                        j++;
+                    } else {
+                        t[q++] = argv[i + 1][j];
+                    }
+                }
+                t[q] = '\0';
+                stops[n_stops++] = t;
+            } else {
+                size_t len = 0;
+                free(prime_buf);
+                if (!(prime_buf = cli_read_file(argv[i + 1], &len))) {
+                    nmzp_buf_free(&r.b);
+                    cli_fail("--prime-file: cannot read '%s'", argv[i + 1]);
+                    goto fail;
+                }
+                prime = prime_buf;
+                nmzp_mw_kstr(&r.w, "prime", prime_buf);
+            }
+            i++;
+            continue;
+        }
+        if (!map[k].flag) {
+            nmzp_buf_free(&r.b);
+            cli_fail("unknown option '%s' for generate (see `help generate`)", argv[i]);
+            goto fail;
+        }
+        if (map[k].kind == 2) {
+            nmzp_mw_kbool(&r.w, map[k].key, 1);
+            continue;
+        }
+        if (i + 1 >= argc) {
+            nmzp_buf_free(&r.b);
+            cli_fail("option %s needs a value", argv[i]);
+            goto fail;
+        }
+        i++;
+        if (map[k].kind == 0) {
+            nmzp_mw_kstr(&r.w, map[k].key, argv[i]);
+            if (!strcmp(map[k].key, "prime")) prime = argv[i];
+        } else {
+            double d;
+            if (!cli_parse_double(argv[i], &d)) {
+                nmzp_buf_free(&r.b);
+                cli_fail("'%s' is not a number", argv[i]);
+                goto fail;
+            }
+            if (map[k].kind == 1 && d == (double)(long long)d) nmzp_mw_kint(&r.w, map[k].key, (long long)d);
+            else nmzp_mw_kfloat(&r.w, map[k].key, d);
+        }
+    }
+    if (n_stops) {
+        nmzp_mw_key(&r.w, "stop");
+        nmzp_mw_arr(&r.w);
+        for (k = 0; k < n_stops; k++) nmzp_mw_str(&r.w, stops[k]);
+        nmzp_mw_end_arr(&r.w);
+    }
+    device_arg(st, &r.w);
+    if (stream) { /* the text as the server produces it (P78), as a download's DATA frames */
+        nmzp_client *c = remote_client(st);
+        nmzp_val *head = NULL;
+        nmzp_error e;
+        int rc2;
+        nmzp_mw_end_map(&r.w);
+        if (!continuation && prime) fputs(prime, stdout);
+        fflush(stdout);
+        memset(&rp, 0, sizeof rp);
+        memset(&e, 0, sizeof e); /* no client: e is what rp.e reports below (as remote_call) */
+        if (!c) snprintf(e.message, sizeof e.message, "out of memory");
+        rc2 = c ? nmzp_call_download(c, &r.b, &head, r_piece, NULL, &e) : -1;
+        nmzp_buf_free(&r.b);
+        model_source(head, how, sizeof how);
+        nmzp_val_free(head);
+        if (rc2 == 1 && strstr(e.message, "not a model of items")) { /* an items model: the answer whole */
+            stream = 0;
+            for (k = 0; k < n_stops; k++) free(stops[k]);
+            goto again;
+        }
+        printf("\n");
+        if (rc2 != 0) {
+            rp.status = rc2;
+            rp.e = e;
+            k = server_error(st, &rp);
+            goto done_rc;
+        }
+        if (!st->remote.quiet) printf("(generated on %s%s)\n", cli_remote_where(st), how);
+        k = 0;
+        goto done_rc;
+    }
+    if (remote_call(st, &r, &rp) != 0) {
+        int rc = server_error(st, &rp);
+        reply_free(&rp);
+        k = rc;
+        goto done_rc;
+    }
+    {
+        const char *kind = nmzp_get_str(rp.v, "kind");
+        size_t n;
+        if (kind && !strcmp(kind, "items")) {
+            const nmzp_val *it = nmzp_get(rp.v, "items");
+            for (n = 0; it && n < it->n; n++) {
+                int known = 0;
+                nmzp_get_bool(it->items[n], "known", &known);
+                printf("  %2lu. %s%s\n", (unsigned long)n + 1, nmzp_get_str(it->items[n], "text"),
+                       known ? "   (in the training data)" : "");
+            }
+        } else {
+            const nmzp_val *tx = nmzp_get(rp.v, "texts");
+            size_t skip = continuation && prime ? strlen(prime) : 0;
+            for (n = 0; tx && n < tx->n; n++) {
+                const char *t = nmzp_str(tx->items[n]) ? nmzp_str(tx->items[n]) : "";
+                if (tx->n > 1) printf("--- text %lu\n", (unsigned long)n + 1);
+                printf("%s\n", strlen(t) >= skip ? t + skip : t);
+            }
+        }
+        model_source(rp.v, how, sizeof how);
+        printf("(generated on %s%s)\n", cli_remote_where(st), how);
+    }
+    reply_free(&rp);
+    k = 0;
+done_rc:
+    for (i = 0; i < n_stops; i++) free(stops[i]);
+    free(prime_buf);
+    return k;
+fail:
+    for (i = 0; i < n_stops; i++) free(stops[i]);
+    free(prime_buf);
+    return 1;
+}

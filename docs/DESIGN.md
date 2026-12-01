@@ -502,3 +502,21 @@ C38. **The server's model cache, shown** (PROTOCOL P79, the server's S55).
     is sent: the cache is the server's, and an older server's answers have
     no such fields, so the lines stay as they were. `model-cache` joins the
     capabilities the program knows (an older server is said to lack it).
+
+### The source layout (2026-12-01)
+
+C39. **The two largest files split by command.** `commands.c` (2,673
+    lines) keeps the commands' shared helpers, `predict`, `trace`, `step`,
+    `gradcheck`, `save`/`load` and `help`; `show` and `pack` moved to
+    `cmd_show.c`, `generate` and its session to `cmd_generate.c`, `train`
+    and `test` to `cmd_train.c`, as they were. `remote.c` (2,901 lines)
+    keeps the remote commands (`new`, `load`, `save`, `train`, `trace`,
+    `show`, the dispatcher); its client.conf handling moved to
+    `remote_config.c`, the requests, uploads and downloads to
+    `remote_data.c`, and the remote `test`, `predict` and `generate` to
+    `remote_run.c`. Each
+    group has a private header (`commands.h`, `remote_internal.h`) with
+    the functions another of its files calls, which lost their `static`
+    and nothing else. No logic changed; the flat `src/` stays (the
+    library's layout is its decision 219). Tested: GCC and Clang with
+    warnings as errors, the smoke test with its remote section.
