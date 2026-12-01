@@ -542,3 +542,31 @@ fail:
     free(prime_buf);
     return 1;
 }
+
+/* one sample's outputs, computed on the server: `show sample N` of a server's model, whose structure alone is
+ * here (C42). 0 = ok (y holds n_out values) */
+int remote_predict_one(cli_state *st, const float *x, int n_in, float *y, int n_out) {
+    req r;
+    reply rp;
+    size_t on = 0;
+    const unsigned char *ob;
+    begin(&r, "models.predict");
+    keep_alive_arg(st, &r.w);
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    nmzp_mw_key(&r.w, "inputs");
+    nmzp_mw_f32(&r.w, x, (size_t)n_in);
+    device_arg(st, &r.w);
+    if (remote_call(st, &r, &rp) != 0) {
+        server_error(st, &rp);
+        reply_free(&rp);
+        return 1;
+    }
+    ob = nmzp_bin(nmzp_get(rp.v, "outputs"), &on);
+    if (!ob || on < (size_t)n_out * 4) {
+        reply_free(&rp);
+        return cli_fail("the server's answer has fewer outputs than the model%s", NULL);
+    }
+    nmzp_f32_read(ob, (size_t)n_out, y);
+    reply_free(&rp);
+    return 0;
+}

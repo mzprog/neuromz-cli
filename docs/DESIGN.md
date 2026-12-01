@@ -567,3 +567,25 @@ C41. **The program's files are the user's.** `client.conf` holds tokens
     with umask 077 (its client.conf files hold tokens) and checks the
     warning, its absence at 0600, and that client.state and client.hashes
     left at 0644 are 0600 after the program rewrote them (POSIX only).
+
+C42. **A server's model is described, not downloaded** (PROTOCOL P80,
+    the server's S61, the library's decision 221). The program's views of
+    a model (`show`, `show params`, `vocab`, `weights`, `filters`,
+    `sample`, a trace's printing) read a net, so a remote `show` downloaded
+    the whole file: 476 MiB and 228 s for GPT-2 small on the LAN, to print
+    a table of layers. Now `fetch` asks for the model's structure
+    (`models.download` `"parameters": false`: layers, shapes, vocabulary,
+    tokenizer, classes, settings; 1.1 MiB for GPT-2, 5.1 s against a
+    server on the laptop, 4.6 of them its reading the file), which loads
+    as a structure-only net, and each view fetches only the values it
+    prints: `show weights` the first 12 columns of every row (`--full`,
+    `--csv`: every value), `show filters` the convolution layers;
+    `show sample` predicts on the server (`remote_predict_one`). `show
+    gates` and `show attention` run every weight over a text here: they
+    are refused with the way to do it (`save`, then `--profile local`).
+    `save` is the only command that downloads a model. An older server
+    (no `model-structure`) gets the old whole download, with a note on
+    standard error. Tested by the smoke test: on a server's model, `show`,
+    `show params`, `show weights` (and `--full`, `--csv`), `show sample`
+    and a conv model's `show filters` print what they print for the same
+    model saved here, and gates and attention are refused.

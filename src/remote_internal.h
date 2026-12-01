@@ -40,6 +40,7 @@ int model_info(cli_state *st, reply *rp);
 int is_sequence(const reply *info);
 int cross_entropy(const reply *info);
 int fetch(cli_state *st);
+int fetch_values(cli_state *st, const int *layers, int n_layers, int max_columns);
 void device_arg(cli_state *st, nmzp_mw *w);
 int fetch_caps(cli_state *st);
 int need_cap(cli_state *st, const char *cap, const char *what);

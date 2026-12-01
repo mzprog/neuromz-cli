@@ -560,6 +560,11 @@ int cross_entropy(const reply *info) {
 }
 
 /* the model on the server, downloaded into st->net (for views); cached by version */
+/* the server's model for the program's own views (show, a trace's printing): its structure alone (C42, the
+ * server's S61, library decision 221: layers, parameter names and shapes, vocabulary, tokenizer, classes; no
+ * values: GPT-2 small in a few MiB instead of 476). The values a view prints come from fetch_values. A server
+ * without the capability model-structure sends the whole model, and the program says so. Only `save`
+ * downloads the model itself. */
 int fetch(cli_state *st) {
     reply info, file;
     req r;
@@ -568,13 +573,21 @@ int fetch(cli_state *st) {
     FILE *f;
     nmz_net *net = NULL;
     nmzp_buf data;
+    nmzp_client *c;
+    int structure;
     if (model_info(st, &info)) return 1;
     nmzp_get_int(info.v, "version", &v);
     reply_free(&info);
     if (st->net && st->remote.fetched == (long)v) return 0;
+    c = remote_client(st);
+    structure = c && c->connected && nmzp_client_has(c, "model-structure");
+    if (!structure)
+        fprintf(stderr, "note: %s cannot send a model's structure alone (capability model-structure, newer servers): the "
+                        "whole model is downloaded to show it\n", cli_remote_where(st));
     nmzp_buf_init(&data);
     begin(&r, "models.download");
     nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    if (structure) nmzp_mw_kbool(&r.w, "parameters", 0);
     if (remote_download(st, &r, &data, &file) != 0) {
         int rc = server_error(st, &file);
         reply_free(&file);
@@ -609,4 +622,66 @@ int fetch(cli_state *st) {
     st->net = net;
     st->remote.fetched = (long)v;
     return 0;
+}
+
+static uint32_t le32(const unsigned char *p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/* the values of some parameters into the fetched structure (C42): layers (NULL = every one), max_columns (0 =
+ * every column; else the first N of each row: what `show weights` prints). The rest of a tensor is 0. */
+int fetch_values(cli_state *st, const int *layers, int n_layers, int max_columns) {
+    req r;
+    reply rp;
+    nmzp_buf data;
+    const unsigned char *p, *end;
+    int i, rc = 0;
+    if (!st->net || !nmz_net_is_structure_only(st->net)) return 0; /* the whole model (an older server's) */
+    nmzp_buf_init(&data);
+    begin(&r, "models.parameters");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    if (layers) {
+        nmzp_mw_key(&r.w, "layers");
+        nmzp_mw_arr(&r.w);
+        for (i = 0; i < n_layers; i++) nmzp_mw_int(&r.w, layers[i]);
+        nmzp_mw_end_arr(&r.w);
+    }
+    if (max_columns > 0) nmzp_mw_kint(&r.w, "max_columns", max_columns);
+    if (remote_download(st, &r, &data, &rp) != 0) {
+        rc = server_error(st, &rp);
+        reply_free(&rp);
+        nmzp_buf_free(&data);
+        return rc;
+    }
+    reply_free(&rp);
+    p = (const unsigned char *)data.data;
+    end = p + data.len;
+    while (p + 16 <= end) {
+        uint32_t li = le32(p), pi = le32(p + 4), rank = le32(p + 8), d, keep;
+        size_t cols, rows, rr, c;
+        nmz_tensor *t;
+        p += 12;
+        if (rank > NMZ_MAX_RANK || p + 4 * (rank + 1) > end || (int)li >= nmz_net_layer_count(st->net) ||
+            (int)pi >= nmz_layer_param_count(nmz_net_layer(st->net, (int)li)))
+            break;
+        t = nmz_layer_param_value(nmz_net_layer(st->net, (int)li), (int)pi);
+        for (d = 0; d < rank; d++)
+            if ((int)le32(p + 4 * d) != t->shape[d] || (int)rank != t->rank) t = NULL;
+        p += 4 * rank;
+        keep = le32(p);
+        p += 4;
+        if (!t) break;
+        cols = rank ? (size_t)t->shape[rank - 1] : 1;
+        rows = cols ? t->size / cols : 0;
+        if (keep > cols || (size_t)(end - p) < rows * keep * 4) break;
+        memset(t->data, 0, t->size * sizeof(float));
+        for (rr = 0; rr < rows; rr++)
+            for (c = 0; c < keep; c++, p += 4) {
+                uint32_t u = le32(p);
+                memcpy(&t->data[rr * cols + c], &u, 4);
+            }
+    }
+    if (p != end) rc = cli_fail("the server's parameters do not fit the model's structure%s", NULL);
+    nmzp_buf_free(&data);
+    return rc;
 }

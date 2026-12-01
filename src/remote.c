@@ -1363,10 +1363,30 @@ int cli_remote_run(cli_state *st, int argc, char **argv, int *handled) {
         *handled = 1;
     }
     if (!strcmp(c, "show")) {
-        if (argc > 1 && !strcmp(argv[1], "device")) return show_device_remote(st);
-        if (!need_model(st) || fetch(st)) return 1;
-        printf("(model %s from %s, version %ld; shown here)\n", st->remote.model, cli_remote_where(st), st->remote.fetched);
-        *handled = 0; /* the program's own views of the downloaded model */
+        const char *view = argc > 1 ? argv[1] : "";
+        int a;
+        if (!strcmp(view, "device")) return show_device_remote(st);
+        if (!strcmp(view, "gates") || !strcmp(view, "attention")) /* they run every weight over a text (C42) */
+            return cli_fail("`show %s` runs the whole model over a text, here: a server's model is not downloaded "
+                            "for it. Save it (`save FILE` downloads it), then show it with --profile local -m FILE",
+                            view);
+        if (!need_model(st) || fetch(st)) return 1; /* the structure (C42): names, shapes, vocabulary, classes */
+        if (!strcmp(view, "weights") || !strcmp(view, "--weights")) { /* the values it prints, no more */
+            int every = 0;
+            for (a = 2; a < argc; a++) every |= !strcmp(argv[a], "--full") || !strcmp(argv[a], "--csv");
+            if (fetch_values(st, NULL, 0, every ? 0 : 12)) return 1;
+        } else if (!strcmp(view, "filters")) { /* the convolution layers' kernels */
+            int n = nmz_net_layer_count(st->net), k = 0, *idx = malloc(sizeof(int) * (size_t)(n + 1)), rc;
+            if (!idx) return cli_fail("out of memory%s", NULL);
+            for (a = 0; a < n; a++)
+                if (!strcmp(nmz_layer_type(nmz_net_layer(st->net, a)), "conv2d")) idx[k++] = a;
+            rc = k ? fetch_values(st, idx, k, 0) : 0;
+            free(idx);
+            if (rc) return 1;
+        }
+        printf("(model %s from %s, version %ld; %s, shown here)\n", st->remote.model, cli_remote_where(st),
+               st->remote.fetched, nmz_net_is_structure_only(st->net) ? "its structure and the values shown" : "downloaded");
+        *handled = 0; /* the program's own views (show sample predicts on the server: remote_predict_one) */
         return 0;
     }
     if (!strcmp(c, "set") && argc >= 2 && !strncmp(argv[1], "--device", 8)) {

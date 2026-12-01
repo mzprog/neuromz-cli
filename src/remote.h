@@ -26,6 +26,7 @@ nmzp_mw *remote_begin(cli_state *st, req *r, const char *op);
 /* send r (consumed) and wait for the answer: 0, 1 (ERROR), -1 (no connection) */
 int remote_call(cli_state *st, req *r, reply *rp);
 int remote_download(cli_state *st, req *r, nmzp_buf *out, reply *rp);
+int remote_predict_one(cli_state *st, const float *x, int n_in, float *y, int n_out); /* show sample (C42) */
 void reply_free(reply *rp);
 /* the error, with the server, user and project it came from; returns 1 */
 int server_error(cli_state *st, const reply *rp);

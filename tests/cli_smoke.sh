@@ -790,6 +790,26 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "TRACE computed on server" "$B" --profile srv -m sm-xor trace 1 1 --target 0 --json "$T/remote.jsonl"
     check 0 '"phase":"backward"' cat "$T/remote.jsonl"
     check 0 "dense 2->4" "$B" --profile srv -m sm-xor show
+    # a server's model is shown from its structure and the values each view prints, never downloaded (C42):
+    # every view prints what it prints for the same model saved here
+    check 0 "its structure and the values shown" "$B" --profile srv -m sm-xor show
+    check 0 "Saved model sm-xor" "$B" --profile srv -m sm-xor save "$T/shown.nmz"
+    NOHEAD="grep -v -e '^Using model' -e '^(model ' -e '^Network ' -e '^Parameters of '" # the lines that name where the model is
+    for view in "" "params" "weights" "weights --full"; do
+        # shellcheck disable=SC2086
+        check 0 "" sh -c "'$B' --profile srv -m sm-xor show $view | $NOHEAD >'$T/v-remote' &&
+            '$B' --profile local -m '$T/shown.nmz' show $view | $NOHEAD >'$T/v-local' && cmp '$T/v-remote' '$T/v-local'"
+    done
+    check 0 "" sh -c "'$B' --profile srv -m sm-xor show weights --csv '$T/w-remote.csv' >/dev/null &&
+        '$B' --profile local -m '$T/shown.nmz' show weights --csv '$T/w-local.csv' >/dev/null && cmp '$T/w-remote.csv' '$T/w-local.csv'"
+    check 0 "" sh -c "'$B' --profile srv -m sm-xor show sample 4 --data examples/xor.csv | $NOHEAD >'$T/v-remote' &&
+        '$B' --profile local -m '$T/shown.nmz' show sample 4 --data examples/xor.csv | $NOHEAD >'$T/v-local' && cmp '$T/v-remote' '$T/v-local'"
+    check 0 "built on server" "$B" --profile srv new 1x6x6 conv:3:3:relu pool:2 4:relu 2:softmax --name sm-conv --seed 3
+    check 0 "Saved model sm-conv" "$B" --profile srv -m sm-conv save "$T/conv-shown.nmz"
+    check 0 "" sh -c "'$B' --profile srv -m sm-conv show filters | $NOHEAD >'$T/v-remote' &&
+        '$B' --profile local -m '$T/conv-shown.nmz' show filters | $NOHEAD >'$T/v-local' && cmp '$T/v-remote' '$T/v-local'"
+    check 1 "Save it" "$B" --profile srv -m sm-xor show gates --text "ab"
+    check 1 "Save it" "$B" --profile srv -m sm-xor show attention --text "ab"
     check 0 "built on server" "$B" --profile srv new --preset names --data examples/names_en.txt --name sm-names
     check 0 "epoch(s)" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4

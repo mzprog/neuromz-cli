@@ -111,7 +111,11 @@ static int show_sample(cli_state *st, long idx, const char *spec, int header) {
     if (st->net) {
         int n = nmz_net_output_size(st->net), k, best, ncls = nmz_net_class_count(st->net);
         float *y = malloc(sizeof(float) * (size_t)n);
-        int ok = y && nmz_net_predict(st->net, x, y) == NMZ_OK, classes = nmz_net_loss_kind(st->net) == NMZ_LOSS_CROSS_ENTROPY;
+        /* a server's model is its structure here (C42): the server predicts */
+        int ok = y && (nmz_net_is_structure_only(st->net) && st->remote.active
+                           ? remote_predict_one(st, x, ds->n_inputs, y, n) == 0
+                           : nmz_net_predict(st->net, x, y) == NMZ_OK),
+            classes = nmz_net_loss_kind(st->net) == NMZ_LOSS_CROSS_ENTROPY;
         if (!classes && ds->y) { /* the library's rule for accuracy: targets that are all 0 or 1 are classes too */
             size_t t, nt = (size_t)ds->n_samples * (size_t)ds->n_outputs;
             classes = 1;

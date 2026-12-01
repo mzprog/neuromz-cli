@@ -227,8 +227,8 @@ What works remotely:
 | `-m NAME` / `load NAME` | uses a model on the server; `load FILE` uploads a file |
 | `save FILE` | downloads the current model |
 | `train`, `test`, `predict`, `generate` | run on the server, with every option; `train` shows the epochs live (events pushed by the server on the same connection) |
-| `trace` | the server traces (the library's JSON lines, sent as they are), the program prints (the same views as locally) |
-| `show`, `show params`, … | download the model and show it locally |
+| `trace` | the server traces (the library's JSON lines, sent as they are), the program prints (the same views as locally, from the model's structure) |
+| `show`, `show params`, `vocab`, `weights`, `filters`, `sample N` | shown here from the model's structure and the values each view prints, never a download (C42: GPT-2 small, 1.1 MiB instead of 476); `show sample` predicts on the server; `show gates` and `show attention` need every weight here: `save` first |
 | `show device` | the server's devices, memory and version |
 | `step`, `gradcheck`, `compare`, `reinit`, `set` (except `set --device`), `chat`, `import-gpt2` | local only: they say so (`save FILE`, then use the file locally) |
 | `show server`, `show progress-status` | the server's limits, model cache, settings and capabilities; the queue's progress, one line per batch and job |

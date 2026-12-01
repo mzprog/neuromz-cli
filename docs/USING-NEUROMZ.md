@@ -564,10 +564,11 @@ output a group matters for. Remotely it is a job too.
 | `jobs wait\|output\|delete`, `batch create\|list\|show\|cancel\|delete` | follow jobs to their end, fetch a predict job's rows, forget finished jobs and batches (below) |
 | `train` with several files, columns, windows | one job; windows are cut on the server from the series you upload |
 | `release` (admin), `--keep-alive DURATION` | give the server's GPU back now; keep it loaded after each request |
-| `save FILE` | downloads the model |
+| `save FILE` | downloads the model (the only command that does) |
 | `show device` | the server's devices and memory |
 | `show server`, `show progress-status`, `jobs`, `models`, `datasets`, `project`, `user`, `token`, `grant`, `revoke`, `quota`, `retention`, `settings` | the server's own (above) |
-| `show ...` (other views) | the model is downloaded and shown locally |
+| `show`, `show params`, `show vocab`, `show weights`, `show filters`, `show sample N` | shown here from the model's structure (its layers, shapes and vocabulary, no weights: 1.1 MiB for GPT-2 small instead of 476) and only the values the view prints; `show sample` predicts on the server (C42) |
+| `show gates`, `show attention` | refused: they run every weight over a text here; `save` the model, then show it with `--profile local -m FILE` |
 | `step`, `gradcheck`, `compare`, `reinit`, `set` (but `set --device`) | local only: refused with "runs locally only" |
 | `chat`, `import-gpt2` | local only (download the model, use `--profile local`) |
 
