@@ -140,6 +140,33 @@ FILE *cli_fopen(const char *path, const char *mode) {
 #endif
 }
 
+/* a file of the user's (client.state, client.hashes, a downloaded model on its way): only the user may read
+ * it (C41). POSIX: 0600, also when it existed with a wider mode; Windows: the file inherits its folder's
+ * access (%APPDATA% and %TEMP% are the user's own) */
+FILE *cli_fopen_private(const char *path, const char *mode) {
+    FILE *f = cli_fopen(path, mode);
+#if !defined(_WIN32)
+    if (f) (void)fchmod(fileno(f), 0600);
+#endif
+    return f;
+}
+
+/* 1 when users other than the owner may read or write path (POSIX: group or other bits; *mode = the
+ * permission bits), 0 otherwise and on Windows */
+int cli_open_to_others(const char *path, unsigned *mode) {
+#if defined(_WIN32)
+    (void)path;
+    *mode = 0;
+    return 0;
+#else
+    struct stat st;
+    *mode = 0;
+    if (stat(path, &st)) return 0;
+    *mode = (unsigned)(st.st_mode & 0777);
+    return (st.st_mode & 077) != 0;
+#endif
+}
+
 /* tmp replaces path (both UTF-8, the same directory): in one step where the
  * system can (MoveFileExW on Windows, which rename() is not: it fails when
  * the target exists, and the CRT's reads the path in the ANSI code page).

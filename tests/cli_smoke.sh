@@ -5,6 +5,7 @@
 # never crash, and (under `--target sanitize`) never trigger ASan/UBSan.
 B=${1:-./build/neuromz}
 T=$(mktemp -d "${TMPDIR:-/tmp}/nmz_smoke.XXXXXX") || exit 1
+umask 077 # the test's client.conf files hold tokens: private, as a user's should be (C41)
 trap 'rm -rf "$T"' EXIT
 # Git for Windows' bash: a Windows program cannot open /tmp/...; C:/.../Temp
 # works for both bash and the program (also inside script files)
@@ -77,6 +78,14 @@ stdin_check() { # stdin_check WANT_RC PATTERN INPUT-FILE
 
 # --- basics
 check 0 "Commands" "$B" --help
+# a client.conf others can read gives its tokens away: a warning (C41; POSIX modes, not under Windows)
+if ! command -v cygpath >/dev/null 2>&1; then
+    printf '[local]\nmode = local\n' >"$T/open.conf"
+    chmod 644 "$T/open.conf"
+    check 0 "can be read by other users of this computer (mode 0644)" env NEUROMZ_CLIENT_CONFIG="$T/open.conf" "$B" show device
+    chmod 600 "$T/open.conf"
+    check_not 0 "can be read by other users" env NEUROMZ_CLIENT_CONFIG="$T/open.conf" "$B" show device
+fi
 check 0 "^neuromz-cli 2\.[0-9]*\.[0-9]*[^ ]* (build [^ ]* [0-9-]*; library 2\.[^ ]*, build [^;]*; protocol 1\.[^ ]*, build [^)]*)" "$B" --version   # the builds (C32)
 check 0 "trace (X1" "$B" help trace
 check 1 "unknown command" "$B" frobnicate
@@ -749,6 +758,13 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     printf 'predict 0.5 0.25\npredict 0.5 0.25\n' >"$T/rs2"
     check 0 "" sh -c "[ \$(NEUROMZ_CLIENT_CONFIG='$T/client2.conf' '$B' -m sm-st < '$T/rs2' | grep -c 'computed on') -eq 1 ]"   # once a session
     check_not 0 "computed on" sh -c "NEUROMZ_CLIENT_CONFIG='$T/client2.conf' '$B' --quiet -m sm-st < '$T/rs2'"
+    # client.hashes is the user's only, also when it was left open (C41): a new file makes the program rewrite it
+    if ! command -v cygpath >/dev/null 2>&1; then
+        cp "$T/m1.csv" "$T/m1-private.csv"
+        chmod 644 "$T/client.hashes"
+        check 0 "epoch" "$B" --profile srv -m sm-st train "$T/m1-private.csv" --epochs 1
+        check 0 "^-rw-------" ls -l "$T/client.hashes"
+    fi
     # the timing trace with --json: the same steps on stderr (C24)
     check 0 "client.hashes hit" sh -c "NEUROMZ_TIMING=1 '$B' --json --profile srv -m sm-st train '$T/m1.csv' --epochs 1 2>&1 >/dev/null"
     check_not 0 "timing:" sh -c "NEUROMZ_TIMING=1 '$B' --json --profile srv -m sm-st train '$T/m1.csv' --epochs 1 2>/dev/null"
@@ -864,7 +880,9 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "Converged" "$B" --profile alice -m um train examples/xor.csv --lr 0.5
     check 0 "Progress on server" "$B" --profile alice show progress-status
     check 0 "Created project shared" "$B" --profile alice project create shared
+    if ! command -v cygpath >/dev/null 2>&1; then : >>"$T/client.state" && chmod 644 "$T/client.state"; fi
     check 0 "Using project shared" "$B" --profile alice project use shared
+    if ! command -v cygpath >/dev/null 2>&1; then check 0 "^-rw-------" ls -l "$T/client.state"; fi # C41
     check 0 "project shared" "$B" --profile alice models list
     check 0 "user's default project" "$B" --profile alice project use -
     check 0 "Models in shared" "$B" --profile alice --project shared models list

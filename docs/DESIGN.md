@@ -552,3 +552,18 @@ C40. **Every script that runs the program is isolated, and proves it.**
     The guard is a shell script (POSIX `sh`, `awk`): it adds a few
     milliseconds per run. The library's `scripts/linux-check.sh` keeps its
     own `NEUROMZ_CLIENT_CONFIG` in its build directory, as before.
+
+C41. **The program's files are the user's.** `client.conf` holds tokens
+    (and `password_env`/`password_command` profiles); the program never
+    writes it, but it now warns once per run on standard error when others
+    can read it (POSIX group or other bits: `warning: PATH can be read by
+    other users of this computer (mode 0644); it may hold tokens or
+    passwords: chmod 600 PATH`). What it writes itself — `client.state`
+    (the project per profile), `client.hashes` (file hashes, so a known
+    file is not read again) and a downloaded model's temporary copy — goes
+    through `cli_fopen_private`: 0600 on POSIX, also when the old file was
+    wider (an atomic replace keeps the new file's mode); on Windows these
+    live in the user's own `%APPDATA%` and `%TEMP%`. The smoke test runs
+    with umask 077 (its client.conf files hold tokens) and checks the
+    warning, its absence at 0600, and that client.state and client.hashes
+    left at 0644 are 0600 after the program rewrote them (POSIX only).

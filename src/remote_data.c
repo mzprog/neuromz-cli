@@ -322,7 +322,7 @@ static void hash_store(const char *abs, long long size, long long mtime, const c
     int kept = 0;
     hashes_path(path, sizeof path);
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    if (!(g = cli_fopen(tmp, "wb"))) return; /* no place to remember it: hashed again next time */
+    if (!(g = cli_fopen_private(tmp, "wb"))) return; /* no place to remember it: hashed again next time (C41: 0600) */
     fprintf(g, "%lld %lld %s %s\n", size, mtime, hex, abs);
     if ((f = cli_fopen(path, "rb")) != NULL) { /* the newest 500 other entries */
         while (kept < 500 && (line = cli_read_line(f)) != NULL) {
@@ -591,7 +591,7 @@ int fetch(cli_state *st) {
         nmzp_hex(rb, sizeof rb, hex);
         snprintf(tmp, sizeof tmp, "%s/neuromz-remote-%s.nmz", t, hex);
     }
-    f = cli_fopen(tmp, "wb");
+    f = cli_fopen_private(tmp, "wb"); /* a model in the temporary folder: the user's only (C41) */
     if (!f || fwrite(data.data, 1, data.len, f) != data.len) {
         if (f) fclose(f);
         nmzp_buf_free(&data);

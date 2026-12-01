@@ -164,6 +164,8 @@ int cli_env_utf8(const char *name, char *out, size_t n);
 /* Windows: UTF-8 console output and UTF-8 argv; elsewhere nothing */
 void cli_console_init(int *argc, char ***argv);
 FILE *cli_fopen(const char *path, const char *mode); /* UTF-8 file names everywhere */
+FILE *cli_fopen_private(const char *path, const char *mode); /* the user's only: 0600 (C41) */
+int cli_open_to_others(const char *path, unsigned *mode);    /* group/other permission bits (C41) */
 int cli_file_exists(const char *path);               /* a regular file */
 int cli_replace_file(const char *tmp, const char *path); /* tmp becomes path, in one step; 0 = ok */
 int cli_remove_file(const char *path);               /* 0 = removed */

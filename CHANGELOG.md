@@ -40,6 +40,9 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
   with a client.conf inside the script's own directory naming only the
   script's own test servers; the smoke test stops before its remote checks
   when its server wrote no port. New test `isolation`.
+- **The user's files stay the user's** (C41): a warning when others can
+  read `client.conf` (it holds tokens); `client.state`, `client.hashes` and
+  a downloaded model's temporary copy are written 0600.
 
 ### The source layout — 2026-12-01
 

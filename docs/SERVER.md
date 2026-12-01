@@ -116,17 +116,19 @@ file, it refuses to start rather than print a token into a log:
 error: the tokens file /home/me/nmz-test/tokens.conf does not exist: add a token with `neuromz-server --new-token NAME PERMS` (it prints the line for the file), or start the server once in a console
 ```
 
-(exit status 2). The tokens file is the secret of the handshake (below):
-the server created it with the process's default permissions (0644
-here), so restrict it yourself: `chmod 600 tokens.conf`. On Windows the
-server does not change permissions either, and a file under
-`%ProgramData%` is readable by every local user; keep it to your
-account, SYSTEM and the Administrators (in PowerShell; the SIDs work in
-any language):
+(exit status 2). The tokens file is the secret of the handshake (below),
+so the server keeps it, like every file it writes, to its own account
+(the server's S60): mode 600 on Linux and macOS (directories 700); on
+Windows an access list for that account, SYSTEM and the Administrators
+only, the same as this PowerShell line, which you no longer need to run:
 
 ```powershell
 icacls tokens.conf /inheritance:r /grant:r "$($env:USERNAME):(F)" "*S-1-5-18:(F)" "*S-1-5-32-544:(F)"
 ```
+
+A file left readable by others (by an older server, a copy, an editor)
+is made private at the next start, with a `level=warn` line in the log
+for each.
 
 ### The client's profile
 
@@ -146,7 +148,10 @@ save = server            ; trained models stay in the server's store (client: ke
 ```
 
 The file holds a token: keep it private (`chmod 600`; on Windows
-`%APPDATA%` is your account's alone already). Check the connection:
+`%APPDATA%` is your account's alone already). The program warns when
+others can read it (`warning: ... can be read by other users of this
+computer (mode 0644) ...`), and keeps the files it writes beside it,
+`client.state` and `client.hashes`, to you (mode 600). Check the connection:
 
 ```
 $ neuromz show device
@@ -367,9 +372,9 @@ admin root is ready in /home/me/nmz-users/state/accounts.json (PBKDF2, 600000 it
 ```
 
 The accounts file keeps a salt and two keys derived from the password
-(PBKDF2), not the password. It was created with the default permissions
-too (0644 here): restrict it (`chmod 600`, or on Windows the `icacls`
-line above), since a reader could guess passwords offline.
+(PBKDF2), not the password. Like the tokens file it is the server's
+only (mode 600, or the access list on Windows): a reader could guess
+passwords offline.
 
 A profile that logs in with a password names the user and where the
 password comes from: `password_command` (a password manager),
@@ -919,7 +924,7 @@ line). `systemctl disable --now neuromz-server` removes it from the boot.
 
 ```powershell
 .\neuromz-server.exe --new-token admin admin        # put its line into C:\ProgramData\NeuroMZ\tokens.conf
-icacls C:\ProgramData\NeuroMZ\tokens.conf /inheritance:r /grant:r "*S-1-5-18:(F)" "*S-1-5-32-544:(F)"   # SYSTEM (the service) and the Administrators only
+icacls C:\ProgramData\NeuroMZ\tokens.conf /inheritance:r /grant:r "*S-1-5-18:(F)" "*S-1-5-32-544:(F)"   # optional: the service makes it private at its start (S60)
 .\neuromz-server.exe --install-service              # NeuroMZServer, starts with Windows (LocalSystem)
 sc.exe start NeuroMZServer
 .\neuromz-server.exe --uninstall-service            # stops and removes it

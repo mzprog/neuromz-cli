@@ -55,6 +55,15 @@ static int read_profile(const char *want, cli_remote *r, int *is_local, int top_
         }
         return 1;
     }
+    { /* tokens and passwords: a client.conf others can read gives them away (C41); said once per run */
+        static int warned;
+        unsigned m;
+        if (!warned && cli_open_to_others(path, &m)) {
+            warned = 1;
+            fprintf(stderr, "warning: %s can be read by other users of this computer (mode %04o); it may hold tokens "
+                    "or passwords: chmod 600 %s\n", path, m, path);
+        }
+    }
     /* first the default profile's name, then the profile */
     for (pass = 0; pass < 2; pass++) {
         rewind(f);
@@ -253,7 +262,7 @@ int remote_remember_project(cli_state *st, const char *project) {
         }
         fclose(f);
     }
-    if (!(f = cli_fopen(path, "wb"))) {
+    if (!(f = cli_fopen_private(path, "wb"))) { /* client.state: the user's only (C41) */
         free(text);
         fprintf(stderr, "error: cannot write %s\n", path);
         return -1;
