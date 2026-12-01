@@ -890,6 +890,9 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     SMOKE_ALICE_PW="alice password 1"
     export NEUROMZ_CLIENT_CONFIG SMOKE_ROOT_PW SMOKE_ALICE_PW
     check 2 "never kept in client.conf" "$B" --profile bad show server
+    # no password to be had (no variable, no terminal): that error alone, not a misleading "out of memory"
+    check 1 "no password for bob" sh -c "env -u SMOKE_BOB_PW '$B' --profile bob show server </dev/null"
+    check_not 1 "out of memory" sh -c "env -u SMOKE_BOB_PW '$B' --profile bob show server </dev/null"
     check 0 "user root, project default" "$B" --profile root show server
     check 0 "password" "$B" --profile root show server
     check 0 "Created user alice" sh -c "printf 'alice password 1\n' | '$B' --profile root user create alice --password-stdin"

@@ -17,7 +17,11 @@
 nmzp_client *remote_client(cli_state *st) {
     nmzp_client *c = (nmzp_client *)st->remote.client;
     if (!c) {
-        if (st->remote.user[0] && password_for(st)) return NULL;
+        st->remote.no_login = 0;
+        if (st->remote.user[0] && password_for(st)) { /* said why (no password_env, no terminal...) */
+            st->remote.no_login = 1;
+            return NULL;
+        }
         c = calloc(1, sizeof *c);
         if (!c) return NULL;
         nmzp_client_init(c, st->remote.host, st->remote.port, st->remote.token);
@@ -100,6 +104,7 @@ const char *with_files(const char *msg, char *buf, size_t n) {
 
 /* an error answer, printed with where it came from; returns 1 */
 int server_error(cli_state *st, const reply *rp) {
+    if (rp->status < 0 && rp->e.code <= 0 && st->remote.no_login) return 1; /* the missing password: said already */
     if (rp->status < 0 && rp->e.code <= 0) { /* no connection: the reason is in the message */
         fprintf(stderr, "error: %s: %s\n", cli_remote_where(st), rp->e.message);
         if (strstr(rp->e.message, "lost"))
@@ -130,7 +135,7 @@ int remote_call(cli_state *st, req *r, reply *rp) {
     if (!c) {
         nmzp_buf_free(&r->b);
         rp->status = -1;
-        snprintf(rp->e.message, sizeof rp->e.message, "out of memory");
+        snprintf(rp->e.message, sizeof rp->e.message, "%s", st->remote.no_login ? "" : "out of memory");
         return -1;
     }
     cli_timing("%s: request built", r->op);

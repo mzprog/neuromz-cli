@@ -24,6 +24,7 @@ typedef struct cli_remote {
     char token[512];
     char user[65];     /* a password login: the user ("" = the token) */
     char password[512];       /* read when first needed, kept for reconnecting, never written */
+    int no_login;             /* the password could not be had (its error is printed): no client, no further message */
     char password_env[64];    /* the variable it comes from (default NEUROMZ_PASSWORD) */
     char password_command[512]; /* or a command that prints it (a password manager) */
     char project[65];  /* the project requests act in ("" = the server's default for the user) */
