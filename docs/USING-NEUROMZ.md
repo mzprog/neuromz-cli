@@ -3,8 +3,9 @@
 A practical guide for another project — or an AI agent — that wants to
 train and use small neural networks through the `neuromz` program, locally
 or on a remote GPU server. It describes the program as it is on the
-`2.0.0-dev` branch (`neuromz-cli 2.0.0-dev (library 2.0.0-dev, protocol
-1.0.0-dev)`); everything below was checked against that code. NeuroMZ is an
+`2.0.0-dev` branch (`neuromz --version`: `neuromz-cli 2.0.0-dev (build
+SHA DATE; library 2.0.0-dev, build ...; protocol 1.0.0-dev, build ...)`);
+everything below was checked against that code. NeuroMZ is an
 educational engine: it explains its defaults and can print every number of
 a forward and backward pass. It is not a replacement for PyTorch; the
 [limitations](#limitations) say where it stops.
@@ -13,7 +14,7 @@ Contents: [build](#1-build-on-linux) · [remote server](#2-a-remote-gpu-server)
 · [data](#3-data-formats) · [models](#4-creating-a-model) ·
 [training](#5-training) · [using a model](#6-test-predict-generate-save) ·
 [remote vs local](#7-what-runs-remotely) · [scripting](#8-scripting-exit-codes-and-output)
-· [limitations](#limitations)
+· [a time series](#9-a-time-series-end-to-end) · [limitations](#limitations)
 
 ## 1. Build on Linux
 
@@ -27,8 +28,9 @@ cmake --build build -j
 cmake --build build --target test                   # the smoke test (optional)
 ```
 
-Options: `-DNMZ_OPENMP=ON` (multi-threaded CPU, identical results; needs
-`libomp-dev` with Clang), `-DNMZ_CUDA=ON` (the GPU backend; needs the CUDA
+Options: `NMZ_OPENMP` (threads for the CPU kernels, on by default when the
+compiler has OpenMP; Clang needs `libomp-dev`; `-DNMZ_OPENMP=OFF` for one
+thread), `-DNMZ_CUDA=ON` (the GPU backend; needs the CUDA
 Toolkit). A laptop that only drives a remote GPU server needs neither: the
 remote mode is in every build. To build from local checkouts instead of the
 pinned commits (repositories side by side):
@@ -47,8 +49,9 @@ program looks in `./data` or in `$NEUROMZ_DATA`.
 A [neuromz-server](https://github.com/mzprog/neuromz-server) holds models
 and runs training jobs; the program sends the same commands to it over the
 NeuroMZ protocol (TCP, default port 6769). Profiles live in
-`~/.config/neuromz/client.conf` (Windows: `%APPDATA%\NeuroMZ\client.conf`,
-or the file named by `NEUROMZ_CLIENT_CONFIG`):
+`~/.config/neuromz/client.conf` (`$XDG_CONFIG_HOME/neuromz/` when that is
+set; Windows: `%APPDATA%\NeuroMZ\client.conf`), or the file named by
+`NEUROMZ_CLIENT_CONFIG`:
 
 ```ini
 default = gpu              ; profile used when no --profile is given (without it: local mode)
@@ -70,12 +73,13 @@ mode = local               ; `--profile local` forces local computation
 ```
 
 Per invocation: `--profile NAME`, or `--host HOST[:PORT] --token TOKEN`
-or `--user NAME`, and `--project NAME`, all **before** the command. Check
+or `--user NAME`, and `--project NAME` (or the variable
+`NEUROMZ_PROJECT`), all **before** the command. Check
 the connection first:
 
 ```sh
 neuromz --profile gpu show device
-# Device on server 192.168.100.26:6769 (profile gpu): cuda (the server's default; ...)
+# Device on server 192.168.100.26:6769 (profile gpu), user laptop, project default: cuda (the server's default; ...)
 #   cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6143 MiB (5132 free; ...)
 # Server: neuromz-server 2.0.0-dev, protocol 1.0, library 2.0.0-dev; you are laptop (session c1)
 ```
@@ -132,13 +136,13 @@ yours is the default. Every command says where it acted:
 
 ```sh
 neuromz --profile work show server            # limits, settings in force, capabilities
-# Server server 192.168.100.26:6769 (profile work), user alice, project forecasts: neuromz-server 2.0.0-dev, ...
+# Server 192.168.100.26:6769 (profile work), user alice, project forecasts: neuromz-server 2.0.0-dev (build ...), ...
 neuromz --profile work project list            # the projects you can see (* = your default)
 neuromz --profile work project use forecasts   # remembered for this profile (client.state)
 neuromz --profile work --project scratch models list
 neuromz --profile work grant bob reader        # (as the project's owner) reader | trainer | owner
 neuromz --profile work quota show              # each setting and the level it comes from
-neuromz --profile work retention set client-models downloaded,ttl:48
+neuromz --profile work retention set client-models downloaded,ttl:12   # only ever tighter than the level above
 neuromz --profile work token create ci --scope read   # an API token for scripts, shown once
 ```
 
@@ -146,15 +150,15 @@ neuromz --profile work token create ci --scope read   # an API token for scripts
 |---|---|
 | `show server` | the server's limits, its model cache, authentication, the settings that apply to you, capabilities |
 | `show progress-status` | one line per batch and job: id, state, done/total batches |
-| `jobs list [--state S] [--batch B] [--all-projects] [--limit N]` | the queue, newest first, read page by page |
-| `jobs show ID` / `jobs cancel ID` / `jobs retry ID` | one job; retry runs a failed, cancelled or interrupted job again |
-| `datasets list` / `datasets delete NAME...` | the project's datasets |
+| `jobs list [--state S] [--queue-batch B] [--all-projects] [--limit N]` | the queue, newest first, read page by page |
+| `jobs show ID` / `jobs cancel ID` / `jobs retry ID` | one job; retry runs a failed, cancelled or interrupted job again (`jobs wait\|output\|delete`, `batch ...`: section 7) |
+| `datasets list` / `datasets upload FILE...` / `datasets delete NAME...` | the project's datasets (`upload [--format csv\|nmzd\|text]`: section 7) |
 | `models list` / `models delete NAME...` | the project's models; `new ... --overwrite` replaces one |
-| `project create|list|show|delete|use` | projects (`delete --force` with their contents) |
+| `project create\|list\|show\|delete\|use` | projects (`create NAME --owner USER`; `delete --force` with their contents; `use -` forgets the choice) |
 | `grant USER ROLE` / `revoke USER` | members of the current (or `--project`) project |
-| `user create|list|show|delete|passwd` | accounts (an admin's; `passwd` changes your own) |
-| `token create|list|delete` | your API tokens |
-| `quota`, `retention`, `settings` `show|set` | settings: system → user → project, only ever tighter (`--user`, `--project`, `--system`) |
+| `user create\|list\|show\|delete\|passwd` | accounts (an admin's: `create NAME [--admin] [--password-stdin \| --no-password]`; `passwd [NAME] [--password-stdin]` changes your own) |
+| `token create\|list\|delete` | your API tokens (`create NAME [--scope read\|train\|admin] [--expires-hours H]`; an admin's `--user U`, `list --all`) |
+| `quota`, `retention`, `settings` `show\|set` | settings: system → user → project, only ever tighter (`--user`, `--project`, `--system`) |
 
 These need a server; in local mode they say so.
 
@@ -328,23 +332,28 @@ neuromz new --preset mnist-cnn -o m.nmz           # a preset
 | layer | syntax |
 |---|---|
 | dense | `N[:ACT][:INIT]` — `64:relu`, `10:softmax`, `1:linear`, `4:tanh:xavier` |
-| convolution | `conv:F:K[:ACT][:INIT][:stride=S][:pad=P|same]` — square K×K kernels |
-| max pooling | `pool:K[:stride=S]` |
-| `flatten`, `dropout:RATE` | a flatten is inserted automatically before dense layers |
-| text input | `text` with `--data FILE` (character vocabulary), `--bpe N` (learn a tokenizer from `--data`) or `--tokenizer DIR|FILE.nmz` |
-| recurrent (text only) | `embed:D`, `rnn:H`, `lstm:H[:forget_bias=F]`, `gru:H`, then `vocab` (softmax over the vocabulary) |
-| Transformer (text only) | `pos:learned:CTX` / `pos:sin:CTX`, `block[:heads=H][:head_dim=K][:ff=F][:gelu|gelu_tanh|relu][:dropout=R]`, `attn`, `ffn`, `ln`, `vocab:tied[:nobias]` |
+| convolution | `conv:F:K[:ACT][:INIT][:stride=S][:pad=P\|same]` — K×K kernels, or `KxL` (`conv:16:3x5`) |
+| pooling | `pool:K[:stride=S]` (max), `pool:KxL`, `avgpool:K[xL]` or `pool:K:avg`, `:stride=SxT` |
+| `bn`, `flatten`, `dropout:RATE` | batch normalisation (`batchnorm[:momentum=M][:eps=E]`); a flatten is inserted automatically before dense layers |
+| residual | `'res(SPEC,SPEC,...)'`: y = x + f(x), f the specs in order (quote it in a shell) |
+| numeric sequences | input `STEPSxFEATURES` (`32x4`) with a sequence layer: `rnn`/`lstm`/`gru`, `proj:D[:ACT]` (dense on every step, before a `pos`/`block`), then `last` or `tmean` ([T, H] → [H]) |
+| text input | `text` with `--data FILE` (character vocabulary), `--bpe N` (learn a tokenizer from `--data`) or `--tokenizer DIR\|FILE.nmz` |
+| recurrent | `embed:D` (text), `rnn:H`, `lstm:H[:forget_bias=F]`, `gru:H`, then `vocab` (softmax over the vocabulary) for text |
+| Transformer | `pos:learned:CTX` / `pos:sin:CTX`, `block[:heads=H][:head_dim=K][:ff=F][:gelu\|gelu_tanh\|relu][:dropout=R]`, `attn`, `ffn`, `ln`, `vocab:tied[:nobias]` |
 
 Activations: `linear sigmoid tanh relu leaky_relu[=ALPHA] softmax` (and
 `gelu`, `gelu_tanh` in Transformer blocks). Inits: `auto xavier he`
-(`auto`: He before relu, Xavier otherwise; orthogonal recurrent weights).
+`orthogonal` (`auto`: He before relu, Xavier otherwise; orthogonal recurrent
+weights). The whole grammar: the library's
+[DESIGN §8](https://github.com/mzprog/neuromz/blob/2.0.0-dev/docs/DESIGN.md#8-cli).
 
 **Presets**: `mnist-cnn`, `mnist-mlp`, `cifar10-cnn`, `cifar10-vgg`,
 `names`, `char-rnn`, `names-lstm`, `char-lstm`, `arabic-text`,
 `names-gpt`, `char-gpt`, `arabic-gpt` (`neuromz help new`).
 
 **Options of `new`** (stored in the model as its training configuration):
-`--loss mse|ce`, `--normalize none|minmax|zscore` (fitted on the training
+`--loss mse|ce|huber[:delta=D]|gauss|bce` or heads over output ranges
+(`--loss "mse:0-1,bce:2"`, section 9), `--normalize none|minmax|zscore` (fitted on the training
 data at the first `train`, then applied by every command, `predict`
 included), `--optimizer sgd|adam|adamw`, `--lr X`, `--momentum X`,
 `--beta1/--beta2/--eps`, `--weight-decay X`, `--decay-all`,
@@ -352,11 +361,13 @@ included), `--optimizer sgd|adam|adamw`, `--lr X`, `--momentum X`,
 `--step-size N --gamma X --min-lr X`, `--batch N`, `--epochs N`,
 `--target-loss X`, `--no-shuffle`, `--seed N`, `--device`.
 
-Defaults worth knowing: models without a preset stop at a target loss —
-0.07 with cross-entropy, 0.001 with MSE — within at most 5000 epochs
-(training ends early once the loss reaches it: pass `--target-loss 0` to run
-every epoch); text models hold out 10 % for validation with early stopping
-(patience 3); Transformers use AdamW 1e-3, warm-up + cosine, clip 1.
+Defaults worth knowing: dense models without a preset stop at a target
+loss — 0.07 with cross-entropy, 0.001 with MSE — within at most 5000 epochs
+(image models 10, numeric sequences 50; training ends early once the loss
+reaches it: pass `--target-loss 0` to run every epoch; `huber`, `gauss`,
+`bce` and heads have no target); text models hold out 10 % for
+validation with early stopping (patience 3, at most 30 epochs);
+Transformers use AdamW 1e-3, warm-up + cosine, clip 1 (at most 20 epochs).
 
 ## 5. Training
 
@@ -503,7 +514,8 @@ the same float32. Without `--out`, `predict --data` writes to standard
 output. In remote mode it is a job on the server (on its GPU, when it has
 one), and the rows are downloaded like a model; they are the same numbers
 the program computes locally. A file without target columns is fine for
-`predict`.
+`predict`. Locally, `predict --data ... --no-out-header` leaves out the
+line of column names.
 
 **Many rows without a dataset**: `predict --rows FILE` (`-` = standard
 input) reads one sample per line (numbers separated by commas or spaces)
@@ -556,7 +568,7 @@ output a group matters for. Remotely it is a job too.
 | `show device` | the server's devices and memory |
 | `show server`, `show progress-status`, `jobs`, `models`, `datasets`, `project`, `user`, `token`, `grant`, `revoke`, `quota`, `retention`, `settings` | the server's own (above) |
 | `show ...` (other views) | the model is downloaded and shown locally |
-| `step`, `gradcheck`, `compare`, `reinit`, `set` | local only: refused with "runs locally only" |
+| `step`, `gradcheck`, `compare`, `reinit`, `set` (but `set --device`) | local only: refused with "runs locally only" |
 | `chat`, `import-gpt2` | local only (download the model, use `--profile local`) |
 
 ### Jobs without waiting, batches
@@ -564,7 +576,7 @@ output a group matters for. Remotely it is a job too.
 ```sh
 neuromz batch create "monthly shards"                             # Created batch b4 ...
 for m in 01 02 03; do neuromz -m M train 2024-$m.nmzd --epochs 5 --detach --queue-batch b4; done
-neuromz show progress-status                                      # batch b4: jobs 1/3 finished, 72/360+ mini-batches
+neuromz show progress-status                                      # batch b4  running  jobs 1/3 finished, 72/360+ mini-batches
 neuromz jobs wait j21 j22 j23                                      # each job's summary; exit 0 only if all succeeded
 neuromz -m M predict --data big.nmzd --detach                     # Job j24 (predict) is queued ...
 neuromz jobs wait j24 && neuromz jobs output j24 --out pred.csv
@@ -573,7 +585,7 @@ neuromz batch delete b4                                            # the batch a
 ```
 
 Data can go up first, without a job: `neuromz datasets upload 'shards/*.nmzd'`
-prints each dataset's name (`m01-nmzd-1a2b3c4d5e: shards/m01.nmzd`), and
+prints each dataset's name (`Dataset m01-nmzd-1a2b3c4d5e: shards/m01.nmzd`), and
 `train`, `test`, `predict --data`, `show importance --data` and `--val-file`
 take those names as they take files. Jobs on one model run in the order they
 were submitted: `train @months.txt --epochs 1 --detach --queue-batch b4`
@@ -653,7 +665,7 @@ timing: 0.0787 s (+0.0569) event epoch (epoch 1)
 timing: 0.0794 s (+0.0007) event end succeeded (epoch 0)
 ```
 
-That is a call on a known 60 MB CSV (3,500 × 2,005) against a server on
+That is (with some steps left out) a call on a known 60 MB CSV (3,500 × 2,005) against a server on
 the same machine: 0.08 s, of which the epoch is 0.07 s. Against a GPU
 server over a LAN the same call took 0.09–0.32 s: starting the program
 8–10 ms, connecting ~11 ms, three round trips of 3–10 ms, the job's setup
@@ -697,7 +709,11 @@ doubles `%.17g`; NaN is `null`):
 | `show importance` | `samples`, `repeats`, `base_loss`, `scale_ratio`, `groups` (`rank`, `name`, `inputs`, `delta`, `ci95`, `weight_rms`, `verdict`, `no_effect`, `repeats`?, `targets`?), `seeds`?, `target_base`? |
 | `pack` | `in`, `out`, `rows`, `cols`, `bytes_in`, `bytes_out`, `columns`, `f64_columns`, `version` |
 | `release` | `freed_mb`, `held_mb`, `context_released` |
-| any other | `output` and `messages` |
+| `show device` | `cpu_kernels`, `cpu_isa`, `gpu_driver`?, `cudnn`? (remotely `server_cpu_kernels`, `server_gpu_driver`?, ...) |
+| `datasets upload` | `datasets` (`file`, `name`, `upload_bytes`?, `upload_wire_bytes`?, `ok`) |
+| `--detach` | `job`, `state`, `detached` |
+| `jobs wait` | `jobs`, `succeeded`, one object per job id (`type`, `state`), and the fields of what the job made (e.g. an importance ranking's) |
+| any other | `output` and `messages` (some add a few fields, e.g. `batch create`: `batch`) |
 
 **A piped shell does not echo**: `{ echo "load m.nmz"; echo "predict 1 0"; } | neuromz`
 prints only the results (as the shell promises: no prompt when standard
@@ -710,9 +726,8 @@ files have all of them.
 
 | command | line (regex) |
 |---|---|
-| `train`, local | `^(Converged after \d+ epoch\(s\): loss \S+ <= target \S+\|Early stop after \d+ epoch\(s\): kept the weights of epoch \d+ \(best validation loss\), loss \S+\|Finished \d+ epoch\(s\): loss \S+\|Stopped at the epoch limit \(\d+\): loss \S+ > target \S+), accuracy +([\d.]+%\|n/a) on the training set` |
-| `train`, validation | `^  validation \(.*\): loss (\S+)(, perplexity \S+)?(, accuracy ([\d.]+)%)?` |
-| `train`, remote | `^(Converged after\|Early stop after\|Finished\|Cancelled after) \d+ epoch\(s\).*: loss (\S+), ` and `^  validation: loss (\S+)` |
+| `train` (local and remote) | `^(Converged after \d+ epoch\(s\): loss \S+ <= target \S+\|Early stop after \d+ epoch\(s\) \(no better validation loss since epoch \d+\): kept the weights of epoch \d+, loss \S+\|Finished \d+ epoch\(s\) \(the epoch limit\): kept the weights of epoch \d+ \(best validation loss\), loss \S+\|Finished \d+ epoch\(s\): loss \S+\|Stopped at the epoch limit \(\d+\): loss \S+ > target \S+\|Cancelled after \d+ epoch\(s\): loss \S+), accuracy +([\d.]+%\|n/a) on the training set` |
+| `train`, validation | `^  validation( \(.*\))?: loss (\S+)(, perplexity \S+)?(, accuracy ([\d.]+)%)?` (remotely: `  validation: loss X`) |
 | per epoch (unless `--quiet`) | `^  epoch +(\d+) +loss (\S+)` |
 | `test` | `^Tested on (.+): (\d+) samples` then `^  loss (\S+) +accuracy +([\d.]+)%` |
 | `predict`, classes | `^output:(  \S+ [\d.]+)+$` (class name and probability) and `^predicted class: (.+) \(([\d.]+)%\)` |
@@ -726,7 +741,7 @@ $ neuromz -m iris.nmz train iris_shuffled.csv --epochs 300 --val 0.2 --patience 
 Training on iris_shuffled.csv: 150 samples, 4 input(s), 3 output(s)
   device: cpu [auto] this library was built without CUDA, using the CPU
   sgd lr 0.02, momentum 0.9, batch 32, max epochs 300, target loss 0.07, shuffle on, validation 20%, patience 5
-Early stop after 29 epoch(s): kept the weights of epoch 24 (best validation loss), loss 0.0932444, accuracy  95.8% on the training set (re-evaluated with the kept weights), 0.0s
+Early stop after 29 epoch(s) (no better validation loss since epoch 24): kept the weights of epoch 24, loss 0.0932444, accuracy  95.8% on the training set (re-evaluated with the kept weights), 0.0s
   validation (last 20% of the data): loss 0.0837799, perplexity 1.087, accuracy 96.7%
 $ neuromz -m iris.nmz predict 5.1 3.5 1.4 0.2
 output:  setosa 0.9923  versicolor 0.0077  virginica 0.0000
@@ -750,8 +765,9 @@ neuromz -m candles train @months.txt --shuffle-files --seed 1 --val-file 2024-04
 ```
 
 ```text
-Training model candles on server ... (profile gpu), user laptop, project default: job j1, 3 datasets (2024-01-nmzd-954572c1f6 ... ), a new order every epoch
-  running on device cpu: adam lr 0.003 ..., rate steps 0.003 x6, 0.001, batch 32, max epochs 30, target loss 0, ...
+Training model candles on server ... (profile gpu), user laptop, project default: job j1, 3 datasets (2024-01-nmzd-954572c1f6 ... 2024-03-nmzd-...), a new order every epoch
+  preparing: reading the model and the data
+  running on device cpu (after ... of setup): adam lr 0.003 ..., rate steps 0.003 x6, 0.001, batch 32, max epochs 30, target loss 0, ...
   epoch      1   loss 0.00036216  val 0.00035762 *  val accuracy n/a   lr 0.003       0.4s
   ...
   epoch      6   loss 0.00022596  val 0.00017789 *  val accuracy n/a   lr 0.003       2.3s
@@ -779,7 +795,7 @@ Input importance on 2024-04.nmzd: 186 samples, 4 group(s), 3 permutation(s) each
   rank  group                    inputs  loss increase (95% interval) weight RMS
      1  high                         32  3.847e-05 [3.725e-05, 3.97e-05] 2.507
      2  low                          32  3.175e-05 [1.411e-05, 4.938e-05] 2.568
-     3  open                         32  1.157e-05 [-2.328e-05, 4.642e-05] 2.543  no measurable effect
+     3  open                         32  1.157e-05 [-2.328e-05, 4.642e-05] 2.543         no measurable effect
      4  close                        32  3.035e-06 [3.406e-07, 5.73e-06] 2.604
 ```
 
