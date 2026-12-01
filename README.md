@@ -34,6 +34,15 @@ Using NeuroMZ from another project, a script or an AI agent (build, remote
 GPU profiles, data formats, the stable output lines, exit codes and the
 current limitations): [`docs/USING-NEUROMZ.md`](docs/USING-NEUROMZ.md).
 
+More documents:
+
+| | |
+|---|---|
+| [`docs/QUICKSTART.md`](docs/QUICKSTART.md) | from nothing to a trained network in about five minutes (Iris), Linux and Windows |
+| [`docs/TRACE.md`](docs/TRACE.md) | a tutorial on the trace: every step a 2-2-1 net, a convolution and an attention step compute |
+| [`docs/SERVER.md`](docs/SERVER.md) | running neuromz-server: configuration, accounts, the queue, caches, GPU settings, services, troubleshooting |
+| [BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/2.0.0-dev/docs/BENCHMARKS.md) | NeuroMZ against PyTorch on the CPU and the GPU, from the library's measured decisions |
+
 The library — the C API, its design, its tests — is
 [mzprog/neuromz](https://github.com/mzprog/neuromz) ([design and decisions](https://github.com/mzprog/neuromz/blob/2.0.0-dev/docs/DESIGN.md);
 the decisions every repository shares are also in [`docs/DESIGN.md`](docs/DESIGN.md));
