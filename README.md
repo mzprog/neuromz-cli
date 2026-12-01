@@ -87,7 +87,7 @@ and run its remote section.
 
 The library is built multi-threaded with OpenMP when the compiler has it
 (`NMZ_OPENMP`, on by default; `-DNMZ_OPENMP=OFF` for one thread);
-`-DNMZ_CUDA=ON` adds the GPU ([below](#on-the-gpu)). Requirements: CMake ≥ 3.21 and a C11 compiler — GCC, Clang or MSVC (Visual
+`-DNMZ_CUDA=ON` adds the GPU's module ([below](#on-the-gpu)). Requirements: CMake ≥ 3.21 and a C11 compiler — GCC, Clang or MSVC (Visual
 Studio 2019 16.8 or newer); git for the default fetch. Windows is supported
 natively: the program switches the console to UTF-8 and reads its
 arguments as UTF-8, so Arabic works in Windows Terminal (the classic console
@@ -103,6 +103,17 @@ cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release -DNMZ_CUDA=ON   # needs the 
 ./build-cuda/neuromz show device
 ```
 
+The program itself links nothing of CUDA (the library's decision 224):
+`-DNMZ_CUDA=ON` also builds the CUDA module, `neuromz_cuda.dll` on Windows
+or `libneuromz_cuda.so` on Linux, next to the program, which loads it the
+first time it uses the GPU. The module is looked for next to the program,
+then where `cuda_module = PATH` in client.conf says (its file or its folder;
+or the variable `NMZ_CUDA_MODULE`). Without it the program computes on the
+CPU, and `show device` says what is missing and how to add it (`cuda   not
+usable: no CUDA module: … unzip the CUDA package next to the program or set
+cuda_module to its folder`); a module of another version is refused with
+both ABI numbers.
+
 ```
 Device: cuda [auto] NVIDIA GeForce GTX 1660 Ti, 6144 MiB: a usable GPU was found (--device cpu for the CPU)
   compute capability 7.5; memory 6144 MiB, 5122 MiB free
@@ -115,8 +126,8 @@ Devices:
   cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6144 MiB
 ```
 
-`--device auto` (the default) trains on the GPU when the build has CUDA and
-a usable GPU, otherwise on the CPU — `new` and `train` say which and why:
+`--device auto` (the default) trains on the GPU when the CUDA module and a
+usable GPU are there, otherwise on the CPU — `new` and `train` say which and why:
 
 ```
   device                   cuda            [auto]    NVIDIA GeForce GTX 1660 Ti, 6144 MiB: a usable GPU was found (--device cpu for the CPU)
@@ -125,9 +136,10 @@ a usable GPU, otherwise on the CPU — `new` and `train` say which and why:
 `--device cpu|cuda` chooses (`neuromz --device cpu train ...`, or when
 starting the shell); in the shell `set --device cuda` switches, `train ...
 --device cpu` uses another device for one run, and `show device` shows the
-GPU's memory. Without a GPU, a CUDA build behaves like the plain one
-(`device cpu [auto] no usable CUDA device (no NVIDIA driver is installed),
-using the CPU`); `--device cuda` then fails with that reason. Model files
+GPU's memory. Without a GPU, or without the module, the program computes on
+the CPU (`device cpu [auto] no usable CUDA device (no NVIDIA driver is
+installed: …), using the CPU`, or `no CUDA module, using the CPU`);
+`--device cuda` then fails with that reason. Model files
 are the same on both: train on the GPU, `trace` it on a laptop. After a GPU
 run, `train` reports the memory it took; out of GPU memory is an error that
 suggests a smaller `--batch`, never a crash.
@@ -265,13 +277,13 @@ Input 2   2 value(s) per sample
   target loss              0.001           [default] stop when the average 1/2*error^2 <= 0.001 (outputs within ~0.045 of their targets)
   shuffle                  on              [default] visit samples in a new random order every epoch
   seed                     42              [default] same seed => same initial weights and same shuffling, every run
-  device                   cpu             [auto]    this library was built without CUDA, using the CPU
+  device                   cpu             [auto]    no CUDA module, using the CPU
 Created a network with 17 parameters.
 Saved to xor.nmz
 
 $ ./build/neuromz -m xor.nmz train examples/xor.csv -o xor.nmz
 Training on examples/xor.csv: 4 samples, 2 input(s), 1 output(s)
-  device: cpu [auto] this library was built without CUDA, using the CPU
+  device: cpu [auto] no CUDA module, using the CPU
   sgd lr 0.5, momentum 0.9, batch 32, max epochs 5000, target loss 0.001, shuffle on
   (batch 32 > 4 samples: using the full dataset as one batch)
   (each epoch line: the whole training set re-evaluated after the epoch's updates; the live bar shows the last batch)
@@ -335,7 +347,7 @@ Created a network with 27562 parameters.
 
 $ ./build/neuromz -m cnn.nmz train mnist -o cnn.nmz
 Training on mnist: 60000 samples, 784 input(s), 10 output(s)
-  device: cpu [auto] this library was built without CUDA, using the CPU
+  device: cpu [auto] no CUDA module, using the CPU
   adam lr 0.001 (beta1 0.9, beta2 0.999, eps 1e-08), cosine schedule to 0, batch 32, max epochs 3, target loss 0, shuffle on
   (each epoch line: the whole training set re-evaluated after the epoch's updates; the live bar shows the last batch)
   epoch      1   loss 0.061828   (ppl   1.06)  train accuracy  98.1%   lr 0.001      15.1s
@@ -1705,7 +1717,7 @@ their SUMS are equal (run both in the same OUTDIR path).
 CI (GitHub Actions) builds and runs the smoke test with GCC and Clang on
 Linux (also under ASan + UBSan), MSVC on Windows and Apple Clang on macOS,
 against the pinned library commit, and builds with CUDA on Linux (no GPU
-there: the smoke test checks that the CUDA build falls back to the CPU).
+there: the smoke test checks that the program falls back to the CPU).
 The Linux and Windows jobs also build neuromz-server at its pinned commit and
 run the remote section against it. Testing is local (DESIGN C3); CI is kept for
 the badge. Benchmarks and dataset downloads are

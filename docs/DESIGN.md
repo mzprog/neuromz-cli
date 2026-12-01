@@ -609,3 +609,24 @@ C43. **Windows from the series, and a validation mask.** Local windows
     server's jobs hold and the limit for one job's (its S65). Tested: the
     smoke test's split file validates on its 30 marked windows, and the
     same run here and on the server gives the same validation loss.
+
+C44. **The guard never lets 6769 through; the CUDA module's place.**
+    - On the Windows GPU server the production server listens on
+      0.0.0.0:6769, so on that machine `127.0.0.1:6769` *is* production. The
+      guard (C40) let a profile or `--host` on this machine through whenever
+      its port was in `NMZ_TEST_PORTS`, so a script that put 6769 there by
+      mistake reached production. 6769 is the protocol's port, a real
+      server's; a test server always takes a random one (`--port 0`, an
+      ephemeral port, never 6769). `nmz_port_ok` now refuses 6769 whatever
+      `NMZ_TEST_PORTS` says. Tested in `tests/isolation_test.sh` (a profile
+      and a `--host` on 127.0.0.1:6769 with 6769 in `NMZ_TEST_PORTS`: both
+      refused, the program never ran); the guard was also checked under Git
+      Bash through `env` (the test's own file, `[::1]`, local mode: run; a
+      LAN server, an empty or unset variable, a file outside the folder or
+      climbing out with `..`, the same file named in another path form: all
+      refused).
+    - `cuda_module` in `client.conf` (above every profile, like
+      `cudnn_path`): where the CUDA module is when it is not next to the
+      program (the library's decision 224: the program links nothing of
+      CUDA and computes on the GPU only where the module is). Without it,
+      local `show device` says what is missing and how to add it.

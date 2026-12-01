@@ -189,6 +189,7 @@ int main(int argc, char **argv) {
             snprintf(st.remote.gpu_driver, sizeof st.remote.gpu_driver, "%s", want);
         }
         if (cli_conf_cudnn_path()[0]) nmz_cudnn_path_set(cli_conf_cudnn_path());
+        if (cli_conf_cuda_module()[0]) nmz_cuda_module_set(cli_conf_cuda_module()); /* before "cuda" is used */
     }
     { /* compressed uploads (C36): --no-compress, else client.conf's compress (yes/no) and compress_level (1..19) */
         const char *cz = cli_conf_compress(), *lv = cli_conf_compress_level();

@@ -12,6 +12,23 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### One program for the CPU and the GPU; the guard's 6769 — 2026-12-01
+
+- **The program links nothing of CUDA** (C44, the library's decision 224):
+  `-DNMZ_CUDA=ON` also builds the CUDA module (`neuromz_cuda.dll`,
+  `libneuromz_cuda.so`) next to the program, which loads it when it first
+  uses the GPU: from next to itself, or from client.conf's new
+  `cuda_module` (its file or its folder). Without it the program computes
+  on the CPU (`device: cpu [auto] no CUDA module, using the CPU`) and
+  `show device` says what is missing and how to add it. A module of
+  another version is refused with both ABI numbers.
+- **The isolation guard never lets port 6769 through** (C44): on the
+  Windows GPU server `127.0.0.1:6769` is production, and a script that put
+  6769 in `NMZ_TEST_PORTS` by mistake reached it. Tested by
+  `tests/isolation_test.sh`.
+- **Lazy windows train faster on the GPU** (the library's decision 225):
+  cut on the device, the same weights.
+
 ### CI on pre-release and main; the tests run on macOS — 2026-12-01
 
 - **The CI workflow runs only on pushes to `pre-release`, `main` (and

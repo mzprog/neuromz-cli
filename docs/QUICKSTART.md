@@ -35,8 +35,8 @@ neuromz-cli 2.0.0-dev (build 0a5828b 2026-12-01; library 2.0.0-dev, build 5788ea
 ```
 
 Options you do not need for this guide: `-DNMZ_OPENMP=ON` (several CPU
-threads, the same results), `-DNMZ_CUDA=ON` (an NVIDIA GPU; needs the CUDA
-Toolkit). The [README](../README.md#build) lists the other build targets
+threads, the same results), `-DNMZ_CUDA=ON` (an NVIDIA GPU: builds the CUDA
+module next to the program; needs the CUDA Toolkit). The [README](../README.md#build) lists the other build targets
 (the smoke test, the datasets, the benchmarks).
 
 ### Windows
@@ -111,7 +111,7 @@ Input 4   4 value(s) per sample
   target loss              0.07            [default] stop when the average cross-entropy <= 0.07 (~93% probability on the right class); lower mostly memorises the data
   shuffle                  on              [default] visit samples in a new random order every epoch
   seed                     42              [default] same seed => same initial weights and same shuffling, every run
-  device                   cpu             [auto]    this library was built without CUDA, using the CPU
+  device                   cpu             [auto]    no CUDA module, using the CPU
 Created a network with 67 parameters.
 Saved to iris.nmz
 ```
@@ -126,7 +126,7 @@ Every value can be set: `neuromz help new`.
 ```
 $ ./build/neuromz -m iris.nmz train examples/iris_train.csv -o iris.nmz
 Training on examples/iris_train.csv: 120 samples, 4 input(s), 3 output(s)
-  device: cpu [auto] this library was built without CUDA, using the CPU
+  device: cpu [auto] no CUDA module, using the CPU
   sgd lr 0.02, momentum 0.9, batch 32, max epochs 5000, target loss 0.07, shuffle on
   (each epoch line: the whole training set re-evaluated after the epoch's updates; the live bar shows the last batch)
   epoch      1   loss 1.5431     (ppl   4.68)  train accuracy  33.3%   lr 0.02        0.0s

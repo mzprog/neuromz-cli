@@ -76,9 +76,9 @@ function(nmz_cli_shallow ref out)
 endfunction()
 
 # ------------------------------------------------------------- the library
-# The library compiles its CUDA backend itself (NMZ_CUDA, NMZ_CUDA_ARCHITECTURES
-# reach it as cache variables); CUDA must be enabled in the top directory,
-# because the program links the CUDA runtime through the library.
+# The library builds its CUDA module itself (NMZ_CUDA, NMZ_CUDA_ARCHITECTURES
+# reach it as cache variables; the library's decision 224): the program links
+# nothing of CUDA and loads the module at run time from next to itself.
 if(NMZ_CUDA AND NOT NMZ_USE_INSTALLED)
   enable_language(CUDA)
 endif()
@@ -122,6 +122,9 @@ add_executable(neuromz_cli
 set_target_properties(neuromz_cli PROPERTIES OUTPUT_NAME neuromz C_STANDARD 11 C_STANDARD_REQUIRED ON
                                              C_EXTENSIONS OFF)
 target_link_libraries(neuromz_cli PRIVATE neuromz::neuromz nmzp::nmzp cli_flags)
+if(TARGET neuromz_cuda) # the CUDA module, next to the program (the library's decision 224)
+  add_dependencies(neuromz_cli neuromz_cuda)
+endif()
 # The build id (cli_build_id): the source's git short SHA and the build date, written at every build into a
 # generated header (rewritten only when it changes); "unknown" without git.
 find_package(Git QUIET)

@@ -24,6 +24,9 @@ static char g_conf_compress[8], g_conf_compress_level[8];
 const char *cli_conf_compress(void) { return g_conf_compress; }
 const char *cli_conf_compress_level(void) { return g_conf_compress_level; }
 const char *cli_conf_cudnn_path(void) { return g_conf_cudnn_path; }
+/* client.conf's cuda_module (above every profile): where the CUDA module is (the library's decision 224) */
+static char g_conf_cuda_module[1024];
+const char *cli_conf_cuda_module(void) { return g_conf_cuda_module; }
 
 static void config_path(char *out, size_t n) {
     /* UTF-8 (on Windows getenv gives the ANSI code page's bytes: a folder named in Arabic was not found) */
@@ -104,6 +107,7 @@ static int read_profile(const char *want, cli_remote *r, int *is_local, int top_
                 if (!section[0] && !strcmp(k, "cpu_kernels")) snprintf(g_conf_kernels, sizeof g_conf_kernels, "%s", v);
                 if (!section[0] && !strcmp(k, "gpu_driver")) snprintf(g_conf_gpu_driver, sizeof g_conf_gpu_driver, "%s", v);
                 if (!section[0] && !strcmp(k, "cudnn_path")) snprintf(g_conf_cudnn_path, sizeof g_conf_cudnn_path, "%s", v);
+                if (!section[0] && !strcmp(k, "cuda_module")) snprintf(g_conf_cuda_module, sizeof g_conf_cuda_module, "%s", v);
                 if (!section[0] && !strcmp(k, "compress")) snprintf(g_conf_compress, sizeof g_conf_compress, "%s", v);
                 if (!section[0] && !strcmp(k, "compress_level")) snprintf(g_conf_compress_level, sizeof g_conf_compress_level, "%s", v);
                 continue;

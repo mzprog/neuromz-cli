@@ -126,6 +126,7 @@ const char *cli_conf_gpu_driver(void); /* client.conf's gpu_driver, "" = not set
 const char *cli_conf_compress(void);       /* client.conf's compress, "" = not set (C36) */
 const char *cli_conf_compress_level(void); /* client.conf's compress_level, "" = not set (C36) */
 const char *cli_conf_cudnn_path(void); /* client.conf's cudnn_path, "" = not set */
+const char *cli_conf_cuda_module(void); /* client.conf's cuda_module, "" = not set */
 void cli_print_outputs(const float *y, int n_out, int n_cls, const char *const *cls, int ce);
 int cli_read_rows(const char *path, int n_in, float **out, int *n_rows);
 void cli_stderr_line(const char *line);

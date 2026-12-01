@@ -844,6 +844,7 @@ Windows machine (a GTX 1660 Ti, a CUDA build: `-DNMZ_CUDA=ON`).
 | `[compute] max_vram_mb` | 0 | the GPU memory all jobs together may hold (0 = what was free when the GPU started). A job that runs out of memory beside others waits and runs again alone; out of memory alone, it fails with `out_of_memory` and a message suggesting a smaller batch |
 | `[compute] gpu_driver` | `native` | the GPU code of requests that name none: `native`, or `cudnn` (NVIDIA's cuDNN 9 for the convolutions, 2–4× faster on large ones, where it is installed). A request chooses with `neuromz --gpu-driver cudnn …` |
 | `[compute] cudnn_path` | `""` | cuDNN's directory, if it is not on the search path |
+| `[compute] cuda_module` | `""` | the CUDA module (`neuromz_cuda.dll`, `libneuromz_cuda.so`: its file or its folder) when it is not next to the server; without it the server computes on the CPU and `show device` says what is missing |
 | `[compute] gpu_idle_release_minutes` | 5 | after this many minutes without a GPU job or request, the server gives back everything it holds on the card (CUDA context, streams, cuBLAS handles, buffers, cached models' GPU copies); the next GPU job starts them again (a second or so). 0 = never |
 | `[compute] max_keep_alive_minutes` | 240 | the longest keep-alive a request may ask (users and projects may lower it) |
 | `[jobs] gpu_minutes_per_day` | 0 | GPU time per user and per project per day (UTC); over it, `auto` runs on the CPU and `cuda` waits. 0 = no budget |

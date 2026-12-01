@@ -30,8 +30,8 @@ cmake --build build --target test                   # the smoke test (optional)
 
 Options: `NMZ_OPENMP` (threads for the CPU kernels, on by default when the
 compiler has OpenMP; Clang needs `libomp-dev`; `-DNMZ_OPENMP=OFF` for one
-thread), `-DNMZ_CUDA=ON` (the GPU backend; needs the CUDA
-Toolkit). A laptop that only drives a remote GPU server needs neither: the
+thread), `-DNMZ_CUDA=ON` (the GPU: the CUDA module, built
+next to the program, which loads it at run time; needs the CUDA Toolkit). A laptop that only drives a remote GPU server needs neither: the
 remote mode is in every build. To build from local checkouts instead of the
 pinned commits (repositories side by side):
 
@@ -456,7 +456,9 @@ on a GTX 1660 Ti), a little slower on tiny ones (a batch of 1, small planes:
 same with either (library decision 210 has the measured guide). cuDNN is
 loaded only when asked: `cudnn_path = DIR` in client.conf (or
 `NMZ_CUDNN_PATH`) names its directory if it is not on the search path;
-without it `cudnn` runs the native code. `show device` says which driver
+without it `cudnn` runs the native code. `cuda_module = PATH` in
+client.conf names the CUDA module (its file or its folder) when it is not
+next to the program. `show device` says which driver
 runs and whether cuDNN is there. Remotely `--gpu-driver` is sent with every
 command that computes (a server with the capability `gpu-driver`), and
 `show device` gives the server's default.
@@ -752,7 +754,7 @@ Example (local):
 ```text
 $ neuromz -m iris.nmz train iris_shuffled.csv --epochs 300 --val 0.2 --patience 5 --quiet
 Training on iris_shuffled.csv: 150 samples, 4 input(s), 3 output(s)
-  device: cpu [auto] this library was built without CUDA, using the CPU
+  device: cpu [auto] no CUDA module, using the CPU
   sgd lr 0.02, momentum 0.9, batch 32, max epochs 300, target loss 0.07, shuffle on, validation 20%, patience 5
 Early stop after 29 epoch(s) (no better validation loss since epoch 24): kept the weights of epoch 24, loss 0.0932444, accuracy  95.8% on the training set (re-evaluated with the kept weights), 0.0s
   validation (last 20% of the data): loss 0.0837799, perplexity 1.087, accuracy 96.7%
