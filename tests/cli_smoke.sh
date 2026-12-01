@@ -153,7 +153,7 @@ check 0 "\[yours\]   at most 7 passes" "$B" new 2 4 1 --epochs 7
 # --- studies (DESIGN C12-C17): binary data, several files, columns,
 # windows, batch predict, per-row tests, importance, --json, the shell
 for k in 1 2 3; do
-    awk -v s=$k 'BEGIN { srand(s); print "a,b,y"; for (i = 0; i < 60; i++) { a = rand(); b = rand();
+    awk -v s=$k 'function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647 } BEGIN { seed = s + 7; print "a,b,y"; for (i = 0; i < 60; i++) { a = rnd(); b = rnd();
         printf "%.4f,%.4f,%.4f\n", a, b, 0.5 * a - 0.3 * b } }' >"$T/m$k.csv"
 done
 printf '%s/m1.csv\n# a comment\n%s/m2.csv\n' "$T" "$T" >"$T/months.txt"
@@ -204,7 +204,7 @@ check 1 "group 'none' has no inputs" "$B" -m "$T/st.nmz" show importance --data 
 check 0 '"seeds": \[7, 8\]' "$B" --json -m "$T/st.nmz" show importance --data "$T/m1.csv" --groups @"$T/groups.txt" --repeats 2 --seed 7
 # the verdicts say what holds (C31): a model of y = x, judged on rows where y = -x, does better with x
 # shuffled in every repeat, so its whole interval is below 0 (it was called "no measurable effect")
-awk 'BEGIN { srand(9); print "x,y"; for (i = 0; i < 200; i++) { x = 2 * rand() - 1; printf "%.4f,%.4f\n", x, x } }' >"$T/lin.csv"
+awk 'function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647 } BEGIN { seed = 9 + 7; print "x,y"; for (i = 0; i < 200; i++) { x = 2 * rnd() - 1; printf "%.4f,%.4f\n", x, x } }' >"$T/lin.csv"
 awk -F, 'NR == 1 { print; next } { printf "%s,%.4f\n", $1, -$2 }' "$T/lin.csv" >"$T/inv.csv"
 check 0 "Saved" "$B" new 1 1 --loss mse --seed 2 -o "$T/lin.nmz"
 check 0 "Saved" "$B" -m "$T/lin.nmz" train "$T/lin.csv" --epochs 100 -o "$T/lin.nmz"
@@ -231,11 +231,13 @@ check 1 "is for jobs on a neuromz-server" "$B" -m "$T/st.nmz" train "$T/m1.csv" 
 check 1 "is a command of a neuromz-server" "$B" batch list
 check 0 "usage: jobs list" "$B" help jobs
 check 0 "usage: batch create" "$B" help batch
-# noise: the validation loss is best early; "Early stop" only when patience ends the run (C24)
-awk 'BEGIN { srand(9); print "a,b,y"; for (i = 0; i < 80; i++) printf "%.4f,%.4f,%.4f\n", rand(), rand(), rand() }' >"$T/noise.csv"
-check 0 "Finished 8 epoch(s) (the epoch limit): kept the weights of epoch 2" "$B" -m "$T/st.nmz" train "$T/noise.csv" \
+# noise: the validation loss is best early; "Early stop" only when patience ends the run (C24). The epochs
+# themselves are not pinned: they move with the platform's rounding. rnd() is a Park-Miller generator, exact in
+# every awk, so the data are the same everywhere (BSD awk's rand() is not GNU awk's or mawk's)
+awk 'function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647 } BEGIN { seed = 9 + 7; print "a,b,y"; for (i = 0; i < 80; i++) printf "%.4f,%.4f,%.4f\n", rnd(), rnd(), rnd() }' >"$T/noise.csv"
+check 0 "Finished 8 epoch(s) (the epoch limit): kept the weights of epoch [1-7] (best validation loss)" "$B" -m "$T/st.nmz" train "$T/noise.csv" \
     --epochs 8 --patience 20 --val 0.3 --lr 1 --target-loss 0
-check 0 "Early stop after 3 epoch(s) (no better validation loss since epoch 1)" "$B" -m "$T/st.nmz" train "$T/noise.csv" \
+check 0 "Early stop after [0-9]* epoch(s) (no better validation loss since epoch [0-9]*)" "$B" -m "$T/st.nmz" train "$T/noise.csv" \
     --epochs 30 --patience 2 --val 0.3 --lr 2 --target-loss 0
 check 0 '"command": "train", "ok": true' "$B" --json -m "$T/st.nmz" train "$T/m1.csv" --epochs 1
 check 0 '"history": \[{"epoch": 1' "$B" --json -m "$T/st.nmz" train "$T/m1.csv" --epochs 1
@@ -253,8 +255,8 @@ check 0 "fitted on 60 rows only" "$B" -m "$T/nz2.nmz" train "$T/m1.csv" --epochs
 check 0 "Saved" "$B" new 2 4 1 --normalize minmax -o "$T/nz3.nmz"
 check 0 "Training on" "$B" -m "$T/nz3.nmz" train "$T/m1.csv" --normalize-groups feature --epochs 1
 # windows cut from a series, and numbers in sequence for a recurrent net
-awk 'BEGIN { srand(7); p = 100; print "sym,open,close,next"; for (i = 0; i < 120; i++) { s = i < 60 ? "A" : "B";
-    o = p; p = p + rand() - 0.5; printf "%s,%.4f,%.4f,%.4f\n", s, o, p, p + 0.1 } }' >"$T/ser.csv"
+awk 'function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647 } BEGIN { seed = 7 + 7; p = 100; print "sym,open,close,next"; for (i = 0; i < 120; i++) { s = i < 60 ? "A" : "B";
+    o = p; p = p + rnd() - 0.5; printf "%s,%.4f,%.4f,%.4f\n", s, o, p, p + 0.1 } }' >"$T/ser.csv"
 check 0 "Saved" "$B" new 6x2 lstm:6 last 1 -o "$T/w.nmz"
 check 0 "windows of 6 rows x 2 features" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6 --stride 2 --inputs open,close \
     --targets next --series sym --window-scale last --scale-ref close --scale-targets same --epochs 2
@@ -262,8 +264,8 @@ check 0 "Tested on" "$B" -m "$T/w.nmz" test "$T/ser.csv" --window 6 --inputs ope
     --window-scale last --scale-ref close --scale-targets same
 check 1 "--window needs the columns" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6
 # one bar file, both splits: --window-rows marks the training windows, --val-window-rows the validation ones (C43)
-awk 'BEGIN { srand(9); p = 100; print "open,close,next,tr,va"; for (i = 0; i < 120; i++) { o = p; p = p + rand() - 0.5;
-    printf "%.4f,%.4f,%.4f,%d,%d\n", o, p, p + 0.1, i < 80, i >= 90 } }' >"$T/split.csv"
+awk 'function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647 } BEGIN { seed = 9 + 7; p = 100; print "open,close,next,tr,va"; for (i = 0; i < 120; i++) { o = p; p = p + rnd() - 0.5;
+    printf "%.4f,%.4f,%.4f,%d,%d\n", o, p, p + 0.1, (i < 80), (i >= 90) } }' >"$T/split.csv"
 check 0 "Validating on $T/split.csv: 30 samples" "$B" -m "$T/w.nmz" train "$T/split.csv" --window 6 --inputs open,close \
     --targets next --window-rows tr --val-file "$T/split.csv" --val-window-rows va --epochs 1
 check 1 "give it with --val-file" "$B" -m "$T/w.nmz" train "$T/split.csv" --window 6 --inputs open,close --targets next \
@@ -279,8 +281,8 @@ check 0 "head 1" sh -c "\"$B\" new 2 6 3 --loss 'mse:0,bce:1,huber:2' -o '$T/h.n
 check 0 "Saved" "$B" new 1x8x4 conv:2:3:relu:pad=same pool:2x1 bn res\(conv:2:3:pad=same\) avgpool:2x2 2 -o "$T/cv.nmz"
 
 # --- image layers on a tiny generated dataset (1x4x4 images, 2 classes)
-awk 'BEGIN { srand(7); for (i = 0; i < 40; i++) { c = i % 2; s = "";
-    for (p = 0; p < 16; p++) { x = int(rand() * 60); if ((c == 0 && p % 4 == 1) || (c == 1 && int(p / 4) == 2)) x += 180;
+awk 'function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647 } BEGIN { seed = 7 + 7; for (i = 0; i < 40; i++) { c = i % 2; s = "";
+    for (p = 0; p < 16; p++) { x = int(rnd() * 60); if ((c == 0 && p % 4 == 1) || (c == 1 && int(p / 4) == 2)) x += 180;
         s = s x ","; } print s (c ? "bar" : "stripe"); } }' >"$T/img.csv"
 check 0 "conv 1x4x4->2x4x4" "$B" new 1x4x4 conv:2:3:relu:pad=same pool:2 dropout:0.2 2:softmax --normalize minmax \
     --optimizer adam --schedule cosine --seed 5 -o "$T/img.nmz"

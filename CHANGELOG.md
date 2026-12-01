@@ -12,6 +12,21 @@ Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
 were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
 NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 
+### CI on pre-release and main; the tests run on macOS — 2026-12-01
+
+- **The CI workflow runs only on pushes to `pre-release`, `main` (and
+  `master`), on tags and by hand**, never on the dev branches: the local
+  checks (`linux-check`) are the gate. A failed job ends with a step that
+  writes the failing output as annotations, readable without a sign-in.
+- **The smoke test's data are the same under every awk**: its random
+  numbers come from a small Park–Miller generator instead of `rand()`
+  (BSD awk's `rand()` differs from GNU awk's and mawk's), comparisons in a
+  `printf` list are in parentheses (BSD awk took `>=` for a redirection),
+  and the early-stopping checks no longer pin the epoch numbers, which move
+  with the platform's rounding. `tests/isolate.sh` keeps its `case` out of
+  `$( )`, which macOS's bash 3.2 misreads.
+- The README shows the CI badge of `main`.
+
 ### The Windows check of the model cache and the layout — 2026-12-01
 
 - **The shell skips a UTF-8 BOM at the start of its input**: Windows
