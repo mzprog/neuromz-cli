@@ -722,7 +722,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
            s.best > 0 && s.best < s.epochs ? " (re-evaluated with the kept weights)" : "", cli_now() - s.t0,
            cli_remote_where(st));
     if (!isnan(s.vloss)) printf("  validation: loss %.6g\n", s.vloss);
-    if (s.peak > 0) printf("  GPU memory: %.*f MiB at most (on the server)\n", s.peak < 10 ? 1 : 0, s.peak);
+    if (s.peak > 0) printf("  GPU memory: %.*f MiB at most for this job's tensors (on the server)\n", s.peak < 10 ? 1 : 0, s.peak);
     if (s.out[0] && strcmp(s.out, st->remote.model)) {
         printf("  (save=client: the trained model is %s; the stored %s is unchanged. `save FILE` keeps it)\n", s.out,
                st->remote.model);
@@ -1001,14 +1001,22 @@ static int show_device_remote(cli_state *st) {
             int rel = 0;
             double idle = 0, left = 0, keep = 0, total = 0;
             long long inuse = 0, mins = 0;
+            const char *why = h ? nmzp_get_str(h, "release_reason") : NULL;
+            double ago = -1;
             if (h && h->type == NMZP_MAP) {
                 nmzp_get_bool(h, "released", &rel);
                 nmzp_get_int(h, "in_use", &inuse);
                 nmzp_get_int(h, "idle_release_minutes", &mins);
                 nmzp_get_num(h, "released_mb_total", &total);
-                if (rel)
-                    printf("         holding: nothing (released after %lld idle minutes; the next GPU job starts it again)\n",
-                           mins);
+                char when[48] = "";
+                if (nmzp_get_num(h, "released_s", &ago) && ago >= 0) snprintf(when, sizeof when, ", %.0f s ago", ago);
+                if (rel && why && !strcmp(why, "request")) /* the reason the server gives (S64) */
+                    printf("         holding: nothing (released by `release`%s; the next GPU job starts it again)\n", when);
+                else if (rel && why)
+                    printf("         holding: nothing (released after %lld idle minutes%s; the next GPU job starts it again)\n",
+                           mins, when);
+                else if (rel) /* an older server does not say why */
+                    printf("         holding: nothing (released; the next GPU job starts it again)\n");
                 else if (inuse)
                     printf("         holding: in use by %lld job(s) or request(s)\n", inuse);
                 else if (nmzp_get_num(h, "idle_s", &idle)) {

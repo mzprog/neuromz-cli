@@ -45,6 +45,9 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
   trace's printing use the model's structure and the values each view
   prints (GPT-2 small: 1.1 MiB instead of 476 MiB); `show gates` and
   `show attention` ask you to `save` first. Only `save` downloads.
+- `show device` says why a server's GPU was released (`release`, or its
+  idle minutes) and when; a job's "GPU memory at most" is that job's own
+  (the server's S63, S64).
 - **Wording**: a detached job "has succeeded" or "was cancelled" (not "is
   succeeded"); one of something is singular ("1 sample", "1 row",
   "1 number", "1 epoch", "1 group").
