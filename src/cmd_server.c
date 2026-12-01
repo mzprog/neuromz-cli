@@ -568,12 +568,14 @@ static int job_op(cli_state *st, const char *op, const char *id, const char *ver
         const char *type = str_or(rp.v, "type", "train");
         nmzp_get_num(res, "loss", &loss);
         if (!strcmp(type, "train"))
-            printf("           result: %lld epochs, loss %g\n", int_or(res, "epochs", 0), loss);
+            printf("           result: %lld epoch%s, loss %g\n", int_or(res, "epochs", 0), CLI_S(int_or(res, "epochs", 0)), loss);
         else if (!strcmp(type, "predict"))
-            printf("           result: %lld rows (`jobs output %s --out FILE` fetches them)\n", int_or(res, "rows", 0), id);
+            printf("           result: %lld row%s (`jobs output %s --out FILE` fetches %s)\n", int_or(res, "rows", 0),
+                   CLI_S(int_or(res, "rows", 0)), id, int_or(res, "rows", 0) == 1 ? "it" : "them");
         else
-            printf("           result: %lld groups (`jobs wait %s` prints the ranking)\n",
-                   (long long)(nmzp_get(res, "groups") ? nmzp_get(res, "groups")->n : 0), id);
+            printf("           result: %lld group%s (`jobs wait %s` prints the ranking)\n",
+                   (long long)(nmzp_get(res, "groups") ? nmzp_get(res, "groups")->n : 0),
+                   CLI_S(nmzp_get(res, "groups") ? nmzp_get(res, "groups")->n : 0), id);
         if (nmzp_get_num(rp.v, "setup_s", &su)) printf("           setup (model and data): %.2fs\n", su);
     } else if (!strcmp(op, "jobs.status")) {
         double su = 0;

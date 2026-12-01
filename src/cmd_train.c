@@ -224,7 +224,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
     d.seq_len = o.seq_len;
     for (k = 0; k < n_files; k++) {
         if (cli_load_data_ex(st, files[k], 0, &d, &parts[k])) goto out;
-        cli_timing("%s: read and parsed (%d samples)", files[k], parts[k]->n_samples);
+        cli_timing("%s: read and parsed (%d sample%s)", files[k], parts[k]->n_samples, CLI_S(parts[k]->n_samples));
         total += parts[k]->n_samples;
     }
     if (val_file) {
@@ -289,7 +289,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
         printf("  (--shuffle-files with one file: nothing to shuffle)\n");
     }
     if (vds)
-        printf("Validating on %s: %d samples (all of %s is used for training)\n", val_file, vds->n_samples,
+        printf("Validating on %s: %d sample%s (all of %s is used for training)\n", val_file, vds->n_samples, CLI_S(vds->n_samples),
                n_files == 1 ? spec : "the files");
     {
         char value[16], why[320];
@@ -446,7 +446,7 @@ int cmd_test(cli_state *st, int argc, char **argv) {
         nmz_dataset_free(ds);
         return lib_fail("test");
     }
-    printf("Tested on %s: %d samples (%.1fs)\n  loss %.6g   ", spec, ds->n_samples, cli_now() - t0, loss);
+    printf("Tested on %s: %d sample%s (%.1fs)\n  loss %.6g   ", spec, ds->n_samples, CLI_S(ds->n_samples), cli_now() - t0, loss);
     if (nmz_net_loss_kind(st->net) == NMZ_LOSS_CROSS_ENTROPY && ds->time_steps)
         printf("perplexity %.3f (per character)   ", exp(loss));
     print_acc(acc);
@@ -522,7 +522,7 @@ int cmd_test(cli_state *st, int argc, char **argv) {
             goto out;
         }
         if (cli_write_predictions(st, out_path, ds, y, 1, 1)) goto out;
-        if (strcmp(out_path, "-")) printf("  per-row predictions and targets: %s (%d rows)\n", out_path, ds->n_samples);
+        if (strcmp(out_path, "-")) printf("  per-row predictions and targets: %s (%d row%s)\n", out_path, ds->n_samples, CLI_S(ds->n_samples));
         cli_json_str("out", out_path);
     }
     rc = 0;
@@ -574,7 +574,7 @@ int predict_file(cli_state *st, int argc, char **argv) {
     if (cli_write_predictions(st, out_path ? out_path : "-", ds, y, header, 0)) goto out; /* targets: test --out */
     if (out_path) {
         double dt = cli_now() - t0;
-        printf("Predicted %d rows of %s into %s (%.2fs, %.0f rows/s)\n", ds->n_samples, data, out_path, dt,
+        printf("Predicted %d row%s of %s into %s (%.2fs, %.0f rows/s)\n", ds->n_samples, CLI_S(ds->n_samples), data, out_path, dt,
                dt > 0 ? ds->n_samples / dt : 0.0);
     }
     cli_json_int("rows", ds->n_samples);

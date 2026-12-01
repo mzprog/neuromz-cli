@@ -105,6 +105,11 @@ check 0 "no network" "$B" clear
 check 0 "\[default\]" "$B" new 2 4 1 -o "$T/xor.nmz"
 check 0 "Converged" "$B" -m "$T/xor.nmz" train examples/xor.csv -o "$T/xor.nmz"
 check 0 "examples/xor.csv: read and parsed (4 samples)" env NEUROMZ_TIMING=1 "$B" -m "$T/xor.nmz" train examples/xor.csv --epochs 1
+# one of something is not "1 samples" (plurals everywhere)
+printf '1,0,1\n' >"$T/one.csv"
+check 0 "Tested on $T/one.csv: 1 sample (" "$B" -m "$T/xor.nmz" test "$T/one.csv"
+check 0 "Predicted 1 row of" "$B" -m "$T/xor.nmz" predict --data "$T/one.csv" --out "$T/one-out.csv"
+check 1 "1 number, the model takes 2" sh -c "printf '5\n' | '$B' -m '$T/xor.nmz' predict --rows -"
 check_not 0 "timing:" "$B" -m "$T/xor.nmz" train examples/xor.csv --epochs 1
 check 0 "output" "$B" -m "$T/xor.nmz" predict 1 0
 check 0 "accuracy 100.0%" "$B" -m "$T/xor.nmz" test examples/xor.csv

@@ -315,7 +315,7 @@ int cli_read_rows(const char *path, int n_in, float **out, int *n_rows) {
         while (*p) {
             double v = strtod(p, &end);
             if (end == p || k == n_in) {
-                fprintf(stderr, "error: %s:%d: expected %d numbers on a line (the model's inputs)%s\n", path, lineno, n_in,
+                fprintf(stderr, "error: %s:%d: expected %d number%s on a line (the model's inputs)%s\n", path, lineno, n_in, CLI_S(n_in),
                         end == p ? ", found something else" : ", found more");
                 free(line);
                 free(x);
@@ -328,7 +328,7 @@ int cli_read_rows(const char *path, int n_in, float **out, int *n_rows) {
         }
         free(line);
         if (k != n_in) {
-            fprintf(stderr, "error: %s:%d: %d numbers, the model takes %d\n", path, lineno, k, n_in);
+            fprintf(stderr, "error: %s:%d: %d number%s, the model takes %d\n", path, lineno, k, CLI_S(k), n_in);
             free(x);
             if (f != stdin) fclose(f);
             return 1;
@@ -632,4 +632,14 @@ void cli_timing(const char *fmt, ...) {
         cli_stderr_line(line); /* past --json's capture */
     }
     g_t_last = now;
+}
+
+/* a job's state as a phrase: "is queued", "is held", "is preparing", "is running", "has succeeded", "has failed",
+ * "was cancelled", "was interrupted" (not "is succeeded") */
+const char *cli_job_state_phrase(const char *state) {
+    static char out[64];
+    if (!strcmp(state, "succeeded") || !strcmp(state, "failed")) snprintf(out, sizeof out, "has %s", state);
+    else if (!strcmp(state, "cancelled") || !strcmp(state, "interrupted")) snprintf(out, sizeof out, "was %s", state);
+    else snprintf(out, sizeof out, "is %s", state);
+    return out;
 }

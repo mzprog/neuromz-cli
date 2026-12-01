@@ -51,10 +51,10 @@ int r_test(cli_state *st, int argc, char **argv) {
         nmzp_get_int(res, "rows", &rows);
         nmzp_get_num(res, "loss", &loss);
         nmzp_get_num(res, "accuracy", &acc);
-        printf("Tested on %s: %lld samples (on %s, a predict job)\n  loss %.6g   ", spec, rows, cli_remote_where(st), loss);
+        printf("Tested on %s: %lld sample%s (on %s, a predict job)\n  loss %.6g   ", spec, rows, CLI_S(rows), cli_remote_where(st), loss);
         cli_print_acc(acc);
         printf("\n");
-        if (strcmp(out_path, "-")) printf("  per-row predictions and targets: %s (%lld rows)\n", out_path, rows);
+        if (strcmp(out_path, "-")) printf("  per-row predictions and targets: %s (%lld row%s)\n", out_path, rows, CLI_S(rows));
         cli_json_int("samples", rows);
         cli_json_num("loss", loss);
         cli_json_num("accuracy", acc);
@@ -84,7 +84,7 @@ int r_test(cli_state *st, int argc, char **argv) {
         nmzp_get_int(rp.v, "samples", &n);
         nmzp_get_num(rp.v, "loss", &loss);
         nmzp_get_num(rp.v, "accuracy", &acc);
-        printf("Tested on %s: %lld samples (on %s, device %s)\n  loss %.6g   ", spec, n, cli_remote_where(st),
+        printf("Tested on %s: %lld sample%s (on %s, device %s)\n  loss %.6g   ", spec, n, CLI_S(n), cli_remote_where(st),
                dev ? dev : "?", loss);
         cli_json_int("samples", n);
         cli_json_num("loss", loss);
@@ -256,7 +256,7 @@ int r_predict(cli_state *st, int argc, char **argv) {
                 double dt = cli_now() - t0;
                 nmzp_get_int(res, "rows", &rows);
                 if (out_path)
-                    printf("Predicted %lld rows of %s into %s (%.2fs, %.0f rows/s, on %s)\n", rows, data, out_path, dt,
+                    printf("Predicted %lld row%s of %s into %s (%.2fs, %.0f rows/s, on %s)\n", rows, CLI_S(rows), data, out_path, dt,
                            dt > 0 ? (double)rows / dt : 0.0, cli_remote_where(st));
                 cli_json_int("rows", rows);
                 cli_json_str("out", out_path ? out_path : "-");

@@ -472,7 +472,7 @@ static int print_detached(cli_state *st, const char *jid, const char *what, int 
             snprintf(why, sizeof why, " (%s)", nmzp_get_str(rp.v, "waiting"));
     }
     reply_free(&rp);
-    printf("Job %s (%s) is %s on %s%s%s%s; detached: `jobs wait %s` follows it to the end%s\n", jid, what, state,
+    printf("Job %s (%s) %s on %s%s%s%s; detached: `jobs wait %s` follows it to the end%s\n", jid, what, cli_job_state_phrase(state),
            cli_remote_where(st), st->remote.queue_batch[0] ? ", in batch " : "", st->remote.queue_batch, why, jid,
            has_output ? ", `jobs output ID --out FILE` then fetches its rows" : "");
     cli_json_str("job", jid);
@@ -1210,7 +1210,7 @@ int remote_jobs_wait(cli_state *st, int n, char **ids) {
             long long rows = 0;
             double loss = NAN, acc = NAN;
             nmzp_get_int(res, "rows", &rows);
-            printf("%lld rows predicted; `jobs output %s --out FILE.csv` fetches them", rows, ids[k]);
+            printf("%lld row%s predicted; `jobs output %s --out FILE.csv` fetches %s", rows, CLI_S(rows), ids[k], rows == 1 ? "it" : "them");
             if (nmzp_get_num(res, "loss", &loss)) {
                 nmzp_get_num(res, "accuracy", &acc);
                 printf("\n  loss %.6g   ", loss);

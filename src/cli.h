@@ -164,6 +164,8 @@ int cli_command_line(const char *cmd, char *out, size_t n);
 int cli_env_utf8(const char *name, char *out, size_t n);
 /* Windows: UTF-8 console output and UTF-8 argv; elsewhere nothing */
 void cli_console_init(int *argc, char ***argv);
+const char *cli_job_state_phrase(const char *state); /* "is running", "has succeeded", "was cancelled" */
+#define CLI_S(n) ((n) == 1 ? "" : "s") /* a plural's ending: "%d row%s", n, CLI_S(n) */
 FILE *cli_fopen(const char *path, const char *mode); /* UTF-8 file names everywhere */
 FILE *cli_fopen_private(const char *path, const char *mode); /* the user's only: 0600 (C41) */
 int cli_open_to_others(const char *path, unsigned *mode);    /* group/other permission bits (C41) */
