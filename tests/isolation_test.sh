@@ -66,6 +66,12 @@ conf '[srv]\nhost = 127.0.0.1:\n'
 refuse "not this test's own" "an empty port (a server that never wrote it) is refused" "$B" --profile srv show device
 conf '[srv]\nhost = 127.0.0.1:6769\n'
 refuse "not this test's own" "this machine on a port that is not the test's is refused" "$B" --profile srv show device
+# 6769 even when NMZ_TEST_PORTS names it by mistake: on the Windows GPU server 127.0.0.1:6769 is production
+refuse "not this test's own" "127.0.0.1:6769 is refused even in NMZ_TEST_PORTS" \
+    env NMZ_TEST_PORTS="41234 6769" "$B" --profile srv show device
+conf ''
+refuse "--host" "--host 127.0.0.1:6769 is refused even in NMZ_TEST_PORTS" \
+    env NMZ_TEST_PORTS="41234 6769" "$B" --host 127.0.0.1:6769 show device
 conf '[a]\nhost = 127.0.0.1:41234\n[b]\nhost = example.org:41234\n'
 refuse "example.org" "one bad profile among good ones is refused" "$B" --profile a show device
 conf '[srv]\nhost = 127.0.0.1:41234\ntoken = t\n[ip6]\nhost = [::1]:41234\n[loc]\nhost = localhost\nport = 41234\n'
