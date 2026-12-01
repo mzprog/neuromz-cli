@@ -51,7 +51,10 @@ and runs training jobs; the program sends the same commands to it over the
 NeuroMZ protocol (TCP, default port 6769). Profiles live in
 `~/.config/neuromz/client.conf` (`$XDG_CONFIG_HOME/neuromz/` when that is
 set; Windows: `%APPDATA%\NeuroMZ\client.conf`), or the file named by
-`NEUROMZ_CLIENT_CONFIG`:
+`NEUROMZ_CLIENT_CONFIG`. It holds tokens, so keep it yours (`chmod 600`):
+the program warns on standard error when other users can read it, and
+writes the files it keeps beside it (`client.state`, `client.hashes`)
+readable by you alone (C41):
 
 ```ini
 default = gpu              ; profile used when no --profile is given (without it: local mode)
