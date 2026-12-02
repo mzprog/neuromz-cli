@@ -4,9 +4,11 @@ From nothing to a trained network in about five minutes: build the
 `neuromz` program, then train a small classifier on the Iris flowers,
 test it, ask it about one flower, save it and load it again.
 
-There are no prebuilt downloads: NeuroMZ has no releases yet (the version is
-`2.0.0-dev`), so you build the program from source. It is a C11 program
-with no dependencies beyond CMake and a C compiler.
+There are no releases yet (the version is `2.0.0-dev`), so this guide
+builds the program from source: a C11 program with no dependencies beyond
+CMake and a C compiler. On Linux, a package built by CI (the README's
+"Linux packages") needs no build at all: unpack it and run `./neuromz`
+where this guide writes `./build/neuromz`.
 
 ## 1. Get the program
 

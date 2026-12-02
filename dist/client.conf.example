@@ -1,0 +1,24 @@
+; client.conf — the neuromz program's profiles (USING-NEUROMZ.md, "A remote GPU server").
+;
+; Copy it to ~/.config/neuromz/client.conf ($XDG_CONFIG_HOME/neuromz/ when that is set), or name it with the
+; variable NEUROMZ_CLIENT_CONFIG, and keep it yours (chmod 600): it holds tokens. Without a client.conf, or
+; without "default =", the program computes on this machine (local mode).
+
+; default = gpu            ; the profile used when no --profile is given
+
+; cpu_kernels = fast       ; fast (default) or reference: the CPU code
+; cuda_module = /opt/neuromz ; where the CUDA module is when it is not next to the program (its file or folder)
+
+; [gpu]
+; host = 192.168.1.20      ; or host = 192.168.1.20:6769 — not a URL
+; port = 6769
+; token = nmz_...          ; from the server's admin: neuromz-server --new-token NAME read,train
+; save = client            ; where trained models go: client (keep for download) or server (its store)
+
+; [work]                   ; a server with user accounts ([auth] mode = users)
+; host = 192.168.1.20
+; user = alice             ; a password login instead of a token
+; password_command = pass show neuromz/alice   ; or password_env = VARIABLE, or nothing: it asks
+
+[local]
+mode = local               ; `--profile local` forces local computation

@@ -1,0 +1,115 @@
+# The Linux packages (DESIGN C45): built on Ubuntu 22.04 (glibc 2.35: they run on Ubuntu 22.04+ and
+# Debian 12+), uploaded as this run's artifacts (90 days), then tested in clean containers: QUICKSTART's
+# steps with the core package, then the CUDA package unpacked over it (no GPU here: the module loads and
+# says there is no driver). The same scripts build and test a package on any Linux machine:
+#   NMZ_SERVER_SRC=../neuromz-server sh dist/package-linux.sh out
+#   sh dist/test-package.sh core out/stage/neuromz-VERSION-linux-x64
+name: Packages
+
+on:
+  push:
+    branches: [pre-release]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the Linux packages (Ubuntu 22.04, glibc 2.35, CUDA 13.5.0)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: neuromz-server at CI's pin (ci.yml's NMZ_SERVER_REF)
+        run: |
+          set -euo pipefail
+          ref=$(sed -n "s/.*inputs.server_ref || '\([0-9a-f]\{40\}\)'.*/\1/p" .github/workflows/ci.yml)
+          echo "server at $ref"
+          git clone -q https://github.com/mzprog/neuromz-server.git server
+          git -C server checkout -q "$ref"
+      - name: CUDA 13.5.0 (nvcc, nvvm, runtime, headers, cuBLAS) from NVIDIA's redistributable archives
+        run: |
+          set -euo pipefail
+          base=https://developer.download.nvidia.com/compute/cuda/redist
+          curl -fsSL "$base/redistrib_13.5.0.json" -o redist.json
+          mkdir -p "$HOME/cuda"
+          for pkg in cuda_nvcc cuda_cudart cuda_crt cccl libnvvm libcublas; do
+            rel=$(jq -r --arg p "$pkg" '.[$p]["linux-x86_64"].relative_path' redist.json)
+            curl -fsSL "$base/$rel" -o pkg.tar.xz
+            tar -xf pkg.tar.xz --strip-components=1 -C "$HOME/cuda"
+            rm pkg.tar.xz
+          done
+          cp "$HOME/cuda/LICENSE" "$HOME/NVIDIA-EULA.txt" # the EULA (every archive carries the same)
+          [ -e "$HOME/cuda/lib64" ] || ln -s lib "$HOME/cuda/lib64"
+          ls -l "$HOME/cuda/lib64/" | grep -E "cublas|cudart"
+          echo "CUDA=$HOME/cuda" >> "$GITHUB_ENV"
+      - name: Build and package
+        run: |
+          set -o pipefail
+          NVIDIA_EULA=$HOME/NVIDIA-EULA.txt NMZ_SERVER_SRC=$PWD/server JOBS=4 sh dist/package-linux.sh out 2>&1 | tee package.log
+      - name: What the programs, the module and cuBLAS import and export
+        run: |
+          set -euo pipefail
+          s=$(ls -d out/stage/neuromz-*-linux-x64); c=$(ls -d out/stage/cuda/neuromz-*-linux-x64)
+          for f in "$s/neuromz" "$s/neuromz-server"; do
+            echo "== $f"; ldd "$f"; readelf -d "$f" | grep -E "NEEDED|R.*PATH"
+            ! ldd "$f" | grep -E "libcuda|libcudart|libcublas"
+          done
+          echo "== the module's exports"; nm -D --defined-only "$c/libneuromz_cuda.so"
+          echo "== the module's imports"; ldd -r "$c/libneuromz_cuda.so"
+          for l in libcublas.so.13 libcublasLt.so.13; do echo "== $l"; readelf -d "$c/$l" | grep -E "SONAME|NEEDED|R.*PATH"; done
+          echo "== GLIBC versions the programs need"
+          objdump -T "$s/neuromz" "$s/neuromz-server" "$c/libneuromz_cuda.so" | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -3
+          ls -l out/*.tar.gz; cat out/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            out/*.tar.gz
+            out/SHA256SUMS
+          retention-days: 90
+          compression-level: 0 # already compressed
+          if-no-files-found: error
+      - name: Failure details (as an annotation, which the public REST API returns without a token)
+        if: failure()
+        shell: bash
+        run: |
+          msg=$( { grep -E -i "error|warning:|not found|FAIL" package.log | head -40; echo "..."; tail -40 package.log; } 2>/dev/null |
+                 sed 's/%/%25/g; s/\r//g' | awk '{printf "%s%%0A", $0}' | cut -c1-60000)
+          echo "::error title=failure details::$msg"
+
+  test:
+    name: Test in a clean ${{ matrix.image }} container
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:22.04", "debian:12"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: pkg
+      - name: QUICKSTART with the core package, then the CUDA package over it
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD/pkg:/pkg:ro" -v "$PWD/dist:/dist:ro" "${{ matrix.image }}" sh -c '
+            set -e
+            cat /etc/os-release | head -2; ldd --version | head -1
+            cd /pkg && sha256sum -c SHA256SUMS && cd /root
+            mkdir nmz
+            tar -xzf /pkg/neuromz-*-linux-x64.tar.gz -C nmz --strip-components=1
+            sh /dist/test-package.sh core nmz
+            tar -xzf /pkg/neuromz-*-linux-x64-cuda.tar.gz -C nmz --strip-components=1
+            sh /dist/test-package.sh cuda nmz
+          ' 2>&1 | tee test.log
+      - name: Failure details (as an annotation, which the public REST API returns without a token)
+        if: failure()
+        shell: bash
+        run: |
+          msg=$( { grep -E -B2 -A12 "^FAIL" test.log | head -150; echo "..."; tail -30 test.log; } 2>/dev/null |
+                 sed 's/%/%25/g; s/\r//g' | awk '{printf "%s%%0A", $0}' | cut -c1-60000)
+          echo "::error title=failure details::$msg"

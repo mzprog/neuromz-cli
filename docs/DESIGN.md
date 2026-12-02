@@ -630,3 +630,56 @@ C44. **The guard never lets 6769 through; the CUDA module's place.**
       program (the library's decision 224: the program links nothing of
       CUDA and computes on the GPU only where the module is). Without it,
       local `show device` says what is missing and how to add it.
+
+### The Linux packages (2026-12-02)
+
+C45. **Two Linux archives that unpack into one folder, built and tested by
+    CI.** `dist/package-linux.sh` builds the program and the server once
+    (Release, OpenMP, the server at CI's pin; both programs' library pins
+    must be the same commit) and writes `neuromz-VERSION-linux-x64.tar.gz`,
+    `neuromz-VERSION-linux-x64-cuda.tar.gz` and `SHA256SUMS`; the
+    workflow `packages.yml` runs it on `pre-release`, tags and by hand and
+    keeps the archives 90 days as the run's artifacts.
+    - **The oldest glibc:** a program needs the glibc it was linked
+      against or a newer one, so the packages are built on Ubuntu 22.04
+      (glibc 2.35): they run on Ubuntu 22.04+, Debian 12+ (2.36) and other
+      x86-64 distributions with glibc 2.35 or newer (INSTALL.md says so).
+    - **OpenMP ships in `lib/`:** the programs need GCC's `libgomp.so.1`,
+      which no base image (`ubuntu:22.04`, `debian:12`) has. Rather than
+      ask for `libgomp1`, the package carries it in `lib/` and the
+      programs find it through their RUNPATH `$ORIGIN/lib`
+      (exactly that: CMake's build RUNPATH ended with an empty entry,
+      `$ORIGIN/lib:`, which the loader reads as the current folder, so a
+      `libm.so.6` there would have been loaded; the package uses the
+      install RUNPATH at build time, and the script refuses anything else):
+      unpacked anywhere, a program runs with
+      nothing installed, like the Windows zip. The GCC Runtime Library
+      Exception allows shipping it with a program under another licence;
+      its terms are in `THIRD-PARTY-NOTICES.md` with zstd's. A symbolic
+      link to a program keeps working (`$ORIGIN` is the real file's
+      folder); a copy of the program alone does not, as INSTALL.md says.
+    - **The CUDA archive has the same top folder**, so `tar -xzf … -C DIR
+      --strip-components=1` over the core one puts `libneuromz_cuda.so`
+      next to the programs (where the loader looks first: the library's
+      decision 224) and `libcublas.so.13`, `libcublasLt.so.13` next to it
+      (the module loads cuBLAS from its own folder first; cuBLAS finds
+      cuBLASLt through NVIDIA's own `$ORIGIN` RUNPATH), with NVIDIA's EULA
+      as `LICENSE-NVIDIA-CUDA.txt`. One module serves both programs: the
+      server is built without CUDA, as the programs are the same file
+      either way. Architectures: machine code for 7.5 (Turing) to 12.0,
+      PTX of the newest.
+    - **Contents:** the programs, `lib/`, `docs/` (QUICKSTART,
+      USING-NEUROMZ, SERVER, TRACE, the library's BENCHMARKS), `examples/`
+      (the data, not the scripts that need a build tree), `config/`
+      (server.conf and client.conf examples, the systemd unit with
+      `/opt/neuromz`), README, CHANGELOG, LICENSE, THIRD-PARTY-NOTICES,
+      INSTALL.
+    - **The test** (`dist/test-package.sh`, POSIX sh and the base image's
+      tools only) runs in clean `ubuntu:22.04` and `debian:12` containers:
+      every program and library resolves its dependencies (`ldd`), the
+      program's `libgomp` is the package's; `show device` says there is no
+      CUDA module; and QUICKSTART's steps, read from the package's own
+      `docs/QUICKSTART.md` (every `$ ` command of its plain blocks, run in
+      a copy of the package), print the guide's lines, timings aside. Then
+      the CUDA archive is unpacked over it: the module loads and its
+      `init` says `no NVIDIA driver is installed` (no GPU in CI).

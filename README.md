@@ -1,6 +1,6 @@
 # neuromz-cli
 
-[![CI](https://github.com/mzprog/neuromz-cli/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mzprog/neuromz-cli/actions/workflows/ci.yml?query=branch%3Amain)
+[![CI](https://github.com/mzprog/neuromz-cli/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/mzprog/neuromz-cli/actions/workflows/ci.yml?query=branch%3Amaster)
 
 **`neuromz`, the command-line program of [NeuroMZ](https://github.com/mzprog/neuromz)** — an educational
 neural-network engine in C. Build a network in one command, train it, and
@@ -56,6 +56,22 @@ protocol over TCP; the planned PHP client library `neuromz-php` will speak
 it too).
 
 ---
+
+## Linux packages
+
+For Linux x86-64 there are two archives, built and tested by CI
+([`packages.yml`](.github/workflows/packages.yml), DESIGN C45):
+`neuromz-VERSION-linux-x64.tar.gz` holds `neuromz` and `neuromz-server`,
+the guides, the examples and example configurations;
+`neuromz-VERSION-linux-x64-cuda.tar.gz`, unpacked over the same folder,
+adds the CUDA module and cuBLAS for an NVIDIA GPU. They run on **Ubuntu
+22.04 or newer, Debian 12 or newer**, or any x86-64 Linux with **glibc 2.35
+or newer**, with nothing else installed (GCC's OpenMP runtime is in the
+package's `lib/`). The package's `INSTALL.md` (here
+[`dist/INSTALL-LINUX.md`](dist/INSTALL-LINUX.md)) says how to install
+them. Until the 2.0.0 release they are the artifacts of the Packages
+workflow's runs on `pre-release`; `dist/package-linux.sh` builds them on
+any Linux machine.
 
 ## Build
 

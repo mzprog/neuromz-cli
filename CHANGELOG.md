@@ -29,6 +29,23 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 - **Lazy windows train faster on the GPU** (the library's decision 225):
   cut on the device, the same weights.
 
+### Linux packages — 2026-12-02
+
+- **Two Linux archives** (DESIGN C45), built by the new workflow
+  `packages.yml` on `pre-release`, tags and by hand, kept 90 days as its
+  artifacts: `neuromz-VERSION-linux-x64.tar.gz` (the program, the server,
+  GCC's OpenMP runtime in `lib/`, the guides, the examples, example
+  server.conf, client.conf and systemd unit, the notices) and
+  `neuromz-VERSION-linux-x64-cuda.tar.gz` (the CUDA module and cuBLAS,
+  unpacked over the same folder), with `SHA256SUMS`. Built on Ubuntu
+  22.04: they run on Ubuntu 22.04+, Debian 12+ (glibc 2.35 or newer).
+  `dist/package-linux.sh` builds them anywhere; `dist/test-package.sh`
+  runs QUICKSTART's steps from the package's own guide and checks the
+  libraries and `show device`, in clean `ubuntu:22.04` and `debian:12`
+  containers in CI. New: `dist/INSTALL-LINUX.md` (the package's
+  `INSTALL.md`), `dist/client.conf.example`, `dist/THIRD-PARTY-NOTICES.md`.
+- The README badges show `master`, the release branch.
+
 ### CI on pre-release and main; the tests run on macOS — 2026-12-01
 
 - **The CI workflow runs only on pushes to `pre-release`, `main` (and
