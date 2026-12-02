@@ -1,7 +1,8 @@
 #!/bin/sh
 # quickstart_check_test.sh PYTHON NEUROMZ — dist/quickstart_check.py (DESIGN C46), the Windows package test's
 # QUICKSTART checker, run on this build's program through the isolation guard (tests/isolate.sh):
-#   - the guide as it is: exit 0 (QUICKSTART's --version line has other build ids: they are not compared);
+#   - the guide, with this build's versions in its --version line: exit 0 (its build ids, the guide's, are not
+#     compared);
 #   - the guide's build ids and dates changed: still 0;
 #   - one output line changed (the test's loss): exit 1, and the line is named;
 #   - the --version line's version changed (9.9.9), or its shape broken: exit 1;
@@ -33,11 +34,24 @@ run() { # GUIDE: the checker's exit status; its output in $T/out
     cp "$repo/examples/"*.csv "$T/pkg/examples/"
     "$PY" "$repo/dist/quickstart_check.py" "$T/pkg/docs/QUICKSTART.md" "$T/pkg" --program "$B" >"$T/out" 2>&1
 }
-G=$repo/docs/QUICKSTART.md
+# the guide, with this build's own versions in its --version line (its build ids kept: they must not be compared).
+# A build of other parts than the release's (CI's "library 2.0.0-dev, not the pin") has other versions than the
+# guide, which the checker rightly reports; dist/test-package.sh checks the release's package against the guide as
+# it is.
+"$B" --version >"$T/v" 2>&1
+pv=$(sed -n 's/^neuromz-cli \([^ ]*\) .*/\1/p' "$T/v")
+lv=$(sed -n 's/.*; library \([^ ,]*\), build .*/\1/p' "$T/v")
+qv=$(sed -n 's/.*; protocol \([^ ,]*\), build .*/\1/p' "$T/v")
+[ -n "$pv" ] && [ -n "$lv" ] && [ -n "$qv" ] || { echo "quickstart_check_test: no versions in: $(cat "$T/v")" >&2; exit 2; }
+sed "s/^neuromz-cli [^ ]* (build \([^;]*\); library [^ ,]*, build \([^;]*\); protocol [^ ,]*, build /neuromz-cli $pv (build \1; library $lv, build \2; protocol $qv, build /" \
+    "$repo/docs/QUICKSTART.md" >"$T/guide.md"
+G=$T/guide.md
+grep -q "^neuromz-cli $pv (build 0a5828b" "$G" || { echo "quickstart_check_test: the guide's --version line was not found" >&2; exit 2; }
 
 run "$G"
 rc=$?
-if [ $rc -eq 0 ]; then ok "the guide as it is: $(tail -1 "$T/out")"; else bad "the guide as it is: exit $rc"; cat "$T/out"; fi
+if [ $rc -eq 0 ]; then ok "the guide (this build's versions, the guide's build ids): $(tail -1 "$T/out")"
+else bad "the guide: exit $rc"; cat "$T/out"; fi
 grep -q "^same .*neuromz --version" "$T/out" && ok "  ... --version compared (versions and shape)" || bad "  ... --version not compared"
 
 sed 's/build [0-9a-f]\{7\} 20[0-9-]*/build ffffff0 2031-01-01/g' "$G" >"$T/g1.md"

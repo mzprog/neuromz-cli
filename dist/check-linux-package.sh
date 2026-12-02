@@ -14,7 +14,7 @@
 # are skipped (and a module found is an error). Prints the findings; exit 0 when every check passed.
 set -u
 
-GLIBC_MAX=2.35
+GLIBC_MAX=${NMZ_PKG_GLIBC_MAX:-2.35} # the stated minimum; the tests set another for a program built elsewhere
 GPU_ELF="sm_100 sm_120 sm_75 sm_80 sm_86 sm_89 sm_90"
 GPU_PTX="sm_120"
 
