@@ -50,18 +50,29 @@ jobs:
           NVIDIA_EULA=$HOME/NVIDIA-EULA.txt NMZ_SERVER_SRC=$PWD/server JOBS=4 sh dist/package-linux.sh out 2>&1 | tee package.log
       - name: What the programs, the module and cuBLAS import and export
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          bad=0
           s=$(ls -d out/stage/neuromz-*-linux-x64); c=$(ls -d out/stage/cuda/neuromz-*-linux-x64)
+          {
+            echo "packages:"; (cd out && ls -l *.tar.gz && cat SHA256SUMS)
+            for f in "$s/neuromz" "$s/neuromz-server"; do
+              echo "ldd $(basename "$f"):"; ldd "$f"; readelf -d "$f" | grep -E "NEEDED|R.*PATH"
+            done
+            echo "the module's exports:"; nm -D --defined-only "$c/libneuromz_cuda.so"
+            echo "the module's imports (ldd -r):"; ldd -r "$c/libneuromz_cuda.so" 2>&1
+            for l in libcublas.so.13 libcublasLt.so.13; do echo "$l:"; readelf -d "$c/$l" | grep -E "SONAME|NEEDED|R.*PATH"; done
+            echo "the newest glibc symbol versions needed:"
+            objdump -T "$s/neuromz" "$s/neuromz-server" "$c/libneuromz_cuda.so" | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -2
+            echo "contents:"; tar -tzvf out/neuromz-*-linux-x64.tar.gz | awk '{print $3, $6}'; tar -tzvf out/neuromz-*-linux-x64-cuda.tar.gz | awk '{print $3, $6}'
+          } >imports.txt 2>&1
+          cat imports.txt
           for f in "$s/neuromz" "$s/neuromz-server"; do
-            echo "== $f"; ldd "$f"; readelf -d "$f" | grep -E "NEEDED|R.*PATH"
-            ! ldd "$f" | grep -E "libcuda|libcudart|libcublas"
+            if ldd "$f" | grep -E -q "libcuda|libcudart|libcublas"; then echo "::error::$f imports a CUDA library"; bad=1; fi
           done
-          echo "== the module's exports"; nm -D --defined-only "$c/libneuromz_cuda.so"
-          echo "== the module's imports"; ldd -r "$c/libneuromz_cuda.so"
-          for l in libcublas.so.13 libcublasLt.so.13; do echo "== $l"; readelf -d "$c/$l" | grep -E "SONAME|NEEDED|R.*PATH"; done
-          echo "== GLIBC versions the programs need"
-          objdump -T "$s/neuromz" "$s/neuromz-server" "$c/libneuromz_cuda.so" | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -3
-          ls -l out/*.tar.gz; cat out/SHA256SUMS
+          if ldd -r "$c/libneuromz_cuda.so" 2>&1 | grep -q "undefined symbol"; then echo "::error::the module has undefined symbols"; bad=1; fi
+          msg=$(sed 's/%/%25/g; s/\r//g' imports.txt | awk '{printf "%s%%0A", $0}' | cut -c1-60000)
+          echo "::notice title=the packages::$msg"
+          exit $bad
       - uses: actions/upload-artifact@v4
         with:
           name: linux-packages
@@ -106,6 +117,10 @@ jobs:
             tar -xzf /pkg/neuromz-*-linux-x64-cuda.tar.gz -C nmz --strip-components=1
             sh /dist/test-package.sh cuda nmz
           ' 2>&1 | tee test.log
+      - name: The test's results (as a notice, which the public REST API returns without a token)
+        run: |
+          msg=$(grep -E "^(ok|FAIL)|checks, |PRETTY_NAME|^ldd|: OK$|not usable|ready:" test.log | sed 's/%/%25/g; s/\r//g' | awk '{printf "%s%%0A", $0}' | cut -c1-60000)
+          echo "::notice title=the package test in ${{ matrix.image }}::$msg"
       - name: Failure details (as an annotation, which the public REST API returns without a token)
         if: failure()
         shell: bash
