@@ -26,6 +26,7 @@ on the NeuroMZ 2 library. The main changes since 1.0:
   (`neuromz-2.0.0-linux-x64.tar.gz` for Ubuntu 22.04+ and Debian 12+,
   `neuromz-2.0.0-windows-x64.zip` for Windows 10 and 11): the same program
   uses an NVIDIA GPU when it can and the CPU otherwise.
+- **Packaging fix:** `dist/package-windows.sh` sets `pipefail`, so its CUDA-import check no longer always fails (tested by `tests/package_checks_test.sh`).
 
 The version numbers 2.0.0, 2.0.1, 2.1.0, 2.2.0 and 2.3.0 in the entries
 below were development snapshots, withdrawn on 2026-11-28
