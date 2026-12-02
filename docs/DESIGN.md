@@ -683,3 +683,50 @@ C45. **Two Linux archives that unpack into one folder, built and tested by
       a copy of the package), print the guide's lines, timings aside. Then
       the CUDA archive is unpacked over it: the module loads and its
       `init` says `no NVIDIA driver is installed` (no GPU in CI).
+
+### One package per system (2026-12-02)
+
+C46. **One archive for Linux and one zip for Windows, each with
+    everything; the program uses the GPU when it can.** C45's two archives
+    per system (the programs; the CUDA module and cuBLAS to unpack over
+    them) made people choose before they knew what their machine has, and
+    a CPU install printed one thing, a GPU install another. Like Ollama's,
+    each package now holds the programs, the docs, the examples, the
+    configurations, the CUDA module, cuBLAS and NVIDIA's EULA: about
+    425 MiB, nearly all cuBLAS. The same program computes on an NVIDIA GPU
+    when there is a usable one and on the CPU otherwise, as `--device` and
+    the settings say; nothing to choose at install.
+    - **On a machine without a GPU** the module now loads and its `init`
+      fails (no driver, no device), where before the module was absent.
+      The library gives all of these one short note (`auto: no usable
+      GPU, using the CPU`; its decision 226), so a training prints the same
+      device line there, in a build from source without the module, and in
+      the guides; `show device` gives the reason.
+    - **An old GPU or driver** ends on the CPU with what to do (decision
+      226's texts: a driver older than CUDA 13: update it; a GPU older
+      than 7.5: the CPU). The library tests these with a fake module whose
+      `init` fails as the real one does (`cuda_fallback_*`); what only a
+      real machine can confirm is listed there.
+    - **Scripts in the repository, so anyone rebuilds the packages:**
+      `dist/package-linux.sh` (CUDA required; `NMZ_PKG_NO_CUDA=1` builds
+      one without the GPU parts, for a local test only) and
+      `dist/test-package.sh PKGDIR`, run by `packages.yml` in clean
+      `ubuntu:22.04` and `debian:12` containers (no GPU, no driver): every
+      library resolves, the module loads and `show device` says there is
+      no NVIDIA driver, `auto` notes the CPU, `--device cuda` fails cleanly
+      (exit 1, nothing written), a training on the CPU has no error, and
+      QUICKSTART's commands give the guide's output. Windows:
+      `dist/package-windows.sh BUILD OUT` (Git Bash; the four checkouts
+      side by side, `CUDA_PATH`, Visual Studio's redistributable DLLs; it
+      refuses a package whose imports are not all Windows' own or in it,
+      or whose programs import CUDA) and `dist/test-package-windows.sh ZIP
+      DIR` (the PATH without CUDA; QUICKSTART with the GPU hidden by
+      `CUDA_VISIBLE_DEVICES=-1`, `dist/quickstart_check.py`; the package's
+      server on a random port, `dist/srvdev-windows.sh`; an MLP and GPT-2
+      on the CPU and the GPU).
+    - **Notices:** `dist/THIRD-PARTY-NOTICES.md` (Linux) and
+      `dist/THIRD-PARTY-NOTICES-WINDOWS.md` add the Unicode Character
+      Database 15.1.0, from which the tokenizer's tables are derived, with
+      the Unicode License v3 text, and list cuBLAS and the CUDA runtime in
+      the module under NVIDIA's EULA. `dist/INSTALL-LINUX.md` and
+      `dist/INSTALL-WINDOWS.md` become each package's `INSTALL.md`.

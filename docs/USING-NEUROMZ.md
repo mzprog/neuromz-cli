@@ -754,7 +754,7 @@ Example (local):
 ```text
 $ neuromz -m iris.nmz train iris_shuffled.csv --epochs 300 --val 0.2 --patience 5 --quiet
 Training on iris_shuffled.csv: 150 samples, 4 input(s), 3 output(s)
-  device: cpu [auto] no CUDA module, using the CPU
+  device: cpu [auto] no usable GPU, using the CPU
   sgd lr 0.02, momentum 0.9, batch 32, max epochs 300, target loss 0.07, shuffle on, validation 20%, patience 5
 Early stop after 29 epoch(s) (no better validation loss since epoch 24): kept the weights of epoch 24, loss 0.0932444, accuracy  95.8% on the training set (re-evaluated with the kept weights), 0.0s
   validation (last 20% of the data): loss 0.0837799, perplexity 1.087, accuracy 96.7%

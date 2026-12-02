@@ -1,21 +1,23 @@
 #!/bin/sh
-# package-linux.sh — the Linux packages (DESIGN C45): the program and the server, built once, in two archives
-# that unpack into the same folder, as the Windows zips do:
+# package-linux.sh — the Linux package (DESIGN C45, C46): the program and the server, built once, in one
+# archive with everything, as the Windows zip has (dist/package-windows.sh):
 #
-#   neuromz-VERSION-linux-x64.tar.gz       neuromz, neuromz-server, lib/libgomp.so.1 (found through the
-#                                          programs' $ORIGIN/lib RUNPATH), the guides, LICENSE, the third-party
-#                                          notices, the examples, example server.conf, client.conf and
-#                                          systemd unit
-#   neuromz-VERSION-linux-x64-cuda.tar.gz  libneuromz_cuda.so (the CUDA module, the library's decision 224),
-#                                          libcublas.so.13, libcublasLt.so.13, NVIDIA's EULA: unpacked over
-#                                          the first, the module is next to the programs and cuBLAS next to it
+#   neuromz-VERSION-linux-x64.tar.gz   neuromz, neuromz-server, lib/libgomp.so.1 (found through the programs'
+#                                      $ORIGIN/lib RUNPATH), libneuromz_cuda.so (the CUDA module, the
+#                                      library's decision 224) with cuBLAS (libcublas.so.13, libcublasLt.so.13)
+#                                      next to the programs, the guides, LICENSE, NVIDIA's EULA, the third-party
+#                                      notices, the examples, example server.conf, client.conf and systemd unit
 #   SHA256SUMS
+#
+# The same programs run on an NVIDIA GPU where the module can use one, and on the CPU otherwise (the
+# library's decision 226): no separate CUDA package.
 #
 #   sh dist/package-linux.sh OUTDIR
 #
 # Environment:
 #   NMZ_SERVER_SRC   a neuromz-server checkout (required); its library pin must equal the program's
-#   CUDA             a CUDA toolkit folder (nvcc, the runtime, libcublas*.so.13): builds the CUDA package too
+#   CUDA             a CUDA toolkit folder (nvcc, the runtime, libcublas*.so.13): required for the package;
+#                    without it (NMZ_PKG_NO_CUDA=1) the archive has no GPU parts, for a local test only
 #   NVIDIA_EULA      NVIDIA's EULA (the redistributable archives' LICENSE); default $CUDA/LICENSE
 #   NMZ_CUDA_ARCHITECTURES  default 75-real;80-real;86-real;89-real;90-real;100-real;120 (machine code for
 #                    Turing to Blackwell, and PTX for later GPUs)
@@ -35,6 +37,9 @@ srv=$(cd "$srv" && pwd)
 bld=${NMZ_PKG_BUILD:-$out/build}
 jobs=${JOBS:-2}
 cuda=${CUDA:-}
+[ -n "$cuda" ] || [ "${NMZ_PKG_NO_CUDA:-}" = 1 ] || {
+    echo "package-linux: set CUDA to a CUDA toolkit (or NMZ_PKG_NO_CUDA=1 for a package without the GPU parts)" >&2
+    exit 1; }
 archs=${NMZ_CUDA_ARCHITECTURES:-"75-real;80-real;86-real;89-real;90-real;100-real;120"}
 
 # one library for both programs: the pins must agree (unless both use a local checkout)
@@ -71,7 +76,7 @@ sver=$("$server" --version | sed -n 's/^neuromz-server \([^ ]*\).*/\1/p')
 [ "$sver" = "$ver" ] || { echo "package-linux: the program is $ver, the server $sver" >&2; exit 1; }
 name=neuromz-$ver-linux-x64
 
-# --- the core package
+# --- the package
 stage=$out/stage
 rm -rf "$stage"
 d=$stage/$name
@@ -101,7 +106,8 @@ cp "$here/dist/client.conf.example" "$d/config/client.conf.example"
 # the unit names the package's folder (INSTALL.md: /opt/neuromz)
 sed 's|/usr/local/bin/neuromz-server|/opt/neuromz/neuromz-server|g' "$srv/dist/neuromz-server.service" \
     >"$d/config/neuromz-server.service"
-# third-party notices: the header, zstd's licence (vendored in the protocol library), libgomp's
+# third-party notices: the header (with the Unicode Character Database's licence), zstd's (vendored in the
+# protocol library), libgomp's
 proto=$bld/cli/_deps/neuromz_protocol-src
 [ -d "$proto" ] || proto=$(sed -n 's/^NMZP_LOCAL_PATH:PATH=//p' "$bld/cli/CMakeCache.txt")
 {
@@ -113,26 +119,25 @@ proto=$bld/cli/_deps/neuromz_protocol-src
         echo "GPL version 3 with the GCC Runtime Library Exception, version 3.1: https://www.gnu.org/licenses/gcc-exception-3.1.html"; fi
     printf '```\n'
 } >"$d/THIRD-PARTY-NOTICES.md"
+# the GPU: the module next to the programs (where the loader looks first) and cuBLAS next to it (the module
+# loads it from its own folder first; cuBLAS finds cuBLASLt through NVIDIA's $ORIGIN RUNPATH)
+if [ -n "$cuda" ]; then
+    cp "$bld/cli/libneuromz_cuda.so" "$d/"
+    strip --strip-unneeded "$d/libneuromz_cuda.so"
+    for l in libcublas.so.13 libcublasLt.so.13; do
+        src=$(ls "$cuda"/lib64/$l "$cuda"/lib/$l 2>/dev/null | head -1)
+        [ -n "$src" ] || { echo "package-linux: $l not found in $cuda" >&2; exit 1; }
+        cp -L "$src" "$d/$l"
+        chmod 644 "$d/$l"
+    done
+    cp "${NVIDIA_EULA:-$cuda/LICENSE}" "$d/LICENSE-NVIDIA-CUDA.txt"
+else
+    echo "package-linux: no CUDA: this archive has no GPU parts (a local test only, not a release package)" >&2
+fi
 mkdir -p "$out"
 tar -C "$stage" --owner=0 --group=0 --numeric-owner --sort=name -czf "$out/$name.tar.gz" "$name"
 files="$name.tar.gz"
 
-# --- the CUDA package: the same folder name, so it unpacks over the core one
-if [ -n "$cuda" ]; then
-    c=$stage/cuda/$name
-    mkdir -p "$c"
-    cp "$bld/cli/libneuromz_cuda.so" "$c/"
-    strip --strip-unneeded "$c/libneuromz_cuda.so"
-    for l in libcublas.so.13 libcublasLt.so.13; do
-        src=$(ls "$cuda"/lib64/$l "$cuda"/lib/$l 2>/dev/null | head -1)
-        [ -n "$src" ] || { echo "package-linux: $l not found in $cuda" >&2; exit 1; }
-        cp -L "$src" "$c/$l"
-        chmod 644 "$c/$l"
-    done
-    cp "${NVIDIA_EULA:-$cuda/LICENSE}" "$c/LICENSE-NVIDIA-CUDA.txt"
-    tar -C "$stage/cuda" --owner=0 --group=0 --numeric-owner --sort=name -czf "$out/$name-cuda.tar.gz" "$name"
-    files="$files $name-cuda.tar.gz"
-fi
 # shellcheck disable=SC2086
 (cd "$out" && sha256sum $files >SHA256SUMS)
 echo "packages in $out:"

@@ -57,21 +57,27 @@ it too).
 
 ---
 
-## Linux packages
+## Packages
 
-For Linux x86-64 there are two archives, built and tested by CI
-([`packages.yml`](.github/workflows/packages.yml), DESIGN C45):
-`neuromz-VERSION-linux-x64.tar.gz` holds `neuromz` and `neuromz-server`,
-the guides, the examples and example configurations;
-`neuromz-VERSION-linux-x64-cuda.tar.gz`, unpacked over the same folder,
-adds the CUDA module and cuBLAS for an NVIDIA GPU. They run on **Ubuntu
-22.04 or newer, Debian 12 or newer**, or any x86-64 Linux with **glibc 2.35
-or newer**, with nothing else installed (GCC's OpenMP runtime is in the
-package's `lib/`). The package's `INSTALL.md` (here
-[`dist/INSTALL-LINUX.md`](dist/INSTALL-LINUX.md)) says how to install
-them. They come with the 2.0.0 release (the Packages workflow builds them for
-each release tag); `dist/package-linux.sh` builds them on any Linux
-machine.
+One package per system has everything: the programs (`neuromz` and
+`neuromz-server`), the guides, the examples, example configurations, the
+CUDA module with NVIDIA's cuBLAS and their EULA (DESIGN C46). The same
+program computes on an NVIDIA GPU when it can and on the CPU otherwise:
+there is no separate GPU package.
+
+| package | runs on | install |
+|---|---|---|
+| `neuromz-VERSION-linux-x64.tar.gz` | Ubuntu 22.04+, Debian 12+, any x86-64 Linux with glibc 2.35+ | [`dist/INSTALL-LINUX.md`](dist/INSTALL-LINUX.md) |
+| `neuromz-VERSION-windows-x64.zip` | Windows 10 and 11, x64 | [`dist/INSTALL-WINDOWS.md`](dist/INSTALL-WINDOWS.md) |
+
+Nothing else needs to be installed (GCC's OpenMP runtime is in the Linux
+package's `lib/`, the Visual C++ runtime next to the Windows programs). A
+GPU needs NVIDIA's driver for CUDA 13 or newer and a compute capability of
+7.5 or newer; anywhere else the program computes on the CPU and `show
+device` says why. They are built from a release's commits by
+`dist/package-linux.sh` (CI's [`packages.yml`](.github/workflows/packages.yml),
+which also tests the Linux one in clean Ubuntu 22.04 and Debian 12
+containers) and `dist/package-windows.sh`, which anyone can run again.
 
 ## Build
 
@@ -126,9 +132,9 @@ first time it uses the GPU. The module is looked for next to the program,
 then where `cuda_module = PATH` in client.conf says (its file or its folder;
 or the variable `NMZ_CUDA_MODULE`). Without it the program computes on the
 CPU, and `show device` says what is missing and how to add it (`cuda   not
-usable: no CUDA module: … unzip the CUDA package next to the program or set
-cuda_module to its folder`); a module of another version is refused with
-both ABI numbers.
+usable: no CUDA module: … the NeuroMZ package has it there (from source:
+configure with -DNMZ_CUDA=ON), or set cuda_module to its folder`); a module
+of another version is refused with both ABI numbers.
 
 ```
 Device: cuda [auto] NVIDIA GeForce GTX 1660 Ti, 6144 MiB: a usable GPU was found (--device cpu for the CPU)
@@ -152,10 +158,13 @@ usable GPU are there, otherwise on the CPU — `new` and `train` say which and w
 `--device cpu|cuda` chooses (`neuromz --device cpu train ...`, or when
 starting the shell); in the shell `set --device cuda` switches, `train ...
 --device cpu` uses another device for one run, and `show device` shows the
-GPU's memory. Without a GPU, or without the module, the program computes on
-the CPU (`device cpu [auto] no usable CUDA device (no NVIDIA driver is
-installed: …), using the CPU`, or `no CUDA module, using the CPU`);
-`--device cuda` then fails with that reason. Model files
+GPU's memory. Without a GPU to use (no module, no NVIDIA driver, no GPU) the
+program computes on the CPU and notes only `device cpu [auto] no usable
+GPU, using the CPU`; `show device` gives the reason (`no NVIDIA driver is
+installed: …`). A GPU that is there but cannot be used (older than compute
+capability 7.5, a driver older than CUDA 13) is named in that line, with
+what to do (the library's decision 226). `--device cuda` then fails with
+the reason. Model files
 are the same on both: train on the GPU, `trace` it on a laptop. After a GPU
 run, `train` reports the memory it took; out of GPU memory is an error that
 suggests a smaller `--batch`, never a crash.
@@ -293,13 +302,13 @@ Input 2   2 value(s) per sample
   target loss              0.001           [default] stop when the average 1/2*error^2 <= 0.001 (outputs within ~0.045 of their targets)
   shuffle                  on              [default] visit samples in a new random order every epoch
   seed                     42              [default] same seed => same initial weights and same shuffling, every run
-  device                   cpu             [auto]    no CUDA module, using the CPU
+  device                   cpu             [auto]    no usable GPU, using the CPU
 Created a network with 17 parameters.
 Saved to xor.nmz
 
 $ ./build/neuromz -m xor.nmz train examples/xor.csv -o xor.nmz
 Training on examples/xor.csv: 4 samples, 2 input(s), 1 output(s)
-  device: cpu [auto] no CUDA module, using the CPU
+  device: cpu [auto] no usable GPU, using the CPU
   sgd lr 0.5, momentum 0.9, batch 32, max epochs 5000, target loss 0.001, shuffle on
   (batch 32 > 4 samples: using the full dataset as one batch)
   (each epoch line: the whole training set re-evaluated after the epoch's updates; the live bar shows the last batch)
@@ -363,7 +372,7 @@ Created a network with 27562 parameters.
 
 $ ./build/neuromz -m cnn.nmz train mnist -o cnn.nmz
 Training on mnist: 60000 samples, 784 input(s), 10 output(s)
-  device: cpu [auto] no CUDA module, using the CPU
+  device: cpu [auto] no usable GPU, using the CPU
   adam lr 0.001 (beta1 0.9, beta2 0.999, eps 1e-08), cosine schedule to 0, batch 32, max epochs 3, target loss 0, shuffle on
   (each epoch line: the whole training set re-evaluated after the epoch's updates; the live bar shows the last batch)
   epoch      1   loss 0.061828   (ppl   1.06)  train accuracy  98.1%   lr 0.001      15.1s
