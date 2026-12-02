@@ -22,9 +22,10 @@ on the NeuroMZ 2 library. The main changes since 1.0:
   with profiles, tokens or passwords, projects, jobs and batches.
 - **Devices:** the CPU (fast kernels, OpenMP) and an NVIDIA GPU through
   the CUDA module, loaded at run time when it is next to the program.
-- **Linux packages:** `neuromz-2.0.0-linux-x64.tar.gz` (the program, the
-  server, the guides) and the `-cuda` archive, for Ubuntu 22.04+ and
-  Debian 12+; Windows zips alike.
+- **Packages:** one per system with everything, the GPU's part included
+  (`neuromz-2.0.0-linux-x64.tar.gz` for Ubuntu 22.04+ and Debian 12+,
+  `neuromz-2.0.0-windows-x64.zip` for Windows 10 and 11): the same program
+  uses an NVIDIA GPU when it can and the CPU otherwise.
 
 The version numbers 2.0.0, 2.0.1, 2.1.0, 2.2.0 and 2.3.0 in the entries
 below were development snapshots, withdrawn on 2026-11-28
