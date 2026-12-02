@@ -62,7 +62,9 @@ if [ $# -ge 1 ] && [ -f "$1" ] && command -v objdump >/dev/null 2>&1; then
         docs/TRACE.md docs/BENCHMARKS.md examples/iris_train.csv examples/DATASETS.md config/server.conf.example \
         config/client.conf.example config/neuromz-server.service lib/libgomp.so.1; do echo x >"$P/$d"; done
     printf 'UNICODE LICENSE V3\nUnicode Character Database 15.1.0\nBSD License\nZstandard\nGCC RUNTIME LIBRARY EXCEPTION\n' >"$P/THIRD-PARTY-NOTICES.md"
-    run() { NMZ_PKG_NO_CUDA=1 sh "$here/../dist/check-linux-package.sh" "$P" >"$T/out" 2>&1; }
+    # this build's program as the package's: its own newest glibc is the ceiling (CI builds on a newer distribution
+    # than the packages' Ubuntu 22.04; the ceiling itself is tested above)
+    run() { NMZ_PKG_GLIBC_MAX=$g NMZ_PKG_NO_CUDA=1 sh "$here/../dist/check-linux-package.sh" "$P" >"$T/out" 2>&1; }
     desc="the package folder, whole (no module, NMZ_PKG_NO_CUDA=1), passes"; yes_ run
     rm "$P/docs/TRACE.md"
     desc="a document missing (docs/TRACE.md) fails"; no_ run
@@ -75,7 +77,7 @@ if [ $# -ge 1 ] && [ -f "$1" ] && command -v objdump >/dev/null 2>&1; then
     desc="a module in a package built without CUDA fails"; no_ run
     desc="a package without its module (NMZ_PKG_NO_CUDA unset) fails"
     rm "$P/libneuromz_cuda.so"
-    if sh "$here/../dist/check-linux-package.sh" "$P" >"$T/out" 2>&1; then bad "$desc"; else ok "$desc"; fi
+    if NMZ_PKG_GLIBC_MAX=$g sh "$here/../dist/check-linux-package.sh" "$P" >"$T/out" 2>&1; then bad "$desc"; else ok "$desc"; fi
 else echo "     (no program given, or no objdump: the checks on real files are not run)"; fi
 
 echo
