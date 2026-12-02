@@ -21,6 +21,11 @@
 #   VS            Visual Studio [C:/Program Files (x86)/Microsoft Visual Studio/18/BuildTools]
 #   CUDA_PATH     the CUDA toolkit [its installer sets it]; cuBLAS from its bin\x64 (or bin), NVIDIA's EULA.txt
 set -eu
+# a failing command anywhere in a pipeline fails it (without this, `deps | grep | sed` as a condition took sed's
+# status: the CUDA check always "found" CUDA); the checks themselves are in package-windows-checks.sh, where a
+# grep that finds nothing is an answer, not an error
+set -o pipefail
+. "$(cd "$(dirname "$0")" && pwd)/package-windows-checks.sh"
 B=$1
 OUT=$2
 CLI=$(cd "$(dirname "$0")/.." && pwd)
@@ -70,7 +75,7 @@ cp "$CLI/dist/client.conf.example" "$d/config/client.conf.example"
 
 # the Visual C++ runtime the programs and the module import, from the redistributable folder (Windows has the
 # UCRT itself)
-deps() { "$DUMPBIN" //dependents "$(cygpath -w "$1")" | tr -d '\r' | grep -i '^ *[a-z0-9_.-]*\.dll$' | tr -d ' ' | tr 'A-Z' 'a-z'; }
+deps() { "$DUMPBIN" //dependents "$(cygpath -w "$1")" | nmz_dll_list; } # dumpbin failing fails the script
 for f in "$d/neuromz.exe" "$d/neuromz-server.exe" "$d/neuromz_cuda.dll"; do
     for dl in $(deps "$f"); do
         for sub in "$REDIST"/Microsoft.VC*.CRT "$REDIST"/Microsoft.VC*.OpenMP; do
@@ -81,15 +86,14 @@ done
 echo "=== imports that are neither Windows' own nor in the package (must be none)"
 missing=0
 for f in "$d"/*.exe "$d/neuromz_cuda.dll"; do
-    for dl in $(deps "$f"); do
-        case $dl in api-ms-win-*|kernel32.dll|advapi32.dll|shell32.dll|ws2_32.dll|bcrypt.dll|user32.dll|ole32.dll) continue ;; esac
-        [ -f "$d/$dl" ] || { echo "  $(basename "$f"): $dl"; missing=1; }
-    done
+    deps "$f" >"$st/deps.txt"
+    nmz_missing_imports "$(basename "$f")" "$d" <"$st/deps.txt" || missing=1
 done
 echo "=== CUDA in the programs (must be none)"
 cuda_in=0
 for f in "$d"/*.exe; do
-    if deps "$f" | grep -i 'cuda\|cublas\|nvrtc\|cudnn' | sed "s|^|  $(basename "$f"): |"; then cuda_in=1; fi
+    deps "$f" >"$st/deps.txt"
+    nmz_cuda_imports "$(basename "$f")" <"$st/deps.txt" || cuda_in=1
 done
 [ $missing = 0 ] && [ $cuda_in = 0 ] || { echo "package-windows: see above" >&2; exit 1; }
 echo "=== the module's GPU code"

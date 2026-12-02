@@ -167,6 +167,16 @@ if(NMZ_SH)
     set_property(TEST cli_smoke APPEND PROPERTY ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1" "UBSAN_OPTIONS=print_stacktrace=1")
   endif()
 endif()
+# the Windows package script's checks (dist/package-windows-checks.sh, C46) with fake dependency lists: bash, for
+# pipefail (Debian's sh, dash, has none); on Windows Git for Windows' sh is bash (and a bare "bash" may be WSL's)
+if(WIN32)
+  set(NMZ_BASH ${NMZ_SH})
+else()
+  find_program(NMZ_BASH NAMES bash)
+endif()
+if(NMZ_BASH)
+  add_test(NAME package_checks COMMAND ${NMZ_BASH} tests/package_checks_test.sh WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+endif()
 
 # ------------------------------------------------- convenience targets
 if(NMZ_SH)
