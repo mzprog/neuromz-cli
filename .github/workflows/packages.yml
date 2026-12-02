@@ -50,7 +50,7 @@ jobs:
           NVIDIA_EULA=$HOME/NVIDIA-EULA.txt NMZ_SERVER_SRC=$PWD/server JOBS=4 sh dist/package-linux.sh out 2>&1 | tee package.log
       - name: What the programs, the module and cuBLAS import and export
         run: |
-          set -uo pipefail
+          set +e -uo pipefail # every check below sets bad itself
           bad=0
           s=$(ls -d out/stage/neuromz-*-linux-x64); c=$(ls -d out/stage/cuda/neuromz-*-linux-x64)
           {

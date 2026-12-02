@@ -64,6 +64,9 @@ are the development of this release.
   containers in CI. New: `dist/INSTALL-LINUX.md` (the package's
   `INSTALL.md`), `dist/client.conf.example`, `dist/THIRD-PARTY-NOTICES.md`.
 - The README badges show `master`, the release branch.
+- The smoke test's random input is made with `LC_ALL=C tr`: in a UTF-8
+  locale macOS's `tr` stopped at the first byte that is no UTF-8, so the
+  shell often got nothing and exited 0 (the macOS job failed now and then).
 
 ### CI on pre-release and main; the tests run on macOS — 2026-12-01
 
