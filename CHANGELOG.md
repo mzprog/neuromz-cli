@@ -5,12 +5,31 @@ All notable changes to the `neuromz` program. The library
 `neuromz --version` names the program, the library and the wire protocol.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased (2.0.0-dev)
+## 2.0.0 — 2026-12-02
 
-Nothing is released yet. The version numbers below (2.0.0, 2.0.1, 2.1.0,
-2.2.0, 2.3.0) were development snapshots: their tags and GitHub releases
-were withdrawn on 2026-11-28, and the first release will be 2.0.0 of every
-NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
+The first release of the `neuromz` program in its own repository. NeuroMZ
+1.0 (2017) was a beginner's project; 2.0.0 is a complete command-line tool
+on the NeuroMZ 2 library. The main changes since 1.0:
+
+- **Commands that explain themselves:** `new`, `train`, `test`, `predict`,
+  `generate`, `show`, and `trace` / `step` / `gradcheck`, which print every
+  number of a pass with its formula; an interactive shell that also reads
+  scripts; `--json` output and stable exit codes for scripts and agents.
+- **Models:** dense nets, CNNs, RNN / LSTM / GRU, Transformers and GPT-2,
+  from one-line layer specifications; CSV and `.nmzd` data, windows from
+  series, text tokenizers.
+- **Remote mode:** the same commands on a `neuromz-server` (a GPU box),
+  with profiles, tokens or passwords, projects, jobs and batches.
+- **Devices:** the CPU (fast kernels, OpenMP) and an NVIDIA GPU through
+  the CUDA module, loaded at run time when it is next to the program.
+- **Linux packages:** `neuromz-2.0.0-linux-x64.tar.gz` (the program, the
+  server, the guides) and the `-cuda` archive, for Ubuntu 22.04+ and
+  Debian 12+; Windows zips alike.
+
+The version numbers 2.0.0, 2.0.1, 2.1.0, 2.2.0 and 2.3.0 in the entries
+below were development snapshots, withdrawn on 2026-11-28
+([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4); the entries dated after that
+are the development of this release.
 
 ### One program for the CPU and the GPU; the guard's 6769 — 2026-12-01
 

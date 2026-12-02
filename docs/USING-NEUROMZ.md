@@ -2,9 +2,9 @@
 
 A practical guide for another project — or an AI agent — that wants to
 train and use small neural networks through the `neuromz` program, locally
-or on a remote GPU server. It describes the program as it is on the
-`2.0.0-dev` branch (`neuromz --version`: `neuromz-cli 2.0.0-dev (build
-SHA DATE; library 2.0.0-dev, build ...; protocol 1.0.0-dev, build ...)`);
+or on a remote GPU server. It describes the program as it is in
+release 2.0.0 (`neuromz --version`: `neuromz-cli 2.0.0 (build
+SHA DATE; library 2.0.0, build ...; protocol 1.0.0, build ...)`);
 everything below was checked against that code. NeuroMZ is an
 educational engine: it explains its defaults and can print every number of
 a forward and backward pass. It is not a replacement for PyTorch; the
@@ -20,7 +20,7 @@ Contents: [build](#1-build-on-linux) · [remote server](#2-a-remote-gpu-server)
 
 ```sh
 sudo apt install build-essential cmake git          # Debian/Ubuntu; CMake >= 3.21, a C11 compiler
-git clone -b 2.0.0-dev https://github.com/mzprog/neuromz-cli.git
+git clone -b v2.0.0 https://github.com/mzprog/neuromz-cli.git
 cd neuromz-cli
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release      # fetches the library and the protocol at pinned commits
 cmake --build build -j
@@ -84,7 +84,7 @@ the connection first:
 neuromz --profile gpu show device
 # Device on server 192.168.100.26:6769 (profile gpu), user laptop, project default: cuda (the server's default; ...)
 #   cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6143 MiB (5132 free; ...)
-# Server: neuromz-server 2.0.0-dev, protocol 1.0, library 2.0.0-dev; you are laptop (session c1)
+# Server: neuromz-server 2.0.0, protocol 1.0, library 2.0.0; you are laptop (session c1)
 ```
 
 How remote work is organised:
@@ -139,7 +139,7 @@ yours is the default. Every command says where it acted:
 
 ```sh
 neuromz --profile work show server            # limits, settings in force, capabilities
-# Server 192.168.100.26:6769 (profile work), user alice, project forecasts: neuromz-server 2.0.0-dev (build ...), ...
+# Server 192.168.100.26:6769 (profile work), user alice, project forecasts: neuromz-server 2.0.0 (build ...), ...
 neuromz --profile work project list            # the projects you can see (* = your default)
 neuromz --profile work project use forecasts   # remembered for this profile (client.state)
 neuromz --profile work --project scratch models list
@@ -357,7 +357,7 @@ Activations: `linear sigmoid tanh relu leaky_relu[=ALPHA] softmax` (and
 `gelu`, `gelu_tanh` in Transformer blocks). Inits: `auto xavier he`
 `orthogonal` (`auto`: He before relu, Xavier otherwise; orthogonal recurrent
 weights). The whole grammar: the library's
-[DESIGN §8](https://github.com/mzprog/neuromz/blob/2.0.0-dev/docs/DESIGN.md#8-cli).
+[DESIGN §8](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md#8-cli).
 
 **Presets**: `mnist-cnn`, `mnist-mlp`, `cifar10-cnn`, `cifar10-vgg`,
 `names`, `char-rnn`, `names-lstm`, `char-lstm`, `arabic-text`,
@@ -843,7 +843,7 @@ beside regression outputs with heads, e.g. `--loss "mse:0-1,bce:2"`
 
 ## Limitations
 
-Stated as they are on `2.0.0-dev`:
+Stated as they are in 2.0.0:
 
 * **Numbers in sequence** (`new 32x4 lstm:16 last 1`) feed recurrent and
   Transformer layers (with `proj:D` before a `pos`/`block`); text models

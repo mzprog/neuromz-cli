@@ -59,7 +59,7 @@ out of time.
 
 ```
 $ neuromz-server --version
-neuromz-server 2.0.0-dev (build 83d52e0 2026-12-01; library 2.0.0-dev, build 5788ea6 2026-12-01; protocol 1.0.0-dev, build 585e4e5 2026-12-01)
+neuromz-server 2.0.0 (build 83d52e0 2026-12-01; library 2.0.0, build 5788ea6 2026-12-01; protocol 1.0.0, build 585e4e5 2026-12-01)
 ```
 
 ## 2. A first run
@@ -104,7 +104,7 @@ per event, in logfmt:
 ```
 ts=2026-12-01T06:13:10Z level=info event=accounts mode=tokens users=0 tokens=0 projects=1 file=/home/me/nmz-test/state/accounts.json
 ts=2026-12-01T06:13:10Z level=info event=store models=0 datasets=0 models_dir=/home/me/nmz-test/state/models datasets_dir=/home/me/nmz-test/state/datasets
-ts=2026-12-01T06:13:10Z level=info event=start version=2.0.0-dev build="83d52e0 2026-12-01" protocol=1.0 library=2.0.0-dev library_build="5788ea6 2026-12-01" device=cpu cuda="not built in (configure with -DNMZ_CUDA=ON)" auth=tokens tokens=1 max_concurrent=1 config=server.conf
+ts=2026-12-01T06:13:10Z level=info event=start version=2.0.0 build="83d52e0 2026-12-01" protocol=1.0 library=2.0.0 library_build="5788ea6 2026-12-01" device=cpu cuda="not built in (configure with -DNMZ_CUDA=ON)" auth=tokens tokens=1 max_concurrent=1 config=server.conf
 ts=2026-12-01T06:13:10Z level=info event=listen address=127.0.0.1 port=6769 protocol=1.0
 ```
 
@@ -158,7 +158,7 @@ $ neuromz show device
 Device on server 127.0.0.1:6769 (profile test), user admin, project default: cpu (the server's default; --device or `set --device` asks for another)
   cpu    ready: host CPU (1 thread), CPU kernels fast (avx2+fma)
   cuda   not usable: not built in (configure with -DNMZ_CUDA=ON)
-Server: neuromz-server 2.0.0-dev, protocol 1.0, library 2.0.0-dev; you are admin (session c1)
+Server: neuromz-server 2.0.0, protocol 1.0, library 2.0.0; you are admin (session c1)
 ```
 
 Every remote command says where it ran: the server, the profile, the
@@ -868,7 +868,7 @@ Device on server 127.0.0.1:6769 (profile test), user admin, project default: cud
          per-thread GPU states: 1 (0 held by a thread now), 4.0 MiB of the 4.0 MiB held
          GPU driver: native by default (cuDNN 9.28.1 there, 0 convolution calls so far; --gpu-driver chooses per command)
          holding: idle 0 s, released in 1800 s (kept alive 1800 s more)
-Server: neuromz-server 2.0.0-dev, protocol 1.0, library 2.0.0-dev; you are admin (session c4)
+Server: neuromz-server 2.0.0, protocol 1.0, library 2.0.0; you are admin (session c4)
 
 $ neuromz release
 Released the GPU of server 127.0.0.1:6769 (profile test), user admin, project default: 4.0 MiB given back, and the CUDA context; 0.0 MiB still held by models in use

@@ -41,7 +41,7 @@ which allows downloading and processing it with attribution (this file is
 the attribution: Arabic Wikisource contributors, page history linked from
 each chapter). Nothing of it is committed to this repository.
 
-The library's `scripts/get_text.sh` (or `get_text.ps1` on Windows; [neuromz](https://github.com/mzprog/neuromz/tree/2.0.0-dev/scripts)) fetches the raw wikitext of each chapter at a fixed
+The library's `scripts/get_text.sh` (or `get_text.ps1` on Windows; [neuromz](https://github.com/mzprog/neuromz/tree/v2.0.0/scripts)) fetches the raw wikitext of each chapter at a fixed
 revision id (`index.php?oldid=N&action=raw`; a revision never changes, so its
 SHA-256 is stable even when the page is edited later), in the order of the
 book's index page, and checks every checksum. `scripts/strip_wikitext.awk`

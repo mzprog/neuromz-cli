@@ -4,11 +4,10 @@ From nothing to a trained network in about five minutes: build the
 `neuromz` program, then train a small classifier on the Iris flowers,
 test it, ask it about one flower, save it and load it again.
 
-There are no releases yet (the version is `2.0.0-dev`), so this guide
-builds the program from source: a C11 program with no dependencies beyond
-CMake and a C compiler. On Linux, a package built by CI (the README's
-"Linux packages") needs no build at all: unpack it and run `./neuromz`
-where this guide writes `./build/neuromz`.
+This guide builds the program from source (version 2.0.0): a C11 program
+with no dependencies beyond CMake and a C compiler. The release's packages
+need no build at all (the README's "Linux packages"; Windows zips alike):
+unpack one and run `./neuromz` where this guide writes `./build/neuromz`.
 
 ## 1. Get the program
 
@@ -19,7 +18,7 @@ Debian or Ubuntu:
 
 ```sh
 sudo apt install build-essential cmake git
-git clone -b 2.0.0-dev https://github.com/mzprog/neuromz-cli.git
+git clone -b v2.0.0 https://github.com/mzprog/neuromz-cli.git
 cd neuromz-cli
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release      # fetches the library and the protocol at pinned commits
 cmake --build build -j
@@ -33,7 +32,7 @@ its build (git commit and date; yours will differ):
 
 ```
 $ ./build/neuromz --version
-neuromz-cli 2.0.0-dev (build 0a5828b 2026-12-01; library 2.0.0-dev, build 5788ea6 2026-12-01; protocol 1.0.0-dev, build 585e4e5 2026-12-01)
+neuromz-cli 2.0.0 (build 0a5828b 2026-12-01; library 2.0.0, build 5788ea6 2026-12-01; protocol 1.0.0, build 585e4e5 2026-12-01)
 ```
 
 Options you do not need for this guide: `-DNMZ_OPENMP=ON` (several CPU
@@ -47,7 +46,7 @@ You need Visual Studio 2019 16.8 or newer (MSVC, with its C compiler),
 CMake 3.21 or newer and git. In PowerShell:
 
 ```powershell
-git clone -b 2.0.0-dev https://github.com/mzprog/neuromz-cli.git
+git clone -b v2.0.0 https://github.com/mzprog/neuromz-cli.git
 cd neuromz-cli
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release

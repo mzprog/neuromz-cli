@@ -27,8 +27,8 @@ LSTM and GRU gates, and attention.
   NeuroMZ protocol (profiles in `client.conf`, `--profile`, training
   progress pushed by the server) — train on a GPU machine from a laptop
 
-NeuroMZ is in active development, with no releases yet (the version is
-`2.0.0-dev`; development happens on the `2.0.0-dev` branch).
+This is neuromz-cli 2.0.0, released on 2026-12-02 (development continues
+on the `2.0.0-dev` branch).
 
 Using NeuroMZ from another project, a script or an AI agent (build, remote
 GPU profiles, data formats, the stable output lines, exit codes and the
@@ -41,10 +41,10 @@ More documents:
 | [`docs/QUICKSTART.md`](docs/QUICKSTART.md) | from nothing to a trained network in about five minutes (Iris), Linux and Windows |
 | [`docs/TRACE.md`](docs/TRACE.md) | a tutorial on the trace: every step a 2-2-1 net, a convolution and an attention step compute |
 | [`docs/SERVER.md`](docs/SERVER.md) | running neuromz-server: configuration, accounts, the queue, caches, GPU settings, services, troubleshooting |
-| [BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/2.0.0-dev/docs/BENCHMARKS.md) | NeuroMZ against PyTorch on the CPU and the GPU, from the library's measured decisions |
+| [BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/BENCHMARKS.md) | NeuroMZ against PyTorch on the CPU and the GPU, from the library's measured decisions |
 
 The library — the C API, its design, its tests — is
-[mzprog/neuromz](https://github.com/mzprog/neuromz) ([design and decisions](https://github.com/mzprog/neuromz/blob/2.0.0-dev/docs/DESIGN.md);
+[mzprog/neuromz](https://github.com/mzprog/neuromz) ([design and decisions](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md);
 the decisions every repository shares are also in [`docs/DESIGN.md`](docs/DESIGN.md));
 this repository is the program, its smoke test, the small example datasets
 and the benchmarks behind the results below. `neuromz --version` names the
@@ -69,9 +69,9 @@ adds the CUDA module and cuBLAS for an NVIDIA GPU. They run on **Ubuntu
 or newer**, with nothing else installed (GCC's OpenMP runtime is in the
 package's `lib/`). The package's `INSTALL.md` (here
 [`dist/INSTALL-LINUX.md`](dist/INSTALL-LINUX.md)) says how to install
-them. Until the 2.0.0 release they are the artifacts of the Packages
-workflow's runs on `pre-release`; `dist/package-linux.sh` builds them on
-any Linux machine.
+them. They come with the 2.0.0 release (the Packages workflow builds them for
+each release tag); `dist/package-linux.sh` builds them on any Linux
+machine.
 
 ## Build
 
@@ -218,7 +218,7 @@ Device on server 192.168.1.20:6769 (profile gpu), user alice, project default: c
   cpu    ready: host CPU (1 thread), CPU kernels fast (avx2+fma)
   cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6143 MiB (5132 free; jobs hold 0.0 MiB, may hold 5132)
          ...
-Server: neuromz-server 2.0.0-dev, protocol 1.0, library 2.0.0-dev; you are alice (session c1)
+Server: neuromz-server 2.0.0, protocol 1.0, library 2.0.0; you are alice (session c1)
 
 $ neuromz --profile gpu new --preset mnist-cnn --name digits
 Preset mnist-cnn: small convolutional network for MNIST digits
@@ -1309,7 +1309,7 @@ is marked `[yours]`; the rest is still explained.
 | dense | `N[:ACT][:INIT]` (or `dense:N:...`) |
 | conv | `conv:FILTERS:K[:ACT][:INIT][:stride=S][:pad=P\|same]`, `K` = `3` or `3x5` |
 | pooling, other | `pool:K[:stride=S]` (max), `pool:KxL`, `avgpool:K[xL]` (or `pool:K:avg`), `:stride=SxT`; `bn` (`batchnorm[:momentum=M][:eps=E]`); `flatten` (automatic before dense), `dropout:RATE` |
-| sequences, residual | `proj:D[:ACT][:INIT]` (a dense layer on every step), `last` / `tmean` (the last step / the mean over steps), `'res(SPEC,SPEC,...)'` (y = x + f(x); quote it in a shell) — the library's [DESIGN §8](https://github.com/mzprog/neuromz/blob/2.0.0-dev/docs/DESIGN.md#8-cli) |
+| sequences, residual | `proj:D[:ACT][:INIT]` (a dense layer on every step), `last` / `tmean` (the last step / the mean over steps), `'res(SPEC,SPEC,...)'` (y = x + f(x); quote it in a shell) — the library's [DESIGN §8](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md#8-cli) |
 | activations | `linear`, `sigmoid`, `tanh`, `relu`, `leaky_relu[=ALPHA]`, `softmax`, `gelu`, `gelu_tanh` |
 | init | `auto` (He before relu and for conv, Xavier otherwise; orthogonal for recurrent layers), `xavier`, `he`, `orthogonal` (recurrent layers only) |
 | loss | `--loss mse` (½·squared error), `cross_entropy`/`ce` (fused with a softmax output), `huber[:delta=D]`, `gaussian_nll`/`gauss` (a mean and a log-variance per target), `bce`, or heads over output ranges (`mse:0-1,bce:2`, `:w=W` weights); all but mse and ce train without a loss target |
@@ -1482,7 +1482,7 @@ products; the default). Both pass the same gradient checks and agree to
 | im2col (default) | 5.0 s (2.1× faster; 2.1–2.4× over repeated runs) |
 
 With `-O2` instead of `-O3` im2col was only ~1.1× faster: GCC 12's `-O2` does
-not vectorise the inner loops, so `-O3` is now the default ([DESIGN](https://github.com/mzprog/neuromz/blob/2.0.0-dev/docs/DESIGN.md) decision 46).
+not vectorise the inner loops, so `-O3` is now the default ([DESIGN](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md) decision 46).
 
 **Recurrent text models: RNN vs LSTM vs GRU** (`sh examples/benchmark_gated.sh`,
 part of `--target bench`): the same parameter budget for the three
