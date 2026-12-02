@@ -35,3 +35,19 @@ nmz_missing_imports() {
     done
     return $nmz_m
 }
+
+# --- the checks of dist/test-package-windows.sh, on the program's outputs (files; CRLF is ignored)
+#   nmz_cpu_fallback FILE      show device: auto is the CPU with the short note of a machine without a usable GPU
+#   nmz_gpu_ready FILE         show device: the cuda line says ready
+#   nmz_trained FILE DEVICE    a train's output: on DEVICE (its "device:" line), epoch lines, no error
+#   nmz_same_generation A B    two generate outputs: the same text (the timing line after it aside)
+nmz_cpu_fallback() { tr -d '\r' <"$1" | grep -q '^Device: cpu \[auto\] no usable GPU, using the CPU$'; }
+nmz_gpu_ready() { tr -d '\r' <"$1" | grep -E -q '^ *cuda +ready'; }
+nmz_trained() {
+    tr -d '\r' <"$1" >"$1.lf" || return 1
+    grep -E -q "^ *device: $2 " "$1.lf" && grep -q '^  epoch ' "$1.lf" && ! grep -q '^error:\|^warning:' "$1.lf"
+}
+nmz_same_generation() {
+    nmz_a=$(tr -d '\r' <"$1" | sed '/^(generated/,$d') && nmz_b=$(tr -d '\r' <"$2" | sed '/^(generated/,$d') &&
+        [ -n "$nmz_a" ] && [ "$nmz_a" = "$nmz_b" ]
+}
