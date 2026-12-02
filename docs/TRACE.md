@@ -43,7 +43,7 @@ Saved to xor.nmz
 
 $ neuromz -m xor.nmz train xor.csv --epochs 100 -o xor.nmz
 Training on xor.csv: 4 samples, 2 input(s), 1 output(s)
-  device: cpu [auto] no CUDA module, using the CPU
+  device: cpu [auto] no usable GPU, using the CPU
   sgd lr 0.5, momentum 0.9, batch 32, max epochs 100, target loss 0.001, shuffle on
   (batch 32 > 4 samples: using the full dataset as one batch)
   …

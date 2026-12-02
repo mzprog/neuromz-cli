@@ -1,9 +1,10 @@
-# The Linux packages (DESIGN C45): built on Ubuntu 22.04 (glibc 2.35: they run on Ubuntu 22.04+ and
-# Debian 12+), uploaded as this run's artifacts (90 days), then tested in clean containers: QUICKSTART's
-# steps with the core package, then the CUDA package unpacked over it (no GPU here: the module loads and
-# says there is no driver). The same scripts build and test a package on any Linux machine:
-#   NMZ_SERVER_SRC=../neuromz-server sh dist/package-linux.sh out
-#   sh dist/test-package.sh core out/stage/neuromz-VERSION-linux-x64
+# The Linux package (DESIGN C45, C46): one archive with everything, the CUDA module and cuBLAS included,
+# built on Ubuntu 22.04 (glibc 2.35: it runs on Ubuntu 22.04+ and Debian 12+), uploaded as this run's
+# artifact (90 days), then tested in clean containers without a GPU or a driver: the module loads and says
+# there is no driver, a training runs on the CPU, QUICKSTART's steps give the guide's output. The same
+# scripts build and test the package on any Linux machine:
+#   CUDA=/path/to/cuda NMZ_SERVER_SRC=../neuromz-server sh dist/package-linux.sh out
+#   sh dist/test-package.sh out/stage/neuromz-VERSION-linux-x64
 name: Packages
 
 on:
@@ -17,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    name: Build the Linux packages (Ubuntu 22.04, glibc 2.35, CUDA 13.5.0)
+    name: Build the Linux package (Ubuntu 22.04, glibc 2.35, CUDA 13.5.0)
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
@@ -28,14 +29,15 @@ jobs:
           echo "server at $ref"
           git clone -q https://github.com/mzprog/neuromz-server.git server
           git -C server checkout -q "$ref"
-      - name: CUDA 13.5.0 (nvcc, nvvm, runtime, headers, cuBLAS) from NVIDIA's redistributable archives
+      - name: CUDA 13.5.0 (nvcc, nvvm, runtime, headers, cuBLAS, cuobjdump) from NVIDIA's redistributable archives
         run: |
           set -euo pipefail
           base=https://developer.download.nvidia.com/compute/cuda/redist
           curl -fsSL "$base/redistrib_13.5.0.json" -o redist.json
           mkdir -p "$HOME/cuda"
-          for pkg in cuda_nvcc cuda_cudart cuda_crt cccl libnvvm libcublas; do
+          for pkg in cuda_nvcc cuda_cudart cuda_crt cccl libnvvm libcublas cuda_cuobjdump; do
             rel=$(jq -r --arg p "$pkg" '.[$p]["linux-x86_64"].relative_path' redist.json)
+            if [ "$rel" = null ]; then [ "$pkg" = cuda_cuobjdump ] && { echo "no $pkg in this release"; continue; }; exit 1; fi
             curl -fsSL "$base/$rel" -o pkg.tar.xz
             tar -xf pkg.tar.xz --strip-components=1 -C "$HOME/cuda"
             rm pkg.tar.xz
@@ -52,7 +54,7 @@ jobs:
         run: |
           set +e -uo pipefail # every check below sets bad itself
           bad=0
-          s=$(ls -d out/stage/neuromz-*-linux-x64); c=$(ls -d out/stage/cuda/neuromz-*-linux-x64)
+          s=$(ls -d out/stage/neuromz-*-linux-x64); c=$s
           {
             echo "packages:"; (cd out && ls -l *.tar.gz && cat SHA256SUMS)
             for f in "$s/neuromz" "$s/neuromz-server"; do
@@ -61,9 +63,12 @@ jobs:
             echo "the module's exports:"; nm -D --defined-only "$c/libneuromz_cuda.so"
             echo "the module's imports (ldd -r):"; ldd -r "$c/libneuromz_cuda.so" 2>&1
             for l in libcublas.so.13 libcublasLt.so.13; do echo "$l:"; readelf -d "$c/$l" | grep -E "SONAME|NEEDED|R.*PATH"; done
+            echo "the module's GPU code (machine code, PTX):"
+            [ -x "$CUDA/bin/cuobjdump" ] && "$CUDA/bin/cuobjdump" --list-elf "$c/libneuromz_cuda.so" | sed -n 's/.*\.\(sm_[0-9a-z]*\)\..*/  machine code \1/p' | sort -u
+            [ -x "$CUDA/bin/cuobjdump" ] && "$CUDA/bin/cuobjdump" --list-ptx "$c/libneuromz_cuda.so" | sed -n 's/.*\.\(sm_[0-9a-z]*\)\..*/  PTX \1/p' | sort -u
             echo "the newest glibc symbol versions needed:"
             objdump -T "$s/neuromz" "$s/neuromz-server" "$c/libneuromz_cuda.so" | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -2
-            echo "contents:"; tar -tzvf out/neuromz-*-linux-x64.tar.gz | awk '{print $3, $6}'; tar -tzvf out/neuromz-*-linux-x64-cuda.tar.gz | awk '{print $3, $6}'
+            echo "contents:"; tar -tzvf out/neuromz-*-linux-x64.tar.gz | awk '{print $3, $6}'
           } >imports.txt 2>&1
           cat imports.txt
           for f in "$s/neuromz" "$s/neuromz-server"; do
@@ -71,11 +76,11 @@ jobs:
           done
           if ldd -r "$c/libneuromz_cuda.so" 2>&1 | grep -q "undefined symbol"; then echo "::error::the module has undefined symbols"; bad=1; fi
           msg=$(sed 's/%/%25/g; s/\r//g' imports.txt | awk '{printf "%s%%0A", $0}' | cut -c1-60000)
-          echo "::notice title=the packages::$msg"
+          echo "::notice title=the package::$msg"
           exit $bad
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-packages
+          name: linux-package
           path: |
             out/*.tar.gz
             out/SHA256SUMS
@@ -102,9 +107,9 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
-          name: linux-packages
+          name: linux-package
           path: pkg
-      - name: QUICKSTART with the core package, then the CUDA package over it
+      - name: The package without a GPU or a driver (QUICKSTART, show device, a training on the CPU)
         run: |
           set -o pipefail
           docker run --rm -v "$PWD/pkg:/pkg:ro" -v "$PWD/dist:/dist:ro" "${{ matrix.image }}" sh -c '
@@ -113,9 +118,7 @@ jobs:
             cd /pkg && sha256sum -c SHA256SUMS && cd /root
             mkdir nmz
             tar -xzf /pkg/neuromz-*-linux-x64.tar.gz -C nmz --strip-components=1
-            sh /dist/test-package.sh core nmz
-            tar -xzf /pkg/neuromz-*-linux-x64-cuda.tar.gz -C nmz --strip-components=1
-            sh /dist/test-package.sh cuda nmz
+            sh /dist/test-package.sh nmz
           ' 2>&1 | tee test.log
       - name: The test's results (as a notice, which the public REST API returns without a token)
         run: |

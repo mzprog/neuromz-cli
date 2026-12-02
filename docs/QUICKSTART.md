@@ -4,11 +4,13 @@ From nothing to a trained network in about five minutes: build the
 `neuromz` program, then train a small classifier on the Iris flowers,
 test it, ask it about one flower, save it and load it again.
 
-There are no releases yet (the version is `2.0.0-dev`), so this guide
-builds the program from source: a C11 program with no dependencies beyond
-CMake and a C compiler. On Linux, a package built by CI (the README's
-"Linux packages") needs no build at all: unpack it and run `./neuromz`
-where this guide writes `./build/neuromz`.
+This guide builds the program from source: a C11 program with no
+dependencies beyond CMake and a C compiler. A package (the README's
+"Packages": one archive for Linux, one zip for Windows) needs no build at
+all: unpack it and run `./neuromz` where this guide writes `./build/neuromz`.
+The outputs below are those of a machine without a usable GPU, where the
+program computes on the CPU; with one, the device lines and the numbers
+differ (`--device cpu` gives these).
 
 ## 1. Get the program
 
@@ -113,7 +115,7 @@ Input 4   4 value(s) per sample
   target loss              0.07            [default] stop when the average cross-entropy <= 0.07 (~93% probability on the right class); lower mostly memorises the data
   shuffle                  on              [default] visit samples in a new random order every epoch
   seed                     42              [default] same seed => same initial weights and same shuffling, every run
-  device                   cpu             [auto]    no CUDA module, using the CPU
+  device                   cpu             [auto]    no usable GPU, using the CPU
 Created a network with 67 parameters.
 Saved to iris.nmz
 ```
@@ -128,7 +130,7 @@ Every value can be set: `neuromz help new`.
 ```
 $ ./build/neuromz -m iris.nmz train examples/iris_train.csv -o iris.nmz
 Training on examples/iris_train.csv: 120 samples, 4 input(s), 3 output(s)
-  device: cpu [auto] no CUDA module, using the CPU
+  device: cpu [auto] no usable GPU, using the CPU
   sgd lr 0.02, momentum 0.9, batch 32, max epochs 5000, target loss 0.07, shuffle on
   (each epoch line: the whole training set re-evaluated after the epoch's updates; the live bar shows the last batch)
   epoch      1   loss 1.5431     (ppl   4.68)  train accuracy  33.3%   lr 0.02        0.0s

@@ -29,6 +29,25 @@ NeuroMZ repository ([`docs/DESIGN.md`](docs/DESIGN.md) C1–C4).
 - **Lazy windows train faster on the GPU** (the library's decision 225):
   cut on the device, the same weights.
 
+### One package per system — 2026-12-02
+
+- **One package per system, with everything** (DESIGN C46):
+  `neuromz-VERSION-linux-x64.tar.gz` and `neuromz-VERSION-windows-x64.zip`
+  hold the programs, the guides, the examples, the configurations, the
+  CUDA module, NVIDIA's cuBLAS and its EULA. No separate CUDA package: the
+  same program computes on an NVIDIA GPU when it can and on the CPU
+  otherwise. The packaging and test scripts for both systems are in
+  `dist/` (`package-linux.sh`, `test-package.sh`, `package-windows.sh`,
+  `test-package-windows.sh`, `quickstart_check.py`, `srvdev-windows.sh`);
+  the Packages workflow builds and tests the Linux one in clean
+  `ubuntu:22.04` and `debian:12` containers (no GPU, no driver).
+- **A machine without a GPU gets one short note**, `device cpu [auto] no
+  usable GPU, using the CPU` (the library's decision 226), in the guides
+  and the README; an old GPU or driver is named with what to do.
+- `dist/INSTALL-WINDOWS.md`; both INSTALL texts and the README for the
+  single package. The third-party notices add the Unicode Character
+  Database 15.1.0 (Unicode License v3) and the CUDA parts.
+
 ### Linux packages — 2026-12-02
 
 - **Two Linux archives** (DESIGN C45), built by the new workflow
