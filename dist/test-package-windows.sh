@@ -8,7 +8,8 @@
 #      greedy text on the CPU when NMZ_GPT2 names a gpt2.nmz;
 #   B. the GPU visible: show device, the same MLP on the GPU (compared with the CPU's), GPT-2's text on the GPU
 #      (compared with the CPU's), the server with the GPU.
-# The program never reads the user's client.conf: NEUROMZ_CLIENT_CONFIG names a file inside TESTDIR.
+# The program never reads the user's client.conf: NEUROMZ_CLIENT_CONFIG names a file inside TESTDIR. Exit status
+# 0 when QUICKSTART gave the guide's output (the other parts are printed for reading).
 # Environment: PY (a Python 3 for quickstart_check.py and the MLP's data) [python], NMZ_GPT2 [none].
 set -u
 ZIP=$1; T=$2
@@ -33,7 +34,9 @@ echo "=== the package: $(ls | tr '\n' ' ')"
 echo "=== A. the GPU hidden (CUDA_VISIBLE_DEVICES=-1)"
 export CUDA_VISIBLE_DEVICES=-1
 echo "=== A. QUICKSTART, command by command"
-"$PY" -I "$HERE/quickstart_check.py" "$(cygpath -w "$D/docs/QUICKSTART.md")" "$(cygpath -w "$D")"
+fails=0
+"$PY" -I "$HERE/quickstart_check.py" "$(cygpath -w "$D/docs/QUICKSTART.md")" "$(cygpath -w "$D")" || {
+    echo "FAIL QUICKSTART differs from the guide (above)"; fails=$((fails + 1)); }
 echo "=== A. show device"
 "$N" show device 2>&1 | tr -d '\r'
 echo "=== A. the package's server (random port, isolated state)"
@@ -82,3 +85,6 @@ print('GPT-2: the CPU and GPU texts are the same' if a==b else 'GPT-2: the CPU a
 fi
 echo "=== B. the package's server with the GPU"
 sh "$HERE/srvdev-windows.sh" "$D" "$D/neuromz.exe" "$T/srv-cuda"
+echo
+echo "test-package-windows: $fails check(s) failed (QUICKSTART; the rest above is for reading: show device, the MLP, GPT-2)"
+[ "$fails" -eq 0 ]

@@ -72,9 +72,13 @@ jobs:
           } >imports.txt 2>&1
           cat imports.txt
           for f in "$s/neuromz" "$s/neuromz-server"; do
-            if ldd "$f" | grep -E -q "libcuda|libcudart|libcublas"; then echo "::error::$f imports a CUDA library"; bad=1; fi
+            # ldd's output to a file, then grep: in a pipeline under pipefail, grep -q stopping at its first match
+            # can kill ldd with SIGPIPE, and the pipeline's status would then hide the match
+            ldd "$f" >ldd.txt 2>&1 || { echo "::error::ldd $f failed"; bad=1; }
+            if grep -E -q "libcuda|libcudart|libcublas" ldd.txt; then echo "::error::$f imports a CUDA library"; bad=1; fi
           done
-          if ldd -r "$c/libneuromz_cuda.so" 2>&1 | grep -q "undefined symbol"; then echo "::error::the module has undefined symbols"; bad=1; fi
+          ldd -r "$c/libneuromz_cuda.so" >ldd.txt 2>&1 || { echo "::error::ldd -r of the module failed"; bad=1; }
+          if grep -q "undefined symbol" ldd.txt; then echo "::error::the module has undefined symbols"; bad=1; fi
           msg=$(sed 's/%/%25/g; s/\r//g' imports.txt | awk '{printf "%s%%0A", $0}' | cut -c1-60000)
           echo "::notice title=the package::$msg"
           exit $bad
