@@ -730,3 +730,27 @@ C46. **One archive for Linux and one zip for Windows, each with
       the Unicode License v3 text, and list cuBLAS and the CUDA runtime in
       the module under NVIDIA's EULA. `dist/INSTALL-LINUX.md` and
       `dist/INSTALL-WINDOWS.md` become each package's `INSTALL.md`.
+    - **Every check, both ways (2026-12-02).** The Windows check found
+      two checks that could not pass on a correct build: the CUDA-import
+      check of `package-windows.sh` (no `pipefail`: `deps | grep | sed`
+      took sed's status) and QUICKSTART's `--version` line in
+      `quickstart_check.py` (its build ids differ on every build). Each
+      check of the packaging and its tests was then asked both questions
+      (can it pass on a correct build, can it fail on a broken one) and is
+      now run both ways: on real Linux builds and packages, and on broken
+      ones or fake tool outputs (`tests/package_checks_test.sh`,
+      `tests/linux_package_checks_test.sh`,
+      `tests/quickstart_check_test.sh`). What changed: the `--version` line
+      is compared with its build ids and dates normalized, by both
+      QUICKSTART checkers (Linux's skipped it); a guide with fewer than 8
+      commands fails; the Linux test needs the GPU parts unless the
+      package was built without CUDA, checks the RUNPATH string itself,
+      the server's version against the program's, and no longer takes the
+      word "error" in a default's explanation for an error; the Packages
+      workflow's checks are `dist/check-linux-package.sh` (no CUDA import,
+      the module's symbols and exports, the newest glibc symbol at most
+      2.35, the GPU code list, the documents and notices) instead of
+      greps that could not fail; `srvdev-windows.sh` fails when the
+      program does not reach the server; `test-package-windows.sh` fails
+      on any of its checks, not on QUICKSTART alone. Every package test
+      runs the program through the isolation guard (C40).

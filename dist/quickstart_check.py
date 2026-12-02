@@ -1,29 +1,54 @@
-"""quickstart_check.py QUICKSTART.md PACKAGE_DIR (DESIGN C46; used by dist/test-package-windows.sh): run every
-`./build/neuromz ...` command of QUICKSTART's code blocks with PACKAGE_DIR's neuromz.exe, in PACKAGE_DIR, and compare
-its output (stdout and stderr) with the guide's, line by line; only the timings (`0.0s`, `0.1s`) are normalized, and a
-guide line `…` ends the comparison of that block. `$ cat lesson.txt` writes the file the guide shows; `< lesson.txt` feeds it. The caller sets the environment
-(NEUROMZ_CLIENT_CONFIG isolated, the PATH without CUDA). Exit 0 when every command matches."""
+"""quickstart_check.py QUICKSTART.md PACKAGE_DIR [--program CMD...] (DESIGN C46): run every `./build/neuromz ...`
+command of QUICKSTART's plain ``` blocks with the package's program, in PACKAGE_DIR, and compare its output (stdout
+and stderr) with the guide's, line by line. Used by dist/test-package-windows.sh, and by tests/quickstart_check_test.sh
+on Linux (the same checks as dist/test-package.sh's).
+
+What is not compared, because it differs on every correct build:
+  - timings (`0.0s`, `0.1s`);
+  - the build ids and dates of `--version` (`build 0a5828b 2026-12-01`: the guide says "yours will differ"); the
+    versions (neuromz-cli 2.0.0, library 2.0.0, protocol 1.0.0) and the line's shape are compared.
+A guide line `…` ends the comparison of that block; otherwise extra output is a difference. `$ cat lesson.txt` writes
+the file the guide shows; `< lesson.txt` feeds it. Commands that are not the program (`head`) are skipped.
+
+--program CMD...: the program to run instead of PACKAGE_DIR's neuromz(.exe), as a command and its first arguments
+(the isolation guard's wrapper, say). The caller sets the environment (NEUROMZ_CLIENT_CONFIG isolated). Exit 0 when
+every command matches and at least 8 commands were compared; 1 otherwise; 2 on a usage error."""
 import os
 import re
 import subprocess
 import sys
 
+MIN_COMMANDS = 8
+
+if len(sys.argv) < 3:
+    sys.stderr.write(__doc__)
+    sys.exit(2)
 guide, pkg = sys.argv[1], sys.argv[2]
-exe = os.path.join(pkg, 'neuromz.exe')
+if len(sys.argv) > 3:
+    if sys.argv[3] != '--program' or len(sys.argv) < 5:
+        sys.stderr.write('usage: quickstart_check.py QUICKSTART.md PACKAGE_DIR [--program CMD...]\n')
+        sys.exit(2)
+    program = sys.argv[4:]
+else:
+    exe = os.path.join(pkg, 'neuromz.exe')
+    program = [exe if os.path.exists(exe) else os.path.join(pkg, 'neuromz')]
 lines = open(guide, encoding='utf-8').read().split('\n')
 
-# commands and their expected output, from the ``` blocks
-cmds = []  # (command line, expected lines, file to write or None)
-inblock = False
+# commands and their expected output, from the plain ``` blocks (not ```sh or ```powershell: build steps)
+cmds = []  # [command line, expected lines]
+infence = plain = False
 cur = None
 for ln in lines:
     if ln.startswith('```'):
-        if inblock and cur:
-            cmds.append(cur)
-            cur = None
-        inblock = not inblock
+        if infence:
+            if cur:
+                cmds.append(cur)
+                cur = None
+            infence = plain = False
+        else:
+            infence, plain = True, ln.strip() == '```'
         continue
-    if not inblock:
+    if not plain:
         continue
     if ln.startswith('$ '):
         if cur:
@@ -33,8 +58,13 @@ for ln in lines:
         cur[1].append(ln)
 
 timing = re.compile(r'\b\d+\.\d+s\b')
+# a build id and its date: a git short SHA (with -dirty for a modified tree) or "unknown", and YYYY-MM-DD
+build = re.compile(r'\bbuild (?:[0-9a-f]{7,40}(?:-dirty)?|unknown) \d{4}-\d{2}-\d{2}\b')
+
+
 def norm(s):
-    return timing.sub('T', s.rstrip())
+    return build.sub('build B', timing.sub('T', s.rstrip()))
+
 
 ok = bad = 0
 for cmd, expect in cmds:
@@ -54,7 +84,7 @@ for cmd, expect in cmds:
         i = args.index('<')
         stdin = open(os.path.join(pkg, args[i + 1]), 'rb').read()
         args = args[:i] + args[i + 2:]
-    r = subprocess.run([exe] + args, cwd=pkg, input=stdin, capture_output=True)
+    r = subprocess.run(program + args, cwd=pkg, input=stdin, capture_output=True)
     got = (r.stdout + r.stderr).decode('utf-8', 'replace').replace('\r', '').split('\n')
     while got and not got[-1].strip():
         got.pop()
@@ -76,4 +106,7 @@ for cmd, expect in cmds:
         ok += 1
         print('same (exit %d, %d lines): neuromz%s' % (r.returncode, len(expect), cmd[len('./build/neuromz'):]))
 print('%d commands the same as QUICKSTART, %d differ' % (ok, bad))
+if ok + bad < MIN_COMMANDS:
+    print('only %d commands found in %s (at least %d expected): the guide was not read' % (ok + bad, guide, MIN_COMMANDS))
+    sys.exit(1)
 sys.exit(1 if bad else 0)

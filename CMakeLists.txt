@@ -175,7 +175,28 @@ else()
   find_program(NMZ_BASH NAMES bash)
 endif()
 if(NMZ_BASH)
-  add_test(NAME package_checks COMMAND ${NMZ_BASH} tests/package_checks_test.sh WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+  # with this build's program (the output checks on real outputs) and, outside Windows, the server (srvdev)
+  set(_nmz_srv "")
+  if(NMZ_SERVER AND NOT WIN32)
+    set(_nmz_srv "${NMZ_SERVER}")
+  endif()
+  add_test(NAME package_checks COMMAND ${NMZ_BASH} tests/package_checks_test.sh $<TARGET_FILE:neuromz_cli> ${_nmz_srv}
+           WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+  set_tests_properties(package_checks PROPERTIES FIXTURES_REQUIRED built)
+endif()
+if(NMZ_SH AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # dist/check-linux-package.sh's checks, on fake tool outputs and this build's program (ldd, objdump)
+  add_test(NAME linux_package_checks COMMAND ${NMZ_SH} tests/linux_package_checks_test.sh $<TARGET_FILE:neuromz_cli>
+           WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+  set_tests_properties(linux_package_checks PROPERTIES FIXTURES_REQUIRED built)
+  # dist/quickstart_check.py (the Windows package test's QUICKSTART checker) on this build's program: QUICKSTART's
+  # numbers are those of an x86-64 build, so there only
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    add_test(NAME quickstart_check COMMAND ${NMZ_SH} tests/quickstart_check_test.sh ${Python3_EXECUTABLE}
+             $<TARGET_FILE:neuromz_cli> WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(quickstart_check PROPERTIES FIXTURES_REQUIRED built)
+  endif()
 endif()
 
 # ------------------------------------------------- convenience targets
