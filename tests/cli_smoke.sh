@@ -982,7 +982,10 @@ head -c 300000 /dev/zero | tr '\0' 'a' >"$T/long"
 stdin_check 1 "unknown command" "$T/long"      # one 300 KB token
 # without Ctrl-Z bytes: on Windows a Ctrl-Z ends text-mode input, so garbage
 # that starts with one would be an empty script (exit status 0)
-head -c 20000 /dev/urandom | tr -d '\032' >"$T/random"
+# LC_ALL=C: in a UTF-8 locale macOS's tr stops at the first byte that is no UTF-8, leaving a few bytes or none
+# (and the shell, given nothing, exits 0)
+head -c 20000 /dev/urandom | LC_ALL=C tr -d '\032' >"$T/random"
+[ "$(wc -c <"$T/random")" -gt 19000 ] || echo "cli_smoke: the random input is only $(wc -c <"$T/random") bytes"
 check 1 "" sh -c "\"$B\" < \"$T/random\""       # binary garbage
 : >"$T/empty"
 stdin_check 0 "" "$T/empty"                     # immediate EOF
