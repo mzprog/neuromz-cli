@@ -3,6 +3,7 @@
 #include "remote.h"
 
 #include <math.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -18,12 +19,21 @@ static void show_filters(cli_state *st) {
         const nmz_tensor *W;
         int F, C, kh, kw, f, c, y, per_row = 8;
         if (strcmp(nmz_layer_type(l), "conv2d")) continue;
+        if (!found) cli_json_begin_arr("conv_layers");
         found = 1;
         W = nmz_layer_param_value(l, 0);
         F = W->shape[0];
         C = W->shape[1];
         kh = W->shape[2];
         kw = W->shape[3];
+        cli_json_begin_obj(NULL);
+        cli_json_int("layer", li);
+        cli_json_int("filters", F);
+        cli_json_int("channels", C);
+        cli_json_int("kernel_h", kh);
+        cli_json_int("kernel_w", kw);
+        cli_json_floats("weights", W->data, (int)W->size);
+        cli_json_end_obj();
         printf("[layer %d] conv2d: %d filters of %dx%d over %d channel(s)   (each filter scaled to its own min..max: "
                "' ' lowest, '@' highest)\n", li, F, kh, kw, C);
         for (c = 0; c < 1; c++) {
@@ -64,6 +74,7 @@ static void show_filters(cli_state *st) {
         }
         if (F > 4) printf("  (use `show weights` for every value)\n");
     }
+    if (found) cli_json_end_arr();
     if (!found) printf("This network has no conv2d layers (`show weights` prints dense weights).\n");
 }
 
@@ -117,7 +128,7 @@ static int show_sample(cli_state *st, long idx, const char *spec, int header) {
     if (st->net) {
         int n = nmz_net_output_size(st->net), k, best, ncls = nmz_net_class_count(st->net);
         float *y = malloc(sizeof(float) * (size_t)n);
-        /* a server's model is its structure here (C42): the server predicts */
+        /* a server's model is its structure here: the server predicts */
         int ok = y && (nmz_net_is_structure_only(st->net) && st->remote.active
                            ? remote_predict_one(st, x, ds->n_inputs, y, n) == 0
                            : nmz_net_predict(st->net, x, y) == NMZ_OK),
@@ -127,6 +138,10 @@ static int show_sample(cli_state *st, long idx, const char *spec, int header) {
             classes = 1;
             for (t = 0; t < nt && classes; t++) classes = ds->y[t] == 0.0f || ds->y[t] == 1.0f;
         }
+        cli_json_int("sample", idx);
+        cli_json_floats("inputs", x, ds->n_inputs);
+        if (ok) cli_json_floats("outputs", y, n);
+        if (ds->y && ds->n_outputs == n) cli_json_floats("targets", ds->y + (size_t)(idx - 1) * (size_t)n, n);
         if (ok && !classes) {
             /* regression (and squared error in general): the values, beside the sample's targets */
             printf("  outputs:");
@@ -165,7 +180,7 @@ static void print_shape(const nmz_layer *l) {
     }
 }
 
-/* show importance --data FILE [--groups SPEC] [--repeats N] [--seed N] [--limit N] (DESIGN C16) */
+/* show importance --data FILE [--groups SPEC] [--repeats N] [--seed N] [--limit N] */
 typedef struct rank_item {
     int g;
     double v;
@@ -176,7 +191,7 @@ static int by_delta(const void *a, const void *b) {
     return (x < y) - (x > y);
 }
 
-/* what a group's loss increase says (C31), each verdict with a reason that holds: with an
+/* what a group's loss increase says, each verdict with a reason that holds: with an
  * interval (2+ repeats) it is above 0, reaches 0, or lies below 0; with one repeat there is no
  * interval, only the one increase (exactly none, or its sign) */
 enum { V_RAISES, V_NO_EFFECT, V_BELOW, V_UNCHANGED, V_ONE_UP, V_ONE_DOWN, V_NAN, N_VERDICTS };
@@ -243,7 +258,7 @@ void cli_print_importance(const nmz_importance *imp, const char *data) {
         cli_json_num("weight_rms", imp->weight[g]);
         cli_json_str("verdict", k_verdict[verdict].json);
         cli_json_bool("no_effect", verdict == V_NO_EFFECT || verdict == V_UNCHANGED);
-        if (imp->repeat_delta) { /* each repeat's increase, beside its seed (C26) */
+        if (imp->repeat_delta) { /* each repeat's increase, beside its seed */
             int r;
             cli_json_begin_arr("repeats");
             for (r = 0; r < imp->repeats; r++) cli_json_num(NULL, imp->repeat_delta[(size_t)g * imp->repeats + r]);
@@ -254,6 +269,11 @@ void cli_print_importance(const nmz_importance *imp, const char *data) {
             cli_json_begin_arr("targets");
             for (t = 0; t < imp->n_targets; t++) cli_json_num(NULL, imp->target_delta[(size_t)g * imp->n_targets + t]);
             cli_json_end_arr();
+            if (imp->target_ci) { /* each target's 95% half-width */
+                cli_json_begin_arr("targets_ci95");
+                for (t = 0; t < imp->n_targets; t++) cli_json_num(NULL, imp->target_ci[(size_t)g * imp->n_targets + t]);
+                cli_json_end_arr();
+            }
         }
         cli_json_end_obj();
     }
@@ -286,6 +306,11 @@ void cli_print_importance(const nmz_importance *imp, const char *data) {
                 printf("  %-24.24s", imp->names[g]);
                 for (t = 0; t < nt; t++) printf(" %12.4g", imp->target_delta[(size_t)g * imp->n_targets + t]);
                 printf("\n");
+                if (imp->target_ci && !isnan(imp->target_ci[(size_t)g * imp->n_targets])) { /* each one's 95% */
+                    printf("  %-24s", "  +/- (95%)");
+                    for (t = 0; t < nt; t++) printf(" %12.2g", imp->target_ci[(size_t)g * imp->n_targets + t]);
+                    printf("\n");
+                }
             }
         }
     }
@@ -302,16 +327,49 @@ void cli_print_importance(const nmz_importance *imp, const char *data) {
         printf("\n");
     }
     if (!isnan(imp->scale_ratio) && imp->scale_ratio > 10.0)
-        printf("  warning: the inputs are not on a common scale (their standard deviations, as the first layer sees "
-               "them, differ %.0f times): the weight norms do not compare; the permutation ranking does\n",
+        printf("  warning: the inputs' scales differ %.0f times: rank by the loss increase, not the weights\n",
                imp->scale_ratio);
-    printf("  (loss increase: the loss when the group's columns are shuffled between the samples, minus the loss "
-           "with nothing shuffled; the weights are the first layer's, root mean square over the group's inputs)\n");
+    if (cli_explain())
+        printf("  (loss increase: the loss when the group's columns are shuffled between the samples, minus the loss "
+               "with nothing shuffled; the weights are the first layer's, root mean square over the group's inputs)\n");
     free(it);
+}
+
+/* the time a run takes, said after its first pass; Ctrl-C stops it between passes */
+typedef struct {
+    double t0;
+    int samples, groups, repeats, said;
+} imp_watch;
+
+static volatile sig_atomic_t g_imp_stop;
+
+static void imp_on_int(int sig) {
+#if defined(_WIN32)
+    signal(sig, imp_on_int); /* Windows resets it to the default on delivery */
+#else
+    (void)sig;
+#endif
+    g_imp_stop = 1;
+}
+
+static void imp_signal(int on) { cli_on_sigint(on ? imp_on_int : NULL); }
+
+static int imp_pass(int done, int total, void *user) {
+    imp_watch *w = user;
+    if (done == 1 && !w->said) {
+        double one = cli_now() - w->t0, all = one * total;
+        w->said = 1;
+        if (all >= 2.0)
+            fprintf(stderr, "importance: about %.0f s (%d passes over %d samples: %d group(s) x %d repeat(s) and the "
+                            "base); Ctrl-C keeps the repeats finished by then\n",
+                    all, total, w->samples, w->groups, w->repeats);
+    }
+    return g_imp_stop != 0;
 }
 
 static int show_importance(cli_state *st, int argc, char **argv) {
     const char *data = NULL, *groups = NULL;
+    nmz_status s;
     nmz_importance_opts io = nmz_importance_defaults();
     nmz_importance *imp = NULL;
     nmz_importance_set *set = NULL;
@@ -340,6 +398,10 @@ static int show_importance(cli_state *st, int argc, char **argv) {
             else io.repeats = (int)n;
         } else if (!strcmp(argv[i], "--limit")) {
             if (!parse_limit(argc, argv, &i, &io.limit)) return 1;
+        } else if (!strcmp(argv[i], "--sample")) { /* rows at random */
+            if (!(v = cli_opt_value(argc, argv, &i))) return 1;
+            if (!cli_parse_int(v, 2, 2000000000L, &n)) return fail("--sample needs 2 or more rows, got '%s'", v);
+            io.sample = (int)n;
         } else if (parse_header_opt(argv[i], &d.header)) {
             continue;
         } else if ((r = cli_data_option(argc, argv, &i, &d)) != 0) {
@@ -350,22 +412,39 @@ static int show_importance(cli_state *st, int argc, char **argv) {
     }
     d.want_names = 1;
     if (!data)
-        return fail("usage: show importance --data FILE [--groups inputs|features|ages[:N]|NAME=COLS;...] [--repeats N] "
+        return fail("usage: show importance --data FILE [--groups inputs|features|ages[:N]|NAME=COLS;...] [--repeats N] [--sample N] "
                     "[--seed N] [--limit N]%s", NULL);
     if (groups && cli_groups_arg(groups, &gbuf)) return 1;
     if (cli_load_data_ex(st, data, 1, &d, &ds)) goto out;
-    /* groups may overlap, each permuted on its own pass; a seed per repeat (C26) */
+    /* groups may overlap, each permuted on its own pass; a seed per repeat */
     if (nmz_importance_set_parse(ds, gbuf ? gbuf : groups, &set) != NMZ_OK) {
         lib_fail("show importance");
         goto out;
     }
-    if (nmz_net_importance_set(st->net, ds, set, &io, &imp) != NMZ_OK) {
-        lib_fail("show importance");
-        goto out;
+    { /* an estimate after the first pass; Ctrl-C keeps the repeats finished so far */
+        imp_watch w;
+        memset(&w, 0, sizeof w);
+        w.t0 = cli_now();
+        w.samples = io.sample > 0 ? io.sample : io.limit > 0 && io.limit < ds->n_samples ? io.limit : ds->n_samples;
+        w.groups = set->n_groups;
+        w.repeats = io.repeats;
+        io.on_pass = imp_pass;
+        io.user = &w;
+        g_imp_stop = 0;
+        imp_signal(1);
+        s = nmz_net_importance_set(st->net, ds, set, &io, &imp); /* the handler stays until the ranking is out */
+        if (s != NMZ_OK) {
+            lib_fail(g_imp_stop ? "show importance (stopped before a whole repeat)" : "show importance");
+            goto out;
+        }
     }
+    if (imp->stopped)
+        printf("Stopped (Ctrl-C) after %d of %d repeat(s): the ranking of those\n", imp->repeats, io.repeats);
     cli_print_importance(imp, data);
+    fflush(stdout);
     rc = 0;
 out:
+    imp_signal(0);
     nmz_importance_free(imp);
     nmz_importance_set_free(set);
     nmz_dataset_free(ds);
@@ -373,7 +452,7 @@ out:
     return rc;
 }
 
-/* pack FILE [--out OUT.nmzd] [--header|--no-header] [--f64-columns SPEC|auto]: a CSV as .nmzd (DESIGN C12, C35) */
+/* pack FILE [--out OUT.nmzd] [--header|--no-header] [--f64-columns SPEC|auto|digits]: a CSV as .nmzd */
 int cmd_pack(cli_state *st, int argc, char **argv) {
     const char *in = NULL, *out = NULL, *f64 = NULL;
     char def[1100];
@@ -388,7 +467,7 @@ int cmd_pack(cli_state *st, int argc, char **argv) {
         if (parse_header_opt(argv[i], &header)) continue;
         if (!strcmp(argv[i], "--out")) { /* not -o: the program's -o saves the model afterwards */
             if (!(out = cli_opt_value(argc, argv, &i))) return 1;
-        } else if (!strcmp(argv[i], "--f64-columns")) { /* these columns as float64 (.nmzd version 2, C35) */
+        } else if (!strcmp(argv[i], "--f64-columns")) { /* these columns as float64 (.nmzd version 2) */
             if (!(f64 = cli_opt_value(argc, argv, &i))) return 1;
         } else if (!strcmp(argv[i], "--delimiter")) {
             const char *v = cli_opt_value(argc, argv, &i);
@@ -396,12 +475,12 @@ int cmd_pack(cli_state *st, int argc, char **argv) {
             if (strlen(v) != 1 && strcmp(v, "\\t")) return fail("--delimiter is one character (or \\t), got '%s'", v);
             to.delimiter = !strcmp(v, "\\t") ? '\t' : v[0];
         } else if (cli_is_option(argv[i]) || in) {
-            return fail("usage: %s", "pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C] [--f64-columns SPEC|auto]");
+            return fail("usage: %s", "pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C] [--f64-columns SPEC|auto|digits]");
         } else {
             in = argv[i];
         }
     }
-    if (!in) return fail("usage: %s", "pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C] [--f64-columns SPEC|auto]");
+    if (!in) return fail("usage: %s", "pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C] [--f64-columns SPEC|auto|digits]");
     if (!out) {
         const char *dot = strrchr(in, '.'), *slash = strrchr(in, '/');
         size_t n = dot && (!slash || dot > slash) ? (size_t)(dot - in) : strlen(in);
@@ -412,6 +491,19 @@ int cmd_pack(cli_state *st, int argc, char **argv) {
     if (nmz_table_save_nmzd_f64(t, header, f64, out) != NMZ_OK) {
         nmz_table_free(t);
         return lib_fail("pack");
+    }
+    if (f64 && (!strcmp(f64, "auto") || !strcmp(f64, "digits")) && cli_verbose()) { /* why, column by column */
+        int shown = 0, digits = !strcmp(f64, "digits");
+        printf("  --f64-columns %s: float64 for a column %s\n", f64,
+               digits ? "with more than 7 significant digits (float32 keeps about 7)"
+                      : "with a value float32 cannot hold exactly (the same numbers as the CSV; `digits`: by digits)");
+        for (c = 0; c < nmz_table_cols(t) && shown < 24; c++) {
+            int dg = nmz_table_col_digits(t, c);
+            if (!nmz_table_col_f64(t, c)) continue; /* exact in float32: float32 either way */
+            printf("    %-16s up to %d significant digits, not exact in float32: %s\n",
+                   nmz_table_col_name(t, c) ? nmz_table_col_name(t, c) : "?", dg, !digits || dg > 7 ? "float64" : "float32");
+            shown++;
+        }
     }
     nmz_table_free(t);
     if ((f = cli_fopen(in, "rb")) != NULL) {
@@ -425,6 +517,11 @@ int cmd_pack(cli_state *st, int argc, char **argv) {
         fclose(f);
     }
     if (nmz_table_load(&t, out, NULL) != NMZ_OK) return lib_fail("reading the packed file back");
+    for (c = 0; c < nmz_table_cols(t); c++) n64 += nmz_table_col_f64(t, c);
+    if (!cli_verbose()) { /* one line; the columns and sizes with --verbose */
+        cli_wrote_file("pack", out);
+        goto json;
+    }
     printf("Packed %s into %s: %d rows x %d columns, %lld -> %lld bytes (%.0f%%), %.1fs\n", in, out, nmz_table_rows(t),
            nmz_table_cols(t), a, b, a > 0 ? 100.0 * (double)b / (double)a : 0.0, cli_now() - t0);
     printf("  columns:");
@@ -433,8 +530,7 @@ int cmd_pack(cli_state *st, int argc, char **argv) {
                c + 1 < nmz_table_cols(t) ? "," : "");
     if (nmz_table_cols(t) > 12) printf(" ... %s", nmz_table_col_name(t, nmz_table_cols(t) - 1));
     printf("\n");
-    for (c = 0; c < nmz_table_cols(t); c++) n64 += nmz_table_col_f64(t, c);
-    if (n64) { /* C35 */
+    if (n64) { /* the float64 columns */
         int shown = 0;
         printf("  float64 columns (%d; .nmzd version 2, which older NeuroMZ builds refuse):", n64);
         for (c = 0; c < nmz_table_cols(t) && shown < 12; c++)
@@ -444,12 +540,12 @@ int cmd_pack(cli_state *st, int argc, char **argv) {
     } else if (f64 && !strcmp(f64, "auto")) {
         printf("  float64 columns: none (every value is exact in float32): a version-1 file\n");
     }
+    cli_json_file(out);
+json:
     cli_json_str("in", in);
-    cli_json_str("out", out);
     cli_json_int("rows", nmz_table_rows(t));
     cli_json_int("cols", nmz_table_cols(t));
     cli_json_int("bytes_in", a);
-    cli_json_int("bytes_out", b);
     cli_json_begin_arr("columns");
     for (c = 0; c < nmz_table_cols(t); c++) cli_json_str(NULL, nmz_table_col_name(t, c));
     cli_json_end_arr();
@@ -462,7 +558,7 @@ int cmd_pack(cli_state *st, int argc, char **argv) {
     return 0;
 }
 
-/* show weights --csv FILE: every parameter, one line each (C23):
+/* show weights --csv FILE: every parameter, one line each:
  * layer,tensor,shape,index,value; index is 0-based, row after row (a
  * dense W[i][j] is i * columns + j), the value with 9 significant digits,
  * which reads back as the same float32 */
@@ -489,18 +585,19 @@ static int write_weights_csv(cli_state *st, const char *path) {
         }
     }
     if (fclose(f) != 0) return fail("cannot write '%s'", path);
-    printf("Wrote %lld parameters to %s (layer,tensor,shape,index,value; %%.9g)\n", total, path);
+    if (cli_verbose()) printf("Wrote %lld parameters to %s (layer,tensor,shape,index,value; %%.9g)\n", total, path);
     cli_json_int("parameters", total);
-    cli_json_str("out", path);
     return 0;
 }
 
 int cmd_show(cli_state *st, int argc, char **argv) {
-    int i, j, weights = 0, filters = 0, n_cls, fitted = 0, groups = 0, header = -1, full = 0;
+    int i, j, weights = 0, filters = 0, n_cls, fitted = 0, groups = 0, header = -1, full = cli_full();
     long sample = 0;
     const char *data = "mnist:test", *csv = NULL;
     char desc[160];
     nmz_norm norm;
+    if (argc > 1 && !strcmp(argv[1], "storage")) /* show storage */
+        return fail("`show storage` is a server's: what you keep there against your quota (--profile SERVER)%s", "");
     if (argc > 1 && !strcmp(argv[1], "device")) {
         if (argc > 2) return fail("show device takes no options, got '%s'", argv[2]);
         return cli_show_device(st);
@@ -518,9 +615,7 @@ int cmd_show(cli_state *st, int argc, char **argv) {
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "weights") || !strcmp(argv[i], "--weights"))
             weights = 1;
-        else if (!strcmp(argv[i], "--full"))
-            full = 1;
-        else if (!strcmp(argv[i], "--csv")) {
+        else if (!strcmp(argv[i], "--out")) { /* --out FILE.csv: every parameter */
             if (!(csv = cli_opt_value(argc, argv, &i))) return 1;
         } else if (!strcmp(argv[i], "filters"))
             filters = 1;
@@ -538,9 +633,15 @@ int cmd_show(cli_state *st, int argc, char **argv) {
                         "`attention [--text T | --data FILE]` or `sample N [--data SPEC]`, got '%s'", argv[i]);
     }
     if (sample) return show_sample(st, sample, data, header);
-    if ((full || csv) && !weights) return fail("--full and --csv are for `show weights`%s", NULL);
+    if (csv && !weights) return fail("--out is for `show weights`%s", NULL);
     if (!need_net(st)) return 1;
-    if (csv) return write_weights_csv(st, csv);
+    if (csv) {
+        const char *dot = strrchr(csv, '.');
+        if (!dot || cli_strcasecmp(dot, ".csv")) return fail_hint("show weights --out writes CSV: '%s' is not a .csv file", csv, "show weights --out weights.csv");
+        if (write_weights_csv(st, csv)) return 1;
+        cli_wrote_file("weights", csv);
+        return 0;
+    }
     if (filters == 2) {
         const nmz_vocab *v = nmz_net_vocab(st->net);
         uint64_t total = 0, mx = 1;
@@ -558,6 +659,15 @@ int cmd_show(cli_state *st, int argc, char **argv) {
                    v->normalize == NMZ_TEXT_NORMALIZE_ALL ? ", " : "",
                    v->normalize & NMZ_TEXT_UNIFY_ALEF ? "alef forms written as bare alef" : "");
         printf("  %4s  %-6s  %-8s %10s  %6s\n", "id", "char", "code", "count", "share");
+        cli_json_int("size", v->size);
+        cli_json_begin_arr("characters");
+        for (k = 0; k < v->size; k++) {
+            cli_json_begin_obj(NULL);
+            cli_json_int("codepoint", (long long)v->codepoints[k]);
+            cli_json_int("count", (long long)v->counts[k]);
+            cli_json_end_obj();
+        }
+        cli_json_end_arr();
         for (k = 0; k < v->size; k++) {
             char lbl[32];
             int bar = (int)(30.0 * (double)v->counts[k] / (double)mx + 0.5), b;
@@ -588,9 +698,23 @@ int cmd_show(cli_state *st, int argc, char **argv) {
                    v && v->items ? ", one item per line" : "");
             if (v) printf("  vocabulary   %d characters (`show vocab` lists them)%s\n", v->size,
                           v->normalize ? ", Arabic text normalization on" : "");
-            if (nmz_net_tokenizer(st->net))
-                printf("  tokenizer    byte-level BPE, %d tokens (%d merges)\n", nmz_bpe_size(nmz_net_tokenizer(st->net)),
-                       nmz_bpe_merge_count(nmz_net_tokenizer(st->net)));
+            if (nmz_net_tokenizer(st->net)) {
+                const nmz_bpe *bp = nmz_net_tokenizer(st->net);
+                int dg = nmz_bpe_digits(bp); /* the tokenizer's digit rule: said only when it is not the default */
+                char rule[48] = "";
+                if (dg == 1) snprintf(rule, sizeof rule, ", digits one by one");
+                else if (dg == NMZ_BPE_DIGITS_RUNS) snprintf(rule, sizeof rule, ", each run of digits on its own");
+                else if (dg != NMZ_BPE_DIGITS_GROUPED) snprintf(rule, sizeof rule, ", digits in groups of up to %d", dg);
+                printf("  tokenizer    byte-level BPE, %d tokens (%d merges)%s\n", nmz_bpe_size(bp), nmz_bpe_merge_count(bp), rule);
+            }
+            { /* the line `new text` writes, and the generation settings stored with the model */
+                char line[512];
+                if (nmz_net_text_line(st->net, line, sizeof line) > 0) printf("  layers       %s\n", line);
+                printf("  generate     ");
+                cli_print_gen_settings(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net),
+                                       nmz_net_gen_end(st->net));
+                cli_json_gen(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net), nmz_net_gen_end(st->net));
+            }
         } else {
             print_shape(nmz_net_layer(st->net, 0));
             printf(" (%d value(s) per sample)\n", nmz_net_input_size(st->net));
@@ -600,6 +724,9 @@ int cmd_show(cli_state *st, int argc, char **argv) {
     if (norm != NMZ_NORM_NONE)
         printf("  normalize    %s, %s\n", nmz_norm_name(norm),
                fitted ? (groups == 1 ? "fitted (1 group)" : "fitted") : "not fitted yet (fitted at the first train)");
+    cli_json_int("inputs", nmz_net_input_size(st->net));
+    cli_json_int("outputs", nmz_net_output_size(st->net));
+    cli_json_begin_arr("layers");
     for (i = 0; i < nmz_net_layer_count(st->net); i++) {
         nmz_layer *l = nmz_net_layer(st->net, i);
         size_t count = 0;
@@ -609,7 +736,17 @@ int cmd_show(cli_state *st, int argc, char **argv) {
             printf("  [layer %d]  %-58s %zu params\n", i, desc, count);
         else
             printf("  [layer %d]  %s\n", i, desc);
+        cli_json_begin_obj(NULL);
+        cli_json_str("type", nmz_layer_type(l));
+        cli_json_str("description", desc);
+        cli_json_int("params", (long long)count);
+        cli_json_end_obj();
     }
+    cli_json_end_arr();
+    cli_json_str("loss", nmz_loss_name(nmz_net_loss_kind(st->net)));
+    cli_json_int("params", (long long)nmz_net_param_count(st->net));
+    cli_json_int("steps", nmz_net_step(st->net));
+    if (norm != NMZ_NORM_NONE) cli_json_str("normalization", nmz_norm_name(norm));
     printf("  loss         %s\n", nmz_loss_name(nmz_net_loss_kind(st->net)));
     printf("  parameters   %zu\n", nmz_net_param_count(st->net));
     printf("  steps        %ld backward pass(es) so far\n", nmz_net_step(st->net));
@@ -629,12 +766,34 @@ int cmd_show(cli_state *st, int argc, char **argv) {
         for (i = 0; i < n_cls; i++) printf(" %d=%s", i + 1, nmz_net_class_name(st->net, i));
         printf("\n");
     }
+    if (n_cls) {
+        cli_json_begin_arr("classes");
+        for (i = 0; i < n_cls; i++) cli_json_str(NULL, nmz_net_class_name(st->net, i));
+        cli_json_end_arr();
+    }
     if (weights) {
+        cli_json_begin_arr("weights"); /* each tensor: its shape and values (--full: all; else each row's first 12) */
         for (i = 0; i < nmz_net_layer_count(st->net); i++) {
             nmz_layer *l = nmz_net_layer(st->net, i);
             for (j = 0; j < nmz_layer_param_count(l); j++) {
                 char name[64];
                 const nmz_tensor *v = nmz_layer_param_value(l, j);
+                if (cli_json_enabled()) {
+                    int d, cols = v->rank ? v->shape[v->rank - 1] : 1, keep = full || cols <= 12 ? cols : 12;
+                    size_t e;
+                    cli_json_begin_obj(NULL);
+                    cli_json_int("layer", i);
+                    cli_json_str("tensor", nmz_layer_param_name(l, j));
+                    cli_json_begin_arr("shape");
+                    for (d = 0; d < v->rank; d++) cli_json_int(NULL, v->shape[d]);
+                    cli_json_end_arr();
+                    cli_json_begin_arr("values");
+                    for (e = 0; e < v->size; e++)
+                        if ((int)(e % (size_t)(cols > 0 ? cols : 1)) < keep) cli_json_float(NULL, v->data[e]);
+                    cli_json_end_arr();
+                    if (keep < cols) cli_json_int("columns_kept", keep);
+                    cli_json_end_obj();
+                }
                 snprintf(name, sizeof name, "[layer %d] %s", i, nmz_layer_param_name(l, j));
                 if (v->rank <= 2)
                     print_matrix_cols(name, v, 0, full ? 0 : 12);
@@ -650,6 +809,7 @@ int cmd_show(cli_state *st, int argc, char **argv) {
                 }
             }
         }
+        cli_json_end_arr();
     }
     return 0;
 }

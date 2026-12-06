@@ -1,16 +1,16 @@
 #!/bin/sh
-# package-linux.sh — the Linux package (DESIGN C45, C46): the program and the server, built once, in one
+# package-linux.sh — the Linux package (see docs/DESIGN.md): the program and the server, built once, in one
 # archive with everything, as the Windows zip has (dist/package-windows.sh):
 #
 #   neuromz-VERSION-linux-x64.tar.gz   neuromz, neuromz-server, lib/libgomp.so.1 (found through the programs'
-#                                      $ORIGIN/lib RUNPATH), libneuromz_cuda.so (the CUDA module, the
-#                                      library's decision 224) with cuBLAS (libcublas.so.13, libcublasLt.so.13)
+#                                      $ORIGIN/lib RUNPATH), libneuromz_cuda.so (the CUDA module, which
+#                                      the library loads at run time) with cuBLAS (libcublas.so.13, libcublasLt.so.13)
 #                                      next to the programs, the guides, LICENSE, NVIDIA's EULA, the third-party
 #                                      notices, the examples, example server.conf, client.conf and systemd unit
 #   SHA256SUMS
 #
-# The same programs run on an NVIDIA GPU where the module can use one, and on the CPU otherwise (the
-# library's decision 226): no separate CUDA package.
+# The same programs run on an NVIDIA GPU where the module can use one, and on the CPU otherwise (with a
+# short note): no separate CUDA package.
 #
 #   sh dist/package-linux.sh OUTDIR
 #
@@ -70,7 +70,7 @@ prog=$bld/cli/neuromz
 server=$bld/server/neuromz-server
 NEUROMZ_CLIENT_CONFIG=$bld/no-client.conf
 export NEUROMZ_CLIENT_CONFIG
-ver=$("$prog" --version | sed -n 's/^neuromz-cli \([^ ]*\) .*/\1/p')
+ver=$("$prog" --version --full | sed -n 's/^neuromz-cli \([^ ]*\) .*/\1/p')
 [ -n "$ver" ] || { echo "package-linux: no version from $prog --version" >&2; exit 1; }
 sver=$("$server" --version | sed -n 's/^neuromz-server \([^ ]*\).*/\1/p')
 [ "$sver" = "$ver" ] || { echo "package-linux: the program is $ver, the server $sver" >&2; exit 1; }
@@ -84,7 +84,7 @@ mkdir -p "$d/lib" "$d/docs" "$d/examples" "$d/config"
 cp "$prog" "$server" "$d/"
 strip --strip-unneeded "$d/neuromz" "$d/neuromz-server"
 # GCC's OpenMP runtime (GPL 3 with the GCC Runtime Library Exception, which allows this): shipped, so the
-# package needs nothing installed beyond glibc (C45)
+# package needs nothing installed beyond glibc
 gomp=$(${CC:-gcc} -print-file-name=libgomp.so.1)
 [ -f "$gomp" ] || { echo "package-linux: libgomp.so.1 not found ($gomp)" >&2; exit 1; }
 cp -L "$gomp" "$d/lib/libgomp.so.1"
@@ -100,6 +100,8 @@ cp "$here/README.md" "$here/LICENSE" "$here/CHANGELOG.md" "$d/"
 cp "$here/docs/QUICKSTART.md" "$here/docs/USING-NEUROMZ.md" "$here/docs/SERVER.md" "$here/docs/TRACE.md" "$d/docs/"
 cp "$lib/docs/BENCHMARKS.md" "$d/docs/"
 cp "$here/examples/"*.csv "$here/examples/"*.txt "$here/examples/DATASETS.md" "$d/examples/"
+mkdir -p "$d/scripts" # MNIST, CIFAR-10 and the texts, checksum-verified (`sh scripts/get_mnist.sh` makes data/)
+cp "$lib/scripts/get_mnist.sh" "$lib/scripts/get_cifar10.sh" "$lib/scripts/get_text.sh" "$lib/scripts/strip_wikitext.awk" "$d/scripts/"
 cp "$here/dist/INSTALL-LINUX.md" "$d/INSTALL.md"
 cp "$srv/dist/server.conf.example" "$d/config/server.conf.example"
 cp "$here/dist/client.conf.example" "$d/config/client.conf.example"

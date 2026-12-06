@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/mzprog/neuromz-cli/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/mzprog/neuromz-cli/actions/workflows/ci.yml?query=branch%3Amaster)
 
-**`neuromz`, the command-line program of [NeuroMZ](https://github.com/mzprog/neuromz)** — an educational
-neural-network engine in C. Build a network in one command, train it, and
+**`neuromz`, the command-line program of [NeuroMZ](https://github.com/mzprog/neuromz)**, a neural
+network manager system in C. Build a network in one command, train it, and
 then *look inside*: `neuromz` prints every number of a forward and backward
 pass — `z`, `a`, the loss, every `δ`, every gradient and every weight update —
 next to the formula that produced it, for dense layers, convolutions, RNNs,
@@ -14,7 +14,8 @@ LSTM and GRU gates, and attention.
 * presets for MNIST, CIFAR-10, names, Alice in Wonderland and Arabic prose
   (CNN, RNN, LSTM, Transformer), each with a one-line reason per choice
 * byte-level BPE text models (`new text … --bpe N`), `chat` with a dialogue
-  model, and GPT-2 imported from Hugging Face (`import-gpt2`)
+  model, and models made elsewhere (`import FILE|DIR`: safetensors, GGUF,
+  PyTorch `.bin` or ONNX weights of an architecture NeuroMZ knows)
 * `trace` / `step` (one pass, every number), `gradcheck`, `compare` (how much
   gradient survives N steps back, RNN vs LSTM vs GRU vs Transformer),
   `show gates`, `show attention`, `show params`, `generate` with a KV cache
@@ -27,8 +28,8 @@ LSTM and GRU gates, and attention.
   NeuroMZ protocol (profiles in `client.conf`, `--profile`, training
   progress pushed by the server) — train on a GPU machine from a laptop
 
-This is neuromz-cli 2.0.0, released on 2026-12-02 (development continues
-on the `2.0.0-dev` branch).
+This is neuromz-cli 2.1.0-dev, the development of 2.1.0 (2.0.0 was released
+on 2026-12-02); development continues on the `2.1.0-dev` branch.
 
 Using NeuroMZ from another project, a script or an AI agent (build, remote
 GPU profiles, data formats, the stable output lines, exit codes and the
@@ -44,8 +45,8 @@ More documents:
 | [BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/BENCHMARKS.md) | NeuroMZ against PyTorch on the CPU and the GPU, from the library's measured decisions |
 
 The library — the C API, its design, its tests — is
-[mzprog/neuromz](https://github.com/mzprog/neuromz) ([design and decisions](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md);
-the decisions every repository shares are also in [`docs/DESIGN.md`](docs/DESIGN.md));
+[mzprog/neuromz](https://github.com/mzprog/neuromz) ([design](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md);
+the rules every repository shares are also in [`docs/DESIGN.md`](docs/DESIGN.md));
 this repository is the program, its smoke test, the small example datasets
 and the benchmarks behind the results below. `neuromz --version` names the
 program, the library and the protocol. The other repositories:
@@ -61,7 +62,7 @@ it too).
 
 One package per system has everything: the programs (`neuromz` and
 `neuromz-server`), the guides, the examples, example configurations, the
-CUDA module with NVIDIA's cuBLAS and their EULA (DESIGN C46). The same
+CUDA module with NVIDIA's cuBLAS and their EULA. The same
 program computes on an NVIDIA GPU when it can and on the CPU otherwise:
 there is no separate GPU package.
 
@@ -96,7 +97,7 @@ Where the library comes from:
 
 | | |
 |---|---|
-| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the commit `NMZ_LIBRARY_REF` (a full SHA on its `2.0.0-dev` branch, pinned in `CMakeLists.txt`) |
+| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the commit `NMZ_LIBRARY_REF` (a full SHA on its `2.1.0-dev` branch, pinned in `CMakeLists.txt`) |
 | `-DNMZ_LOCAL_PATH=../neuromz` | a local checkout, for working on both at once |
 | `-DNMZ_USE_INSTALLED=ON` | an installed library (`cmake --install` in neuromz): `find_package(neuromz)` |
 
@@ -125,7 +126,7 @@ cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release -DNMZ_CUDA=ON   # needs the 
 ./build-cuda/neuromz show device
 ```
 
-The program itself links nothing of CUDA (the library's decision 224):
+The program itself links nothing of CUDA:
 `-DNMZ_CUDA=ON` also builds the CUDA module, `neuromz_cuda.dll` on Windows
 or `libneuromz_cuda.so` on Linux, next to the program, which loads it the
 first time it uses the GPU. The module is looked for next to the program,
@@ -163,7 +164,7 @@ program computes on the CPU and notes only `device cpu [auto] no usable
 GPU, using the CPU`; `show device` gives the reason (`no NVIDIA driver is
 installed: …`). A GPU that is there but cannot be used (older than compute
 capability 7.5, a driver older than CUDA 13) is named in that line, with
-what to do (the library's decision 226). `--device cuda` then fails with
+what to do. `--device cuda` then fails with
 the reason. Model files
 are the same on both: train on the GPU, `trace` it on a laptop. After a GPU
 run, `train` reports the memory it took; out of GPU memory is an error that
@@ -215,41 +216,34 @@ mode = local
 ```
 
 `--profile NAME` picks a profile, `--host HOST[:PORT]`, `--token TOKEN`,
-`--user NAME` and `--project NAME` override it or stand alone (all before
-the command). A program that
+`--user NAME` and `--project NAME` override it or stand alone (anywhere on
+the command line, like every global option; `--profile local` always means
+this machine). A program that
 holds a token refuses a server that offers no authentication (anyone on
 the path could pose as it); without a token it uses such a server as
-`anonymous`. Every command says where it ran:
+`anonymous`. A run says once where it runs (`=> server HOST:PORT
+(profile)`); `--verbose` adds the user, the project and every upload:
 
 ```
 $ neuromz --profile gpu show device
-Device on server 192.168.1.20:6769 (profile gpu), user alice, project default: cuda (the server's default; --device or `set --device` asks for another)
+Device on server 192.168.1.20:6769: cuda (the server's default; --device or `set --device` asks for another)
   cpu    ready: host CPU (1 thread), CPU kernels fast (avx2+fma)
   cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6143 MiB (5132 free; jobs hold 0.0 MiB, may hold 5132)
          ...
 Server: neuromz-server 2.0.0, protocol 1.0, library 2.0.0; you are alice (session c1)
 
 $ neuromz --profile gpu new --preset mnist-cnn --name digits
-Preset mnist-cnn: small convolutional network for MNIST digits
-  ...                                        (the same explanation as a local `new`)
-Created a network with 27562 parameters.
-(built on server 192.168.1.20:6769 (profile gpu), user alice, project default as model digits, kept in the server's model store)
+=> server 192.168.1.20:6769 (gpu)
+Network: conv2d 1x28x28->8x26x26 relu, maxpool2d 8x26x26->8x13x13, conv2d 8x13x13->16x11x11 relu, maxpool2d 16x11x11->16x5x5, flatten 16x5x5->400, dense 400->64 relu, dense 64->10 softmax
+27562 parameters, loss cross_entropy, adam lr 0.001
 
 $ neuromz --profile gpu -m digits train mnist --epochs 1
-Using model digits on server 192.168.1.20:6769 (profile gpu), user alice, project default (27562 parameters, version 1).
-(uploaded data/train-labels-idx1-ubyte, 58.6 KiB, to server 192.168.1.20:6769 (profile gpu), user alice, project default as dataset train-labels-idx1-ubyte-65a50cbbf4: 27.7 KiB sent zstd-compressed, 47%, 0.1s)
-(uploaded data/train-images-idx3-ubyte, 45937.5 KiB, to server 192.168.1.20:6769 (profile gpu), user alice, project default as dataset train-images-idx3-ubyte-ba891046e6: 8713.6 KiB sent zstd-compressed, 19%, 9.1s)
-Training model digits on server 192.168.1.20:6769 (profile gpu), user alice, project default: job j1, dataset train-images-idx3-ubyte-ba891046e6
-  preparing: reading the model and the data
-  running on device cuda (after ... of setup): adam lr 0.001 (beta1 0.9, beta2 0.999, eps 1e-08), cosine schedule to 0, batch 32, max epochs 1, target loss 0, shuffle on
-  epoch      1   loss 0.061828   (ppl   1.06)  train accuracy  98.1%   lr 0.001       2.9s
-Finished 1 epoch(s): loss 0.0618284, accuracy  98.1% on the training set, 2.9s (on server 192.168.1.20:6769 (profile gpu), user alice, project default)
-  GPU memory: 192 MiB at most (on the server)
+=> server 192.168.1.20:6769 (gpu)
+Trained 1 epoch: loss 0.0618284, accuracy 98.1%, 2.9s
 
 $ neuromz --profile gpu -m digits test mnist:test
-Using model digits on server 192.168.1.20:6769 (profile gpu), user alice, project default (27562 parameters, version 2).
-  ...                                        (the upload lines of the test files)
-Tested on mnist:test: 10000 samples (on server 192.168.1.20:6769 (profile gpu), user alice, project default, device cuda)
+=> server 192.168.1.20:6769 (gpu)
+Tested on mnist:test: 10000 samples
   loss 0.0666078   accuracy  97.8%
   ...
 $ neuromz --profile gpu -m digits save digits.nmz       # download: the same file on every device
@@ -265,9 +259,10 @@ What works remotely:
 | `save FILE` | downloads the current model |
 | `train`, `test`, `predict`, `generate` | run on the server, with every option; `train` shows the epochs live (events pushed by the server on the same connection) |
 | `trace` | the server traces (the library's JSON lines, sent as they are), the program prints (the same views as locally, from the model's structure) |
-| `show`, `show params`, `vocab`, `weights`, `filters`, `sample N` | shown here from the model's structure and the values each view prints, never a download (C42: GPT-2 small, 1.1 MiB instead of 476); `show sample` predicts on the server; `show gates` and `show attention` need every weight here: `save` first |
+| `show`, `show params`, `vocab`, `weights`, `filters`, `sample N` | shown here from the model's structure and the values each view prints, never a download (GPT-2 small: 1.1 MiB instead of 476); `show sample` predicts on the server; `show gates` and `show attention` need every weight here: `save` first |
 | `show device` | the server's devices, memory and version |
-| `step`, `gradcheck`, `compare`, `reinit`, `set` (except `set --device`), `chat`, `import-gpt2` | local only: they say so (`save FILE`, then use the file locally) |
+| `step`, `gradcheck`, `compare`, `reinit`, `set` | on the server: `step` changes the model's current version in place (no new version), its optimizer state kept with it; `set` too; `reinit` makes a new version; all three wait while a training job of the model is queued or running; `compare NAME...` takes models on the server |
+| `chat`, `import` | local only: refused before anything is uploaded, with the command to run instead (`neuromz --profile local ...`) |
 | `show server`, `show progress-status` | the server's limits, model cache, settings and capabilities; the queue's progress, one line per batch and job |
 | `jobs list\|show\|wait\|output\|cancel\|retry\|delete`, `batch create\|list\|show\|cancel\|delete`, `models list\|delete`, `datasets list\|upload\|delete`, `new --overwrite` | the queue (read in pages; `help jobs`, `help batch`) and the store; `datasets upload FILE...` sends data without a job (`help datasets`) |
 | `--detach`, `--queue-batch B` (train, test, predict --data, show importance) | submit a job without waiting / into a batch; `jobs wait ID` follows it |
@@ -282,10 +277,12 @@ names the server and the model (`neuromz@192.168.1.20:6769[digits]>`).
 
 ## The beginner path
 
-Give the layer sizes; NeuroMZ picks everything else **and tells you why**:
+Give the layer sizes; NeuroMZ picks everything else (`new 2 4 1` prints
+two lines: the layers and the parameters) **and with `--explain` tells you
+why**:
 
 ```
-$ ./build/neuromz new 2 4 1 -o xor.nmz
+$ ./build/neuromz new 2 4 1 -o xor.nmz --explain
 Input 2   2 value(s) per sample
   dense 2->4               tanh            [default] zero-centred and smooth; in small nets it trains more reliably than relu, ...
   output 4->1              sigmoid         [default] 1 output -> squashed into (0,1), a natural fit for 0/1 targets
@@ -307,13 +304,7 @@ Created a network with 17 parameters.
 Saved to xor.nmz
 
 $ ./build/neuromz -m xor.nmz train examples/xor.csv -o xor.nmz
-Training on examples/xor.csv: 4 samples, 2 input(s), 1 output(s)
-  device: cpu [auto] no usable GPU, using the CPU
-  sgd lr 0.5, momentum 0.9, batch 32, max epochs 5000, target loss 0.001, shuffle on
-  (batch 32 > 4 samples: using the full dataset as one batch)
-  (each epoch line: the whole training set re-evaluated after the epoch's updates; the live bar shows the last batch)
-  epoch      1   loss 0.11985     train accuracy  50.0%   lr 0.5         0.0s
-Converged after 172 epoch(s): loss 0.000993896 <= target 0.001, accuracy 100.0% on the training set, 0.0s
+Converged after 172 epochs: loss 0.000993896 <= 0.001, accuracy 100.0%, 0.0s
 Saved to xor.nmz
 
 $ ./build/neuromz -m xor.nmz predict 1 0
@@ -352,7 +343,7 @@ Run `neuromz` with no arguments for an interactive shell (same commands; type
 
 ```
 $ cmake --build build --target data
-$ ./build/neuromz new --preset mnist-cnn -o cnn.nmz
+$ ./build/neuromz new --preset mnist-cnn -o cnn.nmz --explain
 Preset mnist-cnn: small convolutional network for MNIST digits
 Input 1x28x28   MNIST digits: 1 channel (grey levels 0..255), 28x28 pixels
   conv 1x28x28->8x26x26    8x 3x3 relu     [preset]  8 filters of 3x3: small kernels find strokes and edges; relu + He init
@@ -370,11 +361,11 @@ Input 1x28x28   MNIST digits: 1 channel (grey levels 0..255), 28x28 pixels
   ...
 Created a network with 27562 parameters.
 
-$ ./build/neuromz -m cnn.nmz train mnist -o cnn.nmz
+$ ./build/neuromz -m cnn.nmz train mnist -o cnn.nmz --verbose
 Training on mnist: 60000 samples, 784 input(s), 10 output(s)
   device: cpu [auto] no usable GPU, using the CPU
   adam lr 0.001 (beta1 0.9, beta2 0.999, eps 1e-08), cosine schedule to 0, batch 32, max epochs 3, target loss 0, shuffle on
-  (each epoch line: the whole training set re-evaluated after the epoch's updates; the live bar shows the last batch)
+  (each epoch line: the whole training set re-evaluated after the epoch's updates)
   epoch      1   loss 0.061828   (ppl   1.06)  train accuracy  98.1%   lr 0.001      15.1s
   epoch      2   loss 0.051826   (ppl   1.05)  train accuracy  98.4%   lr 0.00075    31.3s
   epoch      3   loss 0.025918   (ppl   1.03)  train accuracy  99.2%   lr 0.00025    51.9s
@@ -479,11 +470,14 @@ predict the next one. Names work best as one item per line: the newline is
 the "end of name" token, so the model can be asked for whole new names.
 
 ```
-$ ./build/neuromz new --preset names -o names.nmz          # vocabulary from examples/names_en.txt
+$ ./build/neuromz new --preset names --length 20 -o names.nmz   # vocabulary from examples/names_en.txt
+text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)
+$ ./build/neuromz new --preset names --length 20 -o names.nmz --explain   # every choice, with its reason
 Preset names: character RNN that invents names (one name per line)
   embed 53 chars->16                       [preset]  each of the V characters gets a learned 16-number vector ...
   rnn Tx16->Tx128          tanh            [preset]  128 hidden units carry what was written so far: h_t = tanh(x_t W_xh + h_{t-1} W_hh + b)
-  output Tx128->Tx53       softmax         [preset]  at every step: probabilities for the next character (incl. end of name)
+  layernorm Tx128                          [default] part of the output: each position's vector -> mean 0, variance 1, ...
+  output Tx128->Tx53       softmax         [preset]  at every step: probabilities for the next character (incl. end of name), ...
   ...
   vocabulary               53 chars        [data]    from examples/names_en.txt: 36123 characters; stored in the model, ...
   sequence length          16              [preset]  16 steps cover two or three names: enough context for one name, cheap to train
@@ -491,8 +485,8 @@ Preset names: character RNN that invents names (one name per line)
   clip norm                5               [preset]  if the gradient's global L2 norm exceeds this, scale it down (exploding gradients)
   patience                 3               [preset]  stop when the validation loss has not improved for this many epochs; keep the best
 
-$ ./build/neuromz -m names.nmz train examples/names_en.txt -o names.nmz
-  (each epoch line: the whole training set (loss) and validation set (val) re-evaluated after the epoch's updates; ...)
+$ ./build/neuromz -m names.nmz train examples/names_en.txt -o names.nmz --verbose
+  (each epoch line: the whole training set (loss) and validation set (val) re-evaluated after the epoch's updates)
   epoch      1   loss 2.4939     (ppl  12.11)  val 2.5197    (ppl  12.42) *  val accuracy  24.4%   lr 0.003       0.6s
   ...
   epoch     12   loss 1.942      (ppl   6.97)  val 2.1177    (ppl   8.31) *  val accuracy  33.5%   lr 0.003       9.2s
@@ -512,8 +506,11 @@ $ ./build/neuromz -m names.nmz generate --count 10
 
 `*` marks a new best validation loss; with `--patience` training stops when
 it has not improved for that many epochs and keeps the best weights.
-`generate` options: `--prime TEXT`, `--length N`, `--temperature X` (below 1
-safer, above 1 wilder), `--top-k K`, `--seed N` (same seed, same text),
+`generate` continues its first argument (`generate "Mar"`, or `--file FILE`)
+for the model's length (`--length 20` at `new`, `set length N`, or
+`generate --length N`; there is no default); options: `--temperature X` (the
+model's, else 0.7; below 1 safer, above 1 wilder), `--end TEXT` (stop when
+the model writes it), `--top-k K`, `--seed N` (same seed, same text),
 `--count N` (distinct items, generated as one batch: item k is exactly
 what `--seed` + k gives alone), `--new-only` (skip names that are already in
 the training data: `train` stores the file's path and, for one-item-per-line
@@ -527,7 +524,7 @@ that many characters".
 reported):
 
 ```
-$ ./build/neuromz new --preset names --data examples/names_ar.txt -o ar.nmz
+$ ./build/neuromz new --preset names --vocab examples/names_ar.txt --length 20 -o ar.nmz
 $ ./build/neuromz -m ar.nmz train examples/names_ar.txt -o ar.nmz
 $ ./build/neuromz -m ar.nmz generate --count 10
 ```
@@ -543,13 +540,15 @@ backpropagation through time):
 
 ```
 $ cmake --build build --target data-text
-$ ./build/neuromz new --preset char-rnn -o alice.nmz         # embed:32 rnn:128 vocab, 64-step windows, state carried
+$ ./build/neuromz new --preset char-rnn -o alice.nmz         # text 64 embed:32 128:rnn out: 64-step windows, state carried
 $ ./build/neuromz -m alice.nmz train data/alice.txt -o alice.nmz
-$ ./build/neuromz -m alice.nmz generate --prime "Alice " --length 300 --temperature 0.7
+$ ./build/neuromz -m alice.nmz generate "Alice " --length 300 --temperature 0.7
 ```
 
-Advanced text models use the same spec style: `new text embed:32 rnn:256
-vocab --data FILE --seq-len 100 --carry --clip 1 --patience 5 --val 0.05`;
+Your own text models write every layer, in the numeric style of `new 2 4 1`:
+`new text 100 embed:32 256:rnn 75:out --vocab FILE --carry --clip 1 --patience
+5 --val 0.05` (the length first, `embed:WIDTH`, the layers, and `SIZE:out`
+whose number is the vocabulary's size; `new` says it when it differs);
 `train FILE --val-file OTHER` validates on a separate file instead of the
 last part of FILE.
 
@@ -636,20 +635,20 @@ forget gate stays near 1 passes the gradient back almost untouched: the
 "gradient highway". A **GRU** gets a similar path with two gates:
 h_t = z ⊙ h_{t−1} + (1 − z) ⊙ h~, where the update gate z decides how much
 of the old state to keep (NeuroMZ uses the original formulation of Cho et
-al. 2014, DESIGN decision 73).
+al. 2014: the reset gate applied before the product with W_h).
 
 ```bash
-./build/neuromz new --preset char-lstm -o lstm.nmz      # embed:32 lstm:64 vocab: the weights of char-rnn's rnn:128
+./build/neuromz new --preset char-lstm -o lstm.nmz      # text 64 embed:32 64:lstm out: the weights of char-rnn's 128:rnn
 ./build/neuromz -m lstm.nmz train data/alice.txt -o lstm.nmz
-./build/neuromz new text embed:32 gru:75 vocab --data data/alice.txt --lr 0.01 --batch 16 -o gru.nmz
-./build/neuromz new text embed:32 lstm:64 dropout:0.2 lstm:64 vocab --data data/alice.txt   # stacked
+./build/neuromz new text 64 embed:32 75:gru 75:out --vocab data/alice.txt --lr 0.01 --batch 16 -o gru.nmz
+./build/neuromz new text 64 embed:32 64:lstm dropout:0.2 64:lstm 75:out --vocab data/alice.txt   # stacked
 ```
 
-`lstm:64` has about as many weights as `rnn:128` (four gates per cell), so
+`64:lstm` has about as many weights as `128:rnn` (four gates per cell), so
 the comparisons below are fair: every model has 29–33 k parameters.
 Recurrent matrices start orthogonal (all singular values 1), and the forget
 gate's bias starts at 1, so a new cell keeps ~73 % of its memory per step
-(`lstm:64:forget_bias=2` to change it; `new` prints what each choice means).
+(`64:lstm:forget_bias=2` to change it; `new --explain` prints what each choice means).
 
 ### Every gate, with real numbers
 
@@ -826,8 +825,8 @@ The text is *partly* vocalised: about 1 % of its characters are tashkeel
 (mostly tanwin ً ٌ ٍ and some shadda ّ), placed wherever an editor happened
 to add them. `new ... --strip-diacritics` removes the harakat and the
 tatweel ـ; `--unify-alef` also writes أ إ آ ٱ as ا. The choice is stored in
-the model and applied to everything it reads — training text, `--prime`,
-`trace --text` — so `generate --prime "قالَ"` works on a stripped model.
+the model and applied to everything it reads — training text, the text
+`generate` continues, `trace --text` — so `generate "قالَ"` works on a stripped model.
 
 The trade-off:
 
@@ -862,19 +861,19 @@ block:  h = x + attention(LayerNorm(x))      y = h + feed-forward(LayerNorm(h))
 ```bash
 ./build/neuromz new --preset char-gpt -o gpt.nmz     # 32 043 weights: the size of char-lstm
 ./build/neuromz -m gpt.nmz train data/alice.txt -o gpt.nmz
-./build/neuromz -m gpt.nmz generate --prime Alice --temperature 0.7
+./build/neuromz -m gpt.nmz generate Alice --length 300 --temperature 0.7
 ```
 
 ```
 Preset char-gpt: small Transformer for running text: the `char-lstm` comparison (same number of weights)
-  embed 75 chars->32                       [preset]  each character gets a learned 32-number vector (also the output matrix: vocab:tied)
+  embed 75 chars->32                       [preset]  each character gets a learned 32-number vector (also the output's table)
   pos Tx32->Tx32           learned 128     [preset]  context 128 characters (~25 words): attention can look back that far in one step
   block Tx32->Tx32         4 heads x 8     [preset]  4 heads of 8: each can follow a different relation (previous letter, word start, ...)
     feed-forward           128 gelu        [default] feed-forward x*Phi(x) (a smooth relu); hidden size 4D by default; 12704 weights in this block
-  block Tx32->Tx32         4 heads x 8     [preset]  a second block: 32k weights in all, the same as char-lstm (lstm:64)
+  block Tx32->Tx32         4 heads x 8     [preset]  a second block: 32k weights in all, the same as char-lstm (64:lstm)
   ...
-  layernorm Tx32                           [preset]  a final LayerNorm, as in GPT-2
-  output Tx32->Tx75        tied softmax    [preset]  next-character scores = h * E^T: the embedding matrix read backwards
+  layernorm Tx32                           [default] part of the output: each position's vector -> mean 0, variance 1, ...
+  output Tx32->Tx75        tied softmax    [preset]  next-character scores = h * E^T: the embedding table read backwards
   optimizer                adamw           [preset]  AdamW: Adam's per-weight steps plus decoupled weight decay (0.1) on the weight matrices
   weight decay             0.1             [default] w <- w - lr*lambda*w for weight matrices only; not biases, LayerNorm, embeddings, positions
   schedule                 warmup-cosine   [preset]  warm-up (5% of the updates), then a cosine down to a tenth of the rate, per batch
@@ -882,9 +881,12 @@ Preset char-gpt: small Transformer for running text: the `char-lstm` comparison 
 Transformer: context 128 characters, 2 block(s) x 4 heads of 8, 32043 parameters (the output shares the embedding)
 ```
 
-The layers are ordinary NeuroMZ layers — `pos:learned:128`, `block:heads=4`,
-`ln`, `vocab:tied` — so you can build your own (`block:heads=8:head_dim=16:ff=512:relu:dropout=0.1`,
-`pos:sin:256`, or the parts `attn:heads=4`, `ffn:256`, `ln` on their own).
+char-gpt is `new text 128 embed:32 32:heads=4 32:heads=4 75:out`: the
+length is the context, embed adds the positions (`embed:32:pos=sin` for fixed
+waves), a plain number is a block of that width (one head unless
+`:heads=H`; `:head_dim=16:ff=512:relu:dropout=0.1`), and `75:out` holds the
+final LayerNorm and reads embed's table backwards (`75:out:untied` for a table
+of its own).
 `show params` breaks the weights down: in char-gpt 52% are feed-forward,
 26% attention, 13% the position table, 7.5% the shared character table
 and 1% LayerNorm.
@@ -1029,7 +1031,7 @@ back, earlier copies of the same character, the character after such a
 copy (what came next last time), the start of the current word, the last
 space or punctuation, the first position, or more than 16 positions back —
 each against what uniform attention would give. The label is inferred
-from these numbers, not looked up (DESIGN decision 101).
+from these numbers, not looked up in a table.
 
 **char-gpt on Alice** (8 000 characters of the validation part,
 `show attention --data data/alice.txt --from 130000 --chars 8000`):
@@ -1104,7 +1106,7 @@ axes (one column per letter, `show attention --text "قال دمنة: زعموا
 ### Attention vs recurrence: the gradient path
 
 `compare` accepts Transformers next to RNNs, LSTMs and GRUs. The same
-experiment as in phase 4 — only the last character's loss, followed back —
+experiment as for the recurrent models — only the last character's loss, followed back —
 measured for a Transformer at the input of its first block:
 
 ```
@@ -1160,7 +1162,7 @@ How to read it:
 * **It is still small far away.** "Directly connected" does not mean
   "used": at this size the layer-2 heads spread their weight over ~14
   positions and the model leans on the last few characters, like the
-  recurrent ones (decision 90). The larger model (213 k, four blocks; see
+  recurrent ones. The larger model (213 k, four blocks; see
   Results) keeps 7.2% of the gradient 63 characters back and never drops
   below 1% — its deeper heads spread over 15–22 positions. The difference is that a Transformer
   *could* use a character 100 positions back at the same cost as the
@@ -1240,18 +1242,18 @@ on one thread, 11.2 s on 2 threads; 4 threads (hyper-threads) 14.6 s.
 ## Tokens instead of characters: BPE, chat and GPT-2
 
 A character model spends its capacity on spelling. A **byte-level BPE
-tokenizer** (GPT-2's scheme; library decision 174) cuts text into frequent
+tokenizer** (GPT-2's scheme) cuts text into frequent
 pieces — `" the"`, `" story"`, `"ing"` — learned from the training text, and
 the model predicts one piece at a time. Every text is encodable, Arabic and
 emoji included: each piece starts as raw bytes.
 
 ```sh
 # learn an 8192-token tokenizer from the data, then a 6-block GPT on top of it
-neuromz new text embed:256 pos:learned:256 block:heads=8 block:heads=8 block:heads=8 \
-            block:heads=8 block:heads=8 block:heads=8 ln vocab:tied \
-            --data stories.txt --bpe 8192 --seq-len 256 -o story.nmz
+neuromz new text 256 embed:256 256:heads=8 256:heads=8 256:heads=8 \
+            256:heads=8 256:heads=8 256:heads=8 8192:out \
+            --vocab stories.txt --bpe 8192 -o story.nmz
 neuromz -m story.nmz train stories.txt --epochs 2 -o story.nmz
-neuromz -m story.nmz generate --length 120 --end           # stops at <|endoftext|>
+neuromz -m story.nmz generate "Once" --length 120 --end "<|endoftext|>"
 neuromz new text ... --tokenizer story.nmz                 # reuse a model's tokenizer
 neuromz new text ... --tokenizer gpt2/                     # or GPT-2's vocab.json + merges.txt
 ```
@@ -1283,22 +1285,36 @@ longer fits the context window, the oldest turns are dropped (and you are
 told). Defaults: temperature 0.8, top-k 40 (`--temperature`, `--top-k`,
 `--seed`). `chat` runs in local mode.
 
-### GPT-2
+### Importing a model
 
 ```sh
-# config.json, model.safetensors, vocab.json, merges.txt from openai-community/gpt2
-neuromz import-gpt2 gpt2/ -o gpt2.nmz
-neuromz -m gpt2.nmz generate --prime "The meaning of life is" --length 40 --temperature 0.0001
+# a checkpoint directory: config.json, model.safetensors, and its tokenizer files
+neuromz import gpt2/ -o gpt2.nmz
+neuromz -m gpt2.nmz generate "The meaning of life is" --length 40 --temperature 0.0001
 neuromz -m gpt2.nmz train dialogs.txt --optimizer adamw --lr 5e-5 --batch 4 --seq-len 256 -o gpt2-chat.nmz
-neuromz -m gpt2-chat.nmz chat
+neuromz -m gpt2-chat.nmz chat --length 200
 ```
 
-`import-gpt2` reads the safetensors file in C and builds GPT-2's exact
-arithmetic — learned positions, pre-LN blocks with `gelu_tanh`, the tied
-head without bias, GPT-2's own tokenizer (library decision 176): 124 M
-parameters, with logits within 10⁻³ of PyTorch + transformers and the same
-greedy text. The result is an ordinary model: `show`, `generate`, `train`,
+`import FILE|DIR` detects the weights' format — safetensors, GGUF (F32,
+F16, BF16, and quantised files, dequantised to float32: Q4_0 … Q8_0,
+Q2_K … Q8_K, IQ4_NL, IQ4_XS; the other IQ types are refused by name), PyTorch
+`.bin` (read without running any of the pickle's code) or an ONNX model's
+weights; Keras is refused (it would need HDF5) — recognises the structure
+from the tensors themselves and reads its settings from `config.json`
+beside the weights or from the GGUF file,
+then builds that exact arithmetic with its own tokenizer. Two structures
+are known: `openai-community/gpt2`'s (124 M
+parameters, logits within 10⁻³ of PyTorch + transformers and the same greedy
+text), and decoders with RMSNorm, rotary attention
+with shared key/value heads and a gated feed-forward (SmolLM-135M from any
+of the four formats gives transformers' greedy text). The result is an ordinary model: `show`, `generate`, `train`,
 `save`, `chat`.
+
+```sh
+neuromz import SmolLM-135M.f16.gguf -o smol.nmz          # one GGUF file: settings and tokenizer inside
+neuromz import SmolLM-135M/ -o smol.nmz                  # or its Hugging Face folder
+neuromz -m smol.nmz generate "The capital of France is" --length 20 --top-k 1
+```
 
 ## The advanced path
 
@@ -1318,18 +1334,18 @@ is marked `[yours]`; the rest is still explained.
 | dense | `N[:ACT][:INIT]` (or `dense:N:...`) |
 | conv | `conv:FILTERS:K[:ACT][:INIT][:stride=S][:pad=P\|same]`, `K` = `3` or `3x5` |
 | pooling, other | `pool:K[:stride=S]` (max), `pool:KxL`, `avgpool:K[xL]` (or `pool:K:avg`), `:stride=SxT`; `bn` (`batchnorm[:momentum=M][:eps=E]`); `flatten` (automatic before dense), `dropout:RATE` |
-| sequences, residual | `proj:D[:ACT][:INIT]` (a dense layer on every step), `last` / `tmean` (the last step / the mean over steps), `'res(SPEC,SPEC,...)'` (y = x + f(x); quote it in a shell) — the library's [DESIGN §8](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md#8-cli) |
+| sequences, residual | `proj:D[:ACT][:INIT]` (a dense layer on every step), `last` / `tmean` (the last step / the mean over steps), `'res(SPEC,SPEC,...)'` (y = x + f(x); quote it in a shell) — the library's [DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md) |
 | activations | `linear`, `sigmoid`, `tanh`, `relu`, `leaky_relu[=ALPHA]`, `softmax`, `gelu`, `gelu_tanh` |
 | init | `auto` (He before relu and for conv, Xavier otherwise; orthogonal for recurrent layers), `xavier`, `he`, `orthogonal` (recurrent layers only) |
 | loss | `--loss mse` (½·squared error), `cross_entropy`/`ce` (fused with a softmax output), `huber[:delta=D]`, `gaussian_nll`/`gauss` (a mean and a log-variance per target), `bce`, or heads over output ranges (`mse:0-1,bce:2`, `:w=W` weights); all but mse and ce train without a loss target |
 | optimizer | `--optimizer sgd` (`--momentum`), `adam` (`--beta1 --beta2 --eps`) or `adamw` (`--weight-decay X`, `--decay-all`), `--lr` |
 | schedule | `--schedule constant\|step\|cosine\|warmup-cosine`, `--step-size N --gamma X`, `--min-lr X`, `--warmup N` (batches) |
 | data | `--normalize none\|minmax\|zscore` (fitted at the first `train`, saved) |
-| text | input `text` with `--data FILE` (vocabulary; `--bpe N` learns a byte-level BPE tokenizer from it, `--tokenizer DIR\|FILE.nmz` reuses GPT-2's or a model's), `embed:D`, `rnn:H`, `lstm:H[:forget_bias=F]`, `gru:H`, `vocab[:ACT]` (one output per character); stack recurrent layers with `dropout:R` between them; `--items`/`--no-items`; `--strip-diacritics`, `--unify-alef` (Arabic) |
+| text | `new text LENGTH embed:WIDTH[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`; LAYER = `W[:heads=H][:ff=F][:head_dim=K][:gelu\|gelu_tanh\|relu][:dropout=R]` (a Transformer block), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `dropout:R`; `--vocab ascii\|FILE` (default ascii; `--bpe N` learns a byte-level BPE tokenizer from FILE, `--tokenizer DIR\|FILE.nmz` reuses GPT-2's or a model's); `--length N`, `--temperature X`, `--end TEXT` (stored for `generate`); `--items`/`--no-items`; `--strip-diacritics`, `--unify-alef` (Arabic) |
 | training | `--batch`, `--epochs`, `--target-loss`, `--no-shuffle`, `--seed` |
 | validation, stopping | `--val FRACTION` (the last part of the data is held out) or, for `train`, `--val-file FILE` (a separate set), `--patience N` (early stopping, keeps the best weights) |
 | recurrent | `--seq-len N` (BPTT window), `--carry`/`--no-carry` (hidden state carried between batches), `--clip NORM` |
-| transformer | `pos:learned:CTX`, `pos:sin:CTX` (position encoding; CTX = context window), `block[:heads=H][:head_dim=K][:ff=F][:gelu\|relu][:dropout=R]` (pre-LN block), the parts `attn[:heads=H][:head_dim=K]`, `ffn[:F][:gelu\|relu]`, `ln`; `vocab:tied` (output = embedding matrix); presets `names-gpt`, `char-gpt`, `arabic-gpt` |
+| sequences of numbers | `pos:learned:CTX`, `pos:sin:CTX` (position encoding; CTX = context window), `block[:heads=H][:head_dim=K][:ff=F][:gelu\|relu][:dropout=R]` (pre-LN block), the parts `attn[:heads=H][:head_dim=K]`, `ffn[:F][:gelu\|relu]`, `ln` (e.g. `new 64x4 proj:32 pos:learned:64 block last 1`); text presets `names-gpt`, `char-gpt`, `arabic-gpt` |
 
 * `train DATA [options]` overrides the stored settings for one run;
   `set --optimizer adam --lr 0.001 ...` changes the settings saved with the model.
@@ -1338,7 +1354,7 @@ is marked `[yours]`; the rest is still explained.
   `cifar10` (likewise), an IDX images file, or for `train` several files,
   a glob or `@LIST` (one run). Columns, windows of a series, validation
   files and the other data options: [`docs/USING-NEUROMZ.md`](docs/USING-NEUROMZ.md#3-data-formats).
-* `show` / `show weights [--full] [--csv FILE]` / `show filters` / `show vocab` / `show params` /
+* `show` / `show weights [--full] [--out FILE.csv]` / `show filters` / `show vocab` / `show params` /
   `show device` / `show gates [--data FILE]` / `show attention [--data FILE] [--layer N --head H]` (without a
   text: an excerpt of the file the model was trained on) /
   `show sample N [--data SPEC]` / `show importance --data FILE`, `compare A.nmz B.nmz ... --text TEXT`,
@@ -1455,9 +1471,10 @@ $ ./build/neuromz -m cnn.nmz trace --sample 1
 * `--target` can be a class name: `trace 5.1 3.5 1.4 0.2 --target setosa`.
 * With softmax + cross-entropy the trace shows the combined gradient `δ = p − t`.
 * With Adam, the update table shows `m`, `v`, `m̂`, `v̂` and `Δ` for every weight.
-* `--full` prints every row and channel; `--json FILE` writes the raw trace
-  events as JSON lines (one object per event, with every tensor), ready for a
-  plotting script or a future GUI.
+* `--full` prints every row and channel; `--out FILE.json` writes the whole
+  trace as one JSON object (`model`, `input`, `target`, then the events by
+  phase: `forward`, `loss`, `backward`, `update`, each with its tensors),
+  ready for a plotting script or a future GUI, and prints one line.
 * `gradcheck` compares every backprop gradient with `(L(w+ε) − L(w−ε)) / 2ε` —
   a way to *verify* the math. Checks where a relu or a max-pool switches within
   ±ε are reported separately: the loss has a kink there, so the difference
@@ -1467,7 +1484,7 @@ $ ./build/neuromz -m cnn.nmz trace --sample 1
 ## Results
 
 The results below were measured with the reference CPU loops, before the
-fast kernels became the default (DESIGN C30); with the fast kernels the
+fast kernels became the default; with the fast kernels the
 times are shorter and the losses differ in the last digits.
 
 **MNIST** (`sh examples/benchmark_mnist.sh`): 60 000 training images, the
@@ -1491,7 +1508,7 @@ products; the default). Both pass the same gradient checks and agree to
 | im2col (default) | 5.0 s (2.1× faster; 2.1–2.4× over repeated runs) |
 
 With `-O2` instead of `-O3` im2col was only ~1.1× faster: GCC 12's `-O2` does
-not vectorise the inner loops, so `-O3` is now the default ([DESIGN](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md) decision 46).
+not vectorise the inner loops, so `-O3` is the default.
 
 **Recurrent text models: RNN vs LSTM vs GRU** (`sh examples/benchmark_gated.sh`,
 part of `--target bench`): the same parameter budget for the three
@@ -1525,7 +1542,7 @@ English names) and by a lot on the small Arabic list (0.2: the gates seem
 to help most when data is scarce). The GRU is the best on both books and the faster of the
 two gated models; the LSTM learns more slowly (Alice: still improving at
 the 30-epoch limit). Orthogonal initialisation changed nothing measurable for
-the RNN (names 2.118 vs 2.112 with the phase-3 Glorot init, Alice 1.638 vs
+the RNN (names 2.118 vs 2.112 with Glorot init, Alice 1.638 vs
 1.634). Character-level prediction is dominated by the last few characters,
 which is exactly where a vanilla RNN is fine; the long-range gradient that
 the LSTM keeps (`compare` above) is worth a few hundredths of a nat here.
@@ -1542,7 +1559,7 @@ were not invented):
 * **Arabic names** — RNN: رامم، حنية، نشاد، ماسة، رادية، ضالف، نان، سطام، هؤار، ذارية.
   LSTM: رالي، حهيد، نفاد، مجرال، زجديل، طبوف، نان، شعال، هؤاف، ذجديفن.
   GRU: ذالي، حوناء، نصار *(in the data)*، مجراف، زحبيد، ضاقر، نان، ششام، هادر، دجحيرة.
-* **Alice** (`--prime Alice --temperature 0.7`) — GRU:
+* **Alice** (`generate Alice --temperature 0.7`) — GRU:
 
   > Alice another of cerion, he _chourn_ timid. “Bith on of the botting of
   > her know put it back—” “I? They a crose to say who been to be all very
@@ -1553,7 +1570,7 @@ were not invented):
   would be little miss near-for could her a tall pallent.”* RNN: *“…The
   March Hare had not they down as you can a little both are no at the
   dinning the Gryphon.”*
-* **Kalila wa-Dimna** (`--prime قال --temperature 0.7`) — GRU:
+* **Kalila wa-Dimna** (`generate قال --temperature 0.7`) — GRU:
 
   > قال الملك وأنا الصديق إلى أشراوز في الناس في القول، والفيل الملك لهم إلى
   > الملك قيل البراه يواعد في أمهاً التي التيت لا أنا بزوجه ونعافه ما يعلم بين
@@ -1578,10 +1595,10 @@ correctly attached prefixes (و، ف، ب، ال), but invented words in between
 size learns spelling and the shape of phrases, not meaning.
 
 **Transformer vs LSTM vs GRU** (`sh examples/benchmark_transformer.sh`,
-part of `--target bench`): the phase-4 LSTM and GRU against a Transformer with
+part of `--target bench`): the LSTM and GRU above against a Transformer with
 the same number of weights (char-gpt: 2 blocks of 32, 4 heads, context
 128, tied output), seed 42, one core of the same i7-7500U. The LSTM and
-GRU numbers reproduce phase 4 exactly (training is deterministic; the
+GRU numbers reproduce the gated benchmark's exactly (training is deterministic; the
 times are this run's). Validation loss in nats per character:
 
 | data | LSTM (lstm:64) | GRU (gru:75) | Transformer (char-gpt / names-gpt) |
@@ -1598,7 +1615,7 @@ Larger models, each trained once, within about 20–25 minutes of one core:
 |---|---|---|---|
 | Alice: 4 blocks of 64, 4 heads, dropout 0.2, context 128 | 213 k | **1.564** · ppl 4.78 | 1 346 s (22 min, 30 epochs) |
 | Kalila: `--preset arabic-gpt` (3 blocks of 64, dropout 0.1) | 162 k | **1.883** · ppl 6.57 | 979 s (20 epochs) |
-| Kalila: `--preset arabic-text` (two LSTMs of 96, phase 4) | 130 k | **1.863** · ppl 6.44 | 865 s |
+| Kalila: `--preset arabic-text` (two LSTMs of 96) | 130 k | **1.863** · ppl 6.44 | 865 s |
 
 The "best Transformer in reasonable CPU time" budget was about half an
 hour of one core for Alice. Three larger configurations were tried; the
@@ -1621,10 +1638,10 @@ Honest summary:
   recent things — is worth a lot when data is small.
 * **With more capacity it wins on Alice**: 213 k weights with dropout give
   1.564, better than every 32 k model. On Kalila the larger recurrent model
-  is still slightly ahead (phase 4's two stacked LSTMs, 130 k: 1.863;
+  is still slightly ahead (two stacked LSTMs, 130 k: 1.863;
   arabic-gpt, 162 k: 1.883).
 * **Tiny Transformers need large learning rates**, ten times Adam's usual
-  0.001 (decision 106), and a warm-up.
+  0.001 (the presets' rates were swept), and a warm-up.
 * What the comparison does show clearly is the *gradient path*
   ("Attention vs recurrence" above): the Transformer's gradient 63
   characters back is 120× the LSTM cell's and 18 000× the GRU's. At this
@@ -1707,7 +1724,7 @@ normalisation, Transformer specs and presets, attention traces in UTF-8 and
 ASCII (Arabic included), `show attention`, `show params`, KV-cache and
 no-cache generation, models that remember their training data,
 no-network commands, malformed input, a 300 KB line and random binary
-input, model files written by earlier phases, devices (`--device`, `set
+input, model files written by earlier versions, devices (`--device`, `set
 --device`, `show device`; with a usable GPU also GPU training, a GPU file
 on the CPU, gradient checks and traces on the GPU, running out of GPU
 memory; without one, `--device cuda` failing cleanly), and MNIST, Alice
@@ -1723,7 +1740,7 @@ UBSan with leak detection. The library's own tests (gradient checks,
 hand-computed values, file formats, ~111 000 checks) are in
 [neuromz](https://github.com/mzprog/neuromz#tests).
 
-**No test reaches a real server** (DESIGN C40). Your `client.conf` may name
+**No test reaches a real server.** Your `client.conf` may name
 a real server as its default profile, so every script that runs the
 program — the smoke test, `tests/golden_probe.sh`, the example benchmarks —
 goes through the guard in `tests/isolate.sh`: `NEUROMZ_CLIENT_CONFIG` must
@@ -1744,7 +1761,7 @@ Linux (also under ASan + UBSan), MSVC on Windows and Apple Clang on macOS,
 against the pinned library commit, and builds with CUDA on Linux (no GPU
 there: the smoke test checks that the program falls back to the CPU).
 The Linux and Windows jobs also build neuromz-server at its pinned commit and
-run the remote section against it. Testing is local (DESIGN C3); CI is kept for
+run the remote section against it. The tests that count run locally; CI is kept for
 the badge. Benchmarks and dataset downloads are
 not part of CI.
 
@@ -1753,9 +1770,9 @@ not part of CI.
 ```
 src/            the neuromz program (C11; src/platform.c is the only OS-specific file;
                 src/remote*.c are the remote mode, on the protocol's nmzp library;
-                the commands are in commands.c and cmd_*.c: DESIGN C39)
+                the commands are in commands.c and cmd_*.c)
 tests/          cli_smoke.sh, golden_probe.sh, isolate.sh (the guard every script uses) and
-                isolation_test.sh, model files written by earlier phases (fixtures), GPT-2's
+                isolation_test.sh, model files written by earlier versions (fixtures), GPT-2's
                 greedy continuations (gpt2_greedy.tsv)
 examples/       XOR, XOR+AND, Iris, English and Arabic names; run_examples.sh; the benchmarks
 data/           MNIST, Alice, Kalila (downloaded by --target data / data-text, gitignored)

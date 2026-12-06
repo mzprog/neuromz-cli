@@ -1,5 +1,5 @@
 /* cmd_generate.c — `generate`, and the generation session kept between
- * calls (C37). */
+ * calls. */
 #include "cli.h"
 #include "remote.h"
 
@@ -59,7 +59,7 @@ static char *item_key(const char *line, unsigned normalize, int first) {
 }
 
 /* After training on a text file, the model remembers where it came from and,
- * for line-per-item data, which items it saw (decision 111), so `generate
+ * for line-per-item data, which items it saw (as hashes), so `generate
  * --new-only` and `show gates` work without --data. */
 void remember_data_source(cli_state *st, const char *spec) {
     const nmz_vocab *v = nmz_net_vocab(st->net);
@@ -111,27 +111,23 @@ static int item_known(const nmz_net *net, const char *data, const char *prime, c
     return known;
 }
 
-/* --stop TEXT with the escape \n (a newline) */
+/* --stop TEXT (its escapes, \n and \\, are read with every text option's) */
 static char *stop_text(const char *val) {
-    size_t k = 0, j, n = strlen(val);
+    size_t n = strlen(val);
     char *stop = malloc(n + 1);
-    if (!stop) return NULL;
-    for (j = 0; val[j]; j++) {
-        if (val[j] == '\\' && val[j + 1] == 'n') {
-            stop[k++] = '\n';
-            j++;
-        } else {
-            stop[k++] = val[j];
-        }
-    }
-    stop[k] = '\0';
+    if (stop) memcpy(stop, val, n + 1);
     return stop;
 }
 
-/* streaming (C37): each piece of the text as it becomes final */
+/* streaming: each piece of the text as it becomes final; the prime before the first (so a prime the model
+ * refuses is not printed before the error) */
 static int print_piece(void *user, const char *p, size_t n) {
-    (void)user;
-    fwrite(p, 1, n, stdout);
+    const char **prime = (const char **)user;
+    if (prime && *prime) {
+        cli_put_text(*prime, strlen(*prime));
+        *prime = NULL;
+    }
+    cli_put_text(p, n);
     fflush(stdout);
     return 0;
 }
@@ -141,26 +137,64 @@ void cli_gen_session_drop(cli_state *st) {
     st->gen = NULL;
 }
 
+/* the text to continue: the first argument, or --file FILE; the escapes \n and \\ of the argument are read
+ * as in every text option. Returns 0, or 1 with the error printed; *owned is the file's text (free it). */
+int cli_generate_text(int argc, char **argv, const char **text, char **owned) {
+    int i, files = 0;
+    *text = NULL;
+    *owned = NULL;
+    for (i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "--file")) {
+            size_t len = 0;
+            if (i + 1 >= argc) return cli_fail("option --file needs a value%s", "");
+            if (files++ || *text) return cli_fail("give the text once: generate \"TEXT\" or generate --file FILE%s", "");
+            if (!(*owned = cli_read_file(argv[++i], &len))) return cli_fail_file("--file", argv[i]);
+            *text = *owned;
+            continue;
+        }
+        if (a[0] == '-' && a[1] == '-') { /* an option: its value is the next argument unless it is a flag */
+            static const char *const flags[] = {"--new-only", "--no-cache", "--continuation", "--escape", NULL};
+            int k, flag = 0;
+            for (k = 0; flags[k]; k++) flag |= !strcmp(a, flags[k]);
+            if (!flag && !strchr(a, '=')) i++;
+            continue;
+        }
+        if (*text) {
+            free(*owned);
+            *owned = NULL;
+            return cli_fail("generate takes one text to continue (quote it: generate \"%s ...\")", *text);
+        }
+        cli_unescape(argv[i]);
+        *text = argv[i];
+    }
+    return 0;
+}
+
 int cmd_generate(cli_state *st, int argc, char **argv) {
-    nmz_gen_opts g = nmz_gen_defaults();
+    nmz_gen_opts g;
     const nmz_vocab *v;
     const nmz_bpe *tk;
     const char *data = NULL;
     long count = 0, n;
-    int i, length_set = 0, new_only = 0, made = 0, attempts = 0, continuation = 0, rc = 0;
+    int i, new_only = 0, made = 0, attempts = 0, continuation = 0, rc = 0;
     double d;
     uint64_t seed = 1;
     char **seen = NULL, *stops[NMZ_GEN_MAX_STOPS], *prime_buf = NULL;
+    const char *prime_pending = NULL; /* printed with the first generated piece */
     int n_stops = 0;
     if (!need_net(st)) return 1;
     v = nmz_net_vocab(st->net);
     tk = nmz_net_tokenizer(st->net);
     if ((!v && !tk) || !nmz_net_is_sequence(st->net))
         return fail("generate needs a text model (see `new --preset names`)%s", NULL);
+    g = nmz_net_gen_opts(st->net); /* the model's length, temperature and end (247) */
+    if (cli_generate_text(argc, argv, &g.prime, &prime_buf)) return 1;
     for (i = 1; i < argc; i++) {
         const char *a = argv[i], *val;
-        if (!strcmp(a, "--end")) { /* BPE models: stop at <|endoftext|> */
-            g.stop_at_end = 1;
+        if (a[0] != '-' || a[1] != '-') continue; /* the text (cli_generate_text) */
+        if (!strcmp(a, "--file")) {
+            i++;
             continue;
         }
         if (!strcmp(a, "--new-only")) {
@@ -171,23 +205,20 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
             g.no_cache = 1;
             continue;
         }
-        if (!strcmp(a, "--continuation")) { /* the generated text only, not the prime (C37) */
+        if (!strcmp(a, "--continuation")) { /* the generated text only, not the prime */
             continuation = 1;
+            continue;
+        }
+        if (!strcmp(a, "--escape")) { /* one line: newlines as \n */
+            cli_text_escape(1);
             continue;
         }
         if (!(val = cli_opt_value(argc, argv, &i))) {
             rc = 1;
             goto out;
         }
-        if (!strcmp(a, "--prime")) g.prime = val;
-        else if (!strcmp(a, "--prime-file")) { /* a prime with newlines, from a file (C37) */
-            size_t len = 0;
-            free(prime_buf);
-            if (!(prime_buf = cli_read_file(val, &len))) {
-                rc = fail("--prime-file: cannot read '%s'", val);
-                goto out;
-            }
-            g.prime = prime_buf;
+        if (!strcmp(a, "--end")) { /* this run's end text instead of the model's (247) */
+            g.stop = *val ? val : NULL;
         } else if (!strcmp(a, "--top-p")) {
             if (!cli_parse_double(val, &d) || d < 0 || d > 1) {
                 rc = fail("--top-p must be in 0..1 (0 or 1: off), got '%s'", val);
@@ -207,7 +238,6 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
                 goto out;
             }
             g.length = (int)n;
-            length_set = 1;
         } else if (!strcmp(a, "--temperature")) {
             if (!cli_parse_double(val, &d) || d <= 0) {
                 rc = fail("--temperature must be > 0, got '%s'", val);
@@ -232,7 +262,7 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
             }
         } else if (!strcmp(a, "--data")) {
             data = val;
-        } else if (!strcmp(a, "--stop")) { /* repeatable (C37): the output ends before the first of them (\\n escapes) */
+        } else if (!strcmp(a, "--stop")) { /* repeatable: the output ends before the first of them (\\n escapes) */
             if (n_stops == NMZ_GEN_MAX_STOPS) {
                 rc = fail("at most 16 --stop texts (NMZ_GEN_MAX_STOPS)%s", "");
                 goto out;
@@ -255,8 +285,13 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     }
     g.stops = (const char *const *)stops;
     g.n_stops = n_stops;
+    if (g.length <= 0) { /* 247: no default length */
+        rc = fail("no output length: set length N, or generate ... --length N%s", "");
+        goto out;
+    }
+    if (g.prime && !*g.prime) g.prime = NULL;
     /* which items count as "known": --data FILE, else the items stored with
-     * the model, else the file it was trained on (decision 111) */
+     * the model, else the file it was trained on */
     if (!data && nmz_net_knows_item(st->net, "") < 0 && nmz_net_data_path(st->net) &&
         cli_file_exists(nmz_net_data_path(st->net)))
         data = nmz_net_data_path(st->net);
@@ -269,15 +304,14 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
                   "not trained on a file); give --data FILE%s", NULL);
         goto out;
     }
-    if ((!v || !v->items) && count <= 1) { /* one running text: streamed as it comes, the model's cache kept (C37) */
+    if ((!v || !v->items) && count <= 1) { /* one running text: streamed as it comes, the model's cache kept */
         char *out = NULL;
         nmz_status s;
-        if (!length_set) g.length = 300;
         g.seed = seed;
         if (!cli_json_enabled()) {
             g.on_text = print_piece;
-            if (!continuation && g.prime) fputs(g.prime, stdout);
-            fflush(stdout);
+            g.user = &prime_pending;
+            prime_pending = continuation ? NULL : g.prime;
         }
         if (!st->gen && nmz_gen_session_new(st->net, &st->gen) != NMZ_OK) {
             rc = lib_fail("generate");
@@ -285,12 +319,23 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
         }
         s = nmz_gen_session_generate(st->gen, &g, &out, NULL);
         if (s != NMZ_OK) {
-            if (!cli_json_enabled()) printf("\n");
+            if (!cli_json_enabled() && !prime_pending) printf("\n"); /* after a text already printed */
             rc = lib_fail("generate");
             goto out;
         }
-        if (cli_json_enabled()) printf("%s%s\n", continuation || !g.prime ? "" : g.prime, out);
-        else printf("\n");
+        if (cli_json_enabled()) {
+            size_t pl = continuation || !g.prime ? 0 : strlen(g.prime), ol = strlen(out);
+            char *text = malloc(pl + ol + 1);
+            if (text) {
+                memcpy(text, g.prime ? g.prime : "", pl);
+                memcpy(text + pl, out, ol + 1);
+            }
+            cli_json_str("text", text ? text : out); /* the prime and what follows (--continuation: what follows) */
+            free(text);
+        } else {
+            if (prime_pending) cli_put_text(prime_pending, strlen(prime_pending)); /* nothing was generated */
+            printf("\n");
+        }
         cli_json_int("cached_tokens", nmz_gen_session_reused(st->gen));
         cli_timing("generate: %d positions of the prime from the session's cache", nmz_gen_session_reused(st->gen));
         free(out);
@@ -298,7 +343,6 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     }
     if (!v || !v->items) { /* running texts: one passage per seed, all generated at once */
         char **outs;
-        if (!length_set) g.length = 300;
         g.seed = seed;
         outs = calloc((size_t)count, sizeof *outs);
         if (!outs) {
@@ -310,11 +354,19 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
             rc = lib_fail("generate");
             goto out;
         }
+        cli_json_begin_arr("texts");
         for (i = 0; i < count; i++) {
             printf("--- seed %llu\n", (unsigned long long)(seed + (uint64_t)i));
-            printf("%s%s\n", continuation || !g.prime ? "" : g.prime, outs[i]);
+            if (!continuation && g.prime) cli_put_text(g.prime, strlen(g.prime));
+            cli_put_text(outs[i], strlen(outs[i]));
+            printf("\n");
+            cli_json_begin_obj(NULL);
+            cli_json_int("seed", (long long)(seed + (uint64_t)i));
+            cli_json_str("text", outs[i]);
+            cli_json_end_obj();
             free(outs[i]);
         }
+        cli_json_end_arr();
         free(outs);
         goto out;
     }
@@ -323,7 +375,6 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
      * judged in seed order, so the result is the same as one item at a time
      * with seeds seed, seed+1, ... */
     if (!count) count = 10;
-    if (!length_set) g.length = 64;
     g.stop_at_end = 1;
     seen = calloc((size_t)count, sizeof *seen);
     if (!seen) {
@@ -364,9 +415,15 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
             }
             seen[made++] = out;
             printf("  %2d. %s%s%s\n", made, g.prime ? g.prime : "", out, known ? "   (in the training data)" : "");
+            if (made == 1) cli_json_begin_arr("items");
+            cli_json_begin_obj(NULL);
+            cli_json_str("text", out);
+            cli_json_bool("known", known);
+            cli_json_end_obj();
         }
         free(outs);
     }
+    if (made > 0) cli_json_end_arr();
     if (made < count) printf("(only %d distinct item(s) after %d attempts)\n", made, attempts);
     for (i = 0; i < made; i++) free(seen[i]);
     free(seen);

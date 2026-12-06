@@ -1,10 +1,10 @@
-# CI for the neuromz program (the badge; testing is local, DESIGN C3):
+# CI for the neuromz program (the badge; the tests that count are run locally):
 # builds against the library and the protocol
 # at the commits CMakeLists.txt pins (FetchContent, NMZ_LIBRARY_REF and
-# NMZP_REF; DESIGN C4) and runs the CLI smoke test on Linux (GCC, Clang,
+# NMZP_REF: full commit SHAs, so a build is reproducible) and runs the CLI smoke test on Linux (GCC, Clang,
 # ASan + UBSan), Windows (MSVC; the smoke test in Git's bash) and macOS, and
 # with the library's CUDA backend on Linux. One job builds against the
-# library's 2.0.0-dev branch as it is, so a library change that breaks the
+# library's 2.1.0-dev branch as it is, so a library change that breaks the
 # program shows up before the pin moves. The Linux and Windows jobs also
 # build neuromz-server at NMZ_SERVER_REF (its pinned commit), so the smoke
 # test's remote section runs against a live server. A manual run may name
@@ -12,8 +12,8 @@
 # No dataset downloads and no benchmarks: those checks are skipped.
 name: CI
 # Local checks are the rule (scripts/linux-check.sh and the Windows check): CI only shows visitors that a
-# release works. It runs on pushes to pre-release (fast-forwarded from 2.0.0-dev) and to the release branch
-# (main; master until it is renamed), on tags, and by hand; never on 2.0.0-dev.
+# release works. It runs on pushes to pre-release (fast-forwarded from 2.1.0-dev) and to the release branch
+# (main; master until it is renamed), on tags, and by hand; never on 2.1.0-dev.
 on:
   push:
     branches: [pre-release, main, master]
@@ -33,8 +33,8 @@ permissions:
   contents: read
 
 env:
-  # neuromz-server's pinned commit: a full SHA on its 2.0.0-dev (DESIGN C4)
-  NMZ_SERVER_REF: ${{ inputs.server_ref != '' && inputs.server_ref || '80f18bffd29870a2890b67d832e366d839ca7e22' }}
+  # neuromz-server's pinned commit: a full SHA on its 2.1.0-dev, so a build is reproducible
+  NMZ_SERVER_REF: ${{ inputs.server_ref != '' && inputs.server_ref || '3f10c3daa01066634a19918bbabb9c03c8b705f6' }}
   # with protocol_ref: the protocol from a checkout, for the program and the server alike
   NMZP_ARG: ${{ inputs.protocol_ref != '' && format('-DNMZP_LOCAL_PATH={0}/protocol', github.workspace) || '' }}
 
@@ -127,7 +127,7 @@ jobs:
           echo "::error title=failure details::$msg"
 
   library-dev:
-    name: Linux gcc, library 2.0.0-dev (not the pin)
+    name: Linux gcc, library 2.1.0-dev (not the pin)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -137,7 +137,7 @@ jobs:
           repository: mzprog/neuromz-protocol
           ref: ${{ inputs.protocol_ref }}
           path: protocol
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNMZ_LIBRARY_REF=2.0.0-dev $NMZP_ARG
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNMZ_LIBRARY_REF=2.1.0-dev $NMZP_ARG
       - run: cmake --build build -j 4
       - run: ctest --test-dir build --output-on-failure
       - name: Failure details (as an annotation, which the public REST API returns without a token)

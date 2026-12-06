@@ -30,6 +30,8 @@ nmzp_client *remote_client(cli_state *st) {
         snprintf(c->version, sizeof c->version, "%s", NMZ_CLI_VERSION);
         c->timeout_ms = 600000; /* inference on a big model may take a while */
         st->remote.client = c;
+        /* the run's one provenance line, before the first request's result; the shell said it at its start */
+        if (!st->remote.quiet && !cli_json_enabled() && !st->interactive) printf("=> %s\n", cli_remote_server(st));
         if (cli_timing_on()) { /* connect now, to time it apart (else the first request does) */
             nmzp_error e;
             int r = nmzp_client_connect(c, &e);
@@ -58,7 +60,7 @@ void reply_free(reply *rp) {
 }
 
 /* the datasets this run uploaded or found, and the files they came from:
- * a server's message names the dataset, the user's own file is clearer (C15) */
+ * a server's message names the dataset, the user's own file is clearer */
 #define MAX_NAMES 256
 static struct {
     char name[96];
@@ -157,8 +159,8 @@ int upload(cli_state *st, req *r, const void *data, size_t n, reply *rp) {
     return rp->status;
 }
 
-/* a dataset upload's request (§8.1): resumable from offset when the server can (P67), compressed when it takes
- * zstd and the program may (C36, P77); the stream is data[offset .. total) */
+/* a dataset upload's request (§8.1): resumable from offset when the server can, compressed when it takes
+ * zstd and the program may; the stream is data[offset .. total) */
 typedef struct memrd {
     const char *p;
     size_t left;
@@ -226,8 +228,8 @@ int remote_download(cli_state *st, req *r, nmzp_buf *out, reply *rp) {
 
 int need_model(cli_state *st) {
     if (st->remote.model[0]) return 1;
-    fprintf(stderr, "error: no model selected on %s: create one with `new ...`, upload one with `load FILE`, or pick one "
-                    "with `load NAME`\n",
+    fprintf(stderr, "error: no model selected on %s\nhint: -m FILE or `load FILE` uploads one, `load NAME` picks one there, "
+                    "`new ...` creates one\n",
             cli_remote_where(st));
     return 0;
 }
@@ -290,7 +292,7 @@ char *read_all(const char *path, size_t *n) {
 
 /* client.hashes beside client.state: "SIZE MTIME SHA256 PATH" lines, so a
  * file the server has already is not read and hashed again on every call
- * (DESIGN C17: 0.3 s for 60 MB) */
+ * (0.3 s for 60 MB) */
 static void hashes_path(char *out, size_t n) {
     char st[1100];
     size_t k;
@@ -327,7 +329,7 @@ static void hash_store(const char *abs, long long size, long long mtime, const c
     int kept = 0;
     hashes_path(path, sizeof path);
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    if (!(g = cli_fopen_private(tmp, "wb"))) return; /* no place to remember it: hashed again next time (C41: 0600) */
+    if (!(g = cli_fopen_private(tmp, "wb"))) return; /* no place to remember it: hashed again next time */
     fprintf(g, "%lld %lld %s %s\n", size, mtime, hex, abs);
     if ((f = cli_fopen(path, "rb")) != NULL) { /* the newest 500 other entries */
         while (kept < 500 && (line = cli_read_line(f)) != NULL) {
@@ -354,6 +356,27 @@ static int zstd_refused(const reply *rp) {
                                (!strcmp(rp->e.name, "bad_request") && strstr(rp->e.message, "uncompressed")));
 }
 
+/* a file's SHA-256 (lowercase hex) through client.hashes: an unchanged file is not read again; 0 = ok */
+int remote_file_sha256(const char *file, char hex[65]) {
+    long long fsize = 0, mtime = 0;
+    int stamped = cli_file_stamp(file, &fsize, &mtime) == 0;
+    char *abs = cli_abspath(file), *data;
+    size_t len = 0;
+    if (stamped && abs && hash_lookup(abs, fsize, mtime, hex)) {
+        free(abs);
+        return 0;
+    }
+    if (!(data = read_all(file, &len))) {
+        free(abs);
+        return 1;
+    }
+    nmzp_sha256_hex(data, len, hex);
+    if (stamped && abs && (long long)len == fsize) hash_store(abs, fsize, mtime, hex);
+    free(data);
+    free(abs);
+    return 0;
+}
+
 static int put_dataset(cli_state *st, const char *file, const char *format, const char *labels, char *out, size_t n) {
     char hex[65], base[48], *abs;
     size_t len = 0, i, w = 0;
@@ -367,7 +390,7 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
     int stamped = cli_file_stamp(file, &fsize, &mtime) == 0, known;
     req r;
     reply rp;
-    /* float64 columns (.nmzd version 2, C35): a server before them cannot read the file; say so before sending it */
+    /* float64 columns (.nmzd version 2): a server before them cannot read the file; say so before sending it */
     if (format && !strcmp(format, "nmzd") && cli_nmzd_version(file) >= 2 &&
         need_cap(st, "nmzd-f64", "a .nmzd file with float64 columns (version 2; repack it without --f64-columns)"))
         return 1;
@@ -378,7 +401,7 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
     if (!known) {
         if (!(data = read_all(file, &len))) {
             free(abs);
-            return fprintf(stderr, "error: cannot read %s\n", file), 1;
+            return cli_fail_file(NULL, file);
         }
         cli_timing("%s: read (%.1f MiB)", file, (double)len / 1048576.0);
         nmzp_sha256_hex(data, len, hex);
@@ -410,10 +433,34 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
         return 1;
     }
     reply_free(&rp);
-    if (!data && !(data = read_all(file, &len))) return fprintf(stderr, "error: cannot read %s\n", file), 1;
-    zstd = st->remote.compress && nmzp_client_has(remote_client(st), "upload-zstd"); /* C36, P77 */
+    if (nmzp_client_has(remote_client(st), "storage")) { /* the same bytes under another name: that one */
+        const nmzp_val *it;
+        size_t k;
+        int found = 0;
+        begin(&r, "datasets.list");
+        nmzp_mw_kstr(&r.w, "sha256", hex);
+        if (remote_call(st, &r, &rp) == 0 && (it = nmzp_get(rp.v, "items")) != NULL)
+            for (k = 0; k < it->n && !found; k++) {
+                const char *nm = nmzp_get_str(it->items[k], "name"), *fm = nmzp_get_str(it->items[k], "format");
+                const char *lb = nmzp_get_str(it->items[k], "labels");
+                if (nm && fm && format && !strcmp(fm, format) && !(labels && *labels) == !(lb && *lb) &&
+                    (!labels || !*labels || !strcmp(labels, lb))) {
+                    snprintf(out, n, "%s", nm);
+                    remember_name(out, file);
+                    found = 1;
+                }
+            }
+        reply_free(&rp);
+        if (found) {
+            if (cli_verbose()) printf("  (%s holds this file already: no upload)\n", out);
+            free(data);
+            return 0;
+        }
+    }
+    if (!data && !(data = read_all(file, &len))) return cli_fail_file(NULL, file);
+    zstd = st->remote.compress && nmzp_client_has(remote_client(st), "upload-zstd"); /* compressed uploads */
     t0 = cli_now();
-    if (nmzp_client_has(remote_client(st), "upload-resume")) { /* resumed from the server's bytes (C25, P67) */
+    if (nmzp_client_has(remote_client(st), "upload-resume")) { /* resumed from the server's bytes */
         static const int wait_s[] = {2, 5, 10};
         int attempt;
         for (attempt = 0;; attempt++) {
@@ -463,13 +510,13 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
         reply_free(&rp);
         return rc;
     }
-    if (zstd) { /* what went over the wire (C36) */
+    if (zstd && cli_verbose()) { /* what went over the wire; --verbose */
         double kib = (double)(len - (size_t)sent_from) / 1024.0;
         printf("(uploaded %s, %.1f KiB, to %s as dataset %s: %.1f KiB%s sent zstd-compressed, %.0f%%, %.1fs)\n", file,
                len / 1024.0, cli_remote_where(st), out, (double)wire / 1024.0, sent_from ? " of the rest" : "",
                kib > 0 ? 100.0 * ((double)wire / 1024.0) / kib : 0.0, cli_now() - t0);
-    } else {
-        printf("(uploaded %s, %.1f KiB, to %s as dataset %s)\n", file, len / 1024.0, cli_remote_where(st), out);
+    } else if (!zstd) {
+        if (cli_verbose()) printf("(uploaded %s, %.1f KiB, to %s as dataset %s)\n", file, len / 1024.0, cli_remote_where(st), out);
     }
     cli_json_int("upload_bytes", (long long)len);
     cli_json_int("upload_wire_bytes", (long long)(zstd ? wire : (uint64_t)(len - (size_t)sent_from)));
@@ -501,14 +548,15 @@ int remote_data(cli_state *st, const char *spec, int want_test, int sequence, ch
             snprintf(img, sizeof img, "%s/%s-images-idx3-ubyte", dir, test ? "t10k" : "train");
             snprintf(lab, sizeof lab, "%s/%s-labels-idx1-ubyte", dir, test ? "t10k" : "train");
         }
-        if (!cli_file_exists(img) || !cli_file_exists(lab))
-            return fprintf(stderr, "error: %s or %s not found (`cmake --build build --target data` downloads MNIST)\n", img,
-                           lab),
-                   1;
+        if (!cli_file_exists(img) || !cli_file_exists(lab)) {
+            cli_fail_file("MNIST", cli_file_exists(img) ? lab : img);
+            fprintf(stderr, "hint: " CLI_DATA_HINT("get_mnist", "data") " (~11 MB)\n");
+            return 1;
+        }
         if (put_dataset(st, lab, "idx-labels", NULL, labname, sizeof labname)) return 1;
         return put_dataset(st, img, "idx-images", labname, out, n);
     }
-    if (!cli_file_exists(spec)) { /* a dataset already on the server, by its name (`datasets upload`, C29) */
+    if (!cli_file_exists(spec)) { /* a dataset already on the server, by its name (`datasets upload`) */
         req r;
         reply rp;
         int ok;
@@ -526,10 +574,11 @@ int remote_data(cli_state *st, const char *spec, int want_test, int sequence, ch
         snprintf(out, n, "%s", spec);
         return 0;
     }
-    return put_dataset(st, spec, sequence ? "text" : cli_is_nmzd(spec) ? "nmzd" : "csv", NULL, out, n);
+    /* a text model's CSV is rows of input,output: a csv dataset */
+    return put_dataset(st, spec, sequence && !cli_is_csv(spec) ? "text" : cli_is_nmzd(spec) ? "nmzd" : "csv", NULL, out, n);
 }
 
-/* datasets upload: one file as a dataset, no job (C29); format NULL = from the file */
+/* datasets upload: one file as a dataset, no job; format NULL = from the file */
 int remote_put_data(cli_state *st, const char *file, const char *format, char *out, size_t n) {
     if (!cli_file_exists(file)) return cli_fail("no such file: %s", file);
     return put_dataset(st, file, format ? format : cli_is_nmzd(file) ? "nmzd" : "csv", NULL, out, n);
@@ -565,25 +614,22 @@ int cross_entropy(const reply *info) {
 }
 
 /* the model on the server, downloaded into st->net (for views); cached by version */
-/* the server's model for the program's own views (show, a trace's printing): its structure alone (C42, the
- * server's S61, library decision 221: layers, parameter names and shapes, vocabulary, tokenizer, classes; no
- * values: GPT-2 small in a few MiB instead of 476). The values a view prints come from fetch_values. A server
- * without the capability model-structure sends the whole model, and the program says so. Only `save`
- * downloads the model itself. */
-int fetch(cli_state *st) {
-    reply info, file;
+/* the server's model for the program's own views (show, a trace's printing): its structure alone (layers,
+ * parameter names and shapes, vocabulary, tokenizer, classes; no values: GPT-2 small in a few MiB instead of
+ * 476). The values a view prints come from fetch_values. A server without the capability model-structure sends
+ * the whole model, and the program says so. Only `save` downloads the model itself. */
+/* model `name`'s structure (or, from an older server, the whole model) as a net */
+static int download_structure(cli_state *st, const char *name, nmz_net **out) {
+    reply file;
     req r;
-    long long v = 0;
     char tmp[1100];
     FILE *f;
     nmz_net *net = NULL;
     nmzp_buf data;
     nmzp_client *c;
     int structure;
-    if (model_info(st, &info)) return 1;
-    nmzp_get_int(info.v, "version", &v);
-    reply_free(&info);
-    if (st->net && st->remote.fetched == (long)v) return 0;
+    *out = NULL;
+    if (fetch_caps(st)) return 1; /* connected: its capabilities known */
     c = remote_client(st);
     structure = c && c->connected && nmzp_client_has(c, "model-structure");
     if (!structure)
@@ -591,7 +637,7 @@ int fetch(cli_state *st) {
                         "whole model is downloaded to show it\n", cli_remote_where(st));
     nmzp_buf_init(&data);
     begin(&r, "models.download");
-    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    nmzp_mw_kstr(&r.w, "name", name);
     if (structure) nmzp_mw_kbool(&r.w, "parameters", 0);
     if (remote_download(st, &r, &data, &file) != 0) {
         int rc = server_error(st, &file);
@@ -609,7 +655,7 @@ int fetch(cli_state *st) {
         nmzp_hex(rb, sizeof rb, hex);
         snprintf(tmp, sizeof tmp, "%s/neuromz-remote-%s.nmz", t, hex);
     }
-    f = cli_fopen_private(tmp, "wb"); /* a model in the temporary folder: the user's only (C41) */
+    f = cli_fopen_private(tmp, "wb"); /* a model in the temporary folder: the user's only */
     if (!f || fwrite(data.data, 1, data.len, f) != data.len) {
         if (f) fclose(f);
         nmzp_buf_free(&data);
@@ -622,6 +668,22 @@ int fetch(cli_state *st) {
         return cli_lib_fail("the downloaded model");
     }
     cli_remove_file(tmp);
+    *out = net;
+    return 0;
+}
+
+/* compare in remote mode: another model's structure */
+int cli_remote_structure(cli_state *st, const char *name, nmz_net **out) { return download_structure(st, name, out); }
+
+int fetch(cli_state *st) {
+    reply info;
+    long long v = 0;
+    nmz_net *net = NULL;
+    if (model_info(st, &info)) return 1;
+    nmzp_get_int(info.v, "version", &v);
+    reply_free(&info);
+    if (st->net && st->remote.fetched == (long)v) return 0;
+    if (download_structure(st, st->remote.model, &net)) return 1;
     cli_gen_session_drop(st);
     nmz_net_free(st->net);
     st->net = net;
@@ -633,7 +695,7 @@ static uint32_t le32(const unsigned char *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-/* the values of some parameters into the fetched structure (C42): layers (NULL = every one), max_columns (0 =
+/* the values of some parameters into the fetched structure: layers (NULL = every one), max_columns (0 =
  * every column; else the first N of each row: what `show weights` prints). The rest of a tensor is 0. */
 int fetch_values(cli_state *st, const int *layers, int n_layers, int max_columns) {
     req r;
@@ -689,4 +751,32 @@ int fetch_values(cli_state *st, const int *layers, int n_layers, int max_columns
     if (p != end) rc = cli_fail("the server's parameters do not fit the model's structure%s", NULL);
     nmzp_buf_free(&data);
     return rc;
+}
+
+/* --json: a value of a server's answer as it is (lists, settings, progress), its keys kept */
+void remote_json_val(const char *k, const nmzp_val *v) {
+    size_t i;
+    if (!cli_json_enabled()) return;
+    if (!v || v->type == NMZP_NIL) {
+        cli_json_null(k);
+        return;
+    }
+    switch (v->type) {
+    case NMZP_BOOL: cli_json_bool(k, v->b); break;
+    case NMZP_INT: cli_json_int(k, v->i); break;
+    case NMZP_FLOAT: cli_json_num(k, v->f); break;
+    case NMZP_STR: cli_json_str(k, v->s); break;
+    case NMZP_BIN: cli_json_int(k, (long long)v->len); break; /* bytes: their count */
+    case NMZP_ARRAY:
+        cli_json_begin_arr(k);
+        for (i = 0; i < v->n; i++) remote_json_val(NULL, v->items[i]);
+        cli_json_end_arr();
+        break;
+    case NMZP_MAP:
+        cli_json_begin_obj(k);
+        for (i = 0; i < v->n; i++) remote_json_val(v->items[i]->key, v->items[i]);
+        cli_json_end_obj();
+        break;
+    default: cli_json_null(k); break;
+    }
 }

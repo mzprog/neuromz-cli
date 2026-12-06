@@ -1,4 +1,4 @@
-"""quickstart_check.py QUICKSTART.md PACKAGE_DIR [--program CMD...] (DESIGN C46): run every `./build/neuromz ...`
+"""quickstart_check.py QUICKSTART.md PACKAGE_DIR [--program CMD...]: run every `./build/neuromz ...`
 command of QUICKSTART's plain ``` blocks with the package's program, in PACKAGE_DIR, and compare its output (stdout
 and stderr) with the guide's, line by line. Used by dist/test-package-windows.sh, and by tests/quickstart_check_test.sh
 on Linux (the same checks as dist/test-package.sh's).

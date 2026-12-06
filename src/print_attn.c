@@ -14,7 +14,7 @@
  *     6. the residual stream at that position: how much each block's
  *        attention and feed-forward change it
  *     7. the next-character prediction, the direct gradient path, the update
- *   `show attention` prints 4 and 5 for any text (DESIGN decisions 99-101).
+ *   `show attention` prints 4 and 5 for any text.
  *
  * Arabic on the heatmap axes: one character per column. Terminals that apply
  * the bidirectional algorithm would reverse a run of Arabic letters and join
@@ -289,6 +289,7 @@ static int best_pattern(const head_acc *a, int h, int skip, double *mass, double
 void attn_pats_print(const attn_pats *ap, const nmz_net *net) {
     int i, h;
     if (!ap || ap->n == 0) return;
+    if (cli_explain()) /* the legend: --explain */
     printf("  For every head: the share of its attention on each kind of earlier position, averaged over the\n"
            "  queries of this text, against what uniform attention would give. The label is the kind with the\n"
            "  largest excess; \"span\" = e^entropy, the number of positions it effectively looks at.\n\n");
@@ -326,9 +327,12 @@ void attn_heatmap(const nmz_tensor *w, int b, int h, const int *ids, const nmz_v
             double a = w->data[(((size_t)b * H + h) * T + t) * Tk + j];
             if (a > mx) mx = a;
         }
-    printf("  rows = query positions (the character being read), columns = key positions it may look at;\n"
-           "  '%c' = 0 ... '%c' = %s (the largest weight shown); right of the diagonal is masked (the future)\n\n",
-           heat_char(0, 0, 1), heat_char(1, 0, 1), n3(mx));
+    if (cli_explain())
+        printf("  rows = query positions (the character being read), columns = key positions it may look at;\n"
+               "  '%c' = 0 ... '%c' = %s (the largest weight shown); right of the diagonal is masked (the future)\n\n",
+               heat_char(0, 0, 1), heat_char(1, 0, 1), n3(mx));
+    else
+        printf("  rows: queries, columns: keys; '%c' = 0 ... '%c' = %s\n\n", heat_char(0, 0, 1), heat_char(1, 0, 1), n3(mx));
     if (to - from > 10) { /* a ruler: tens and units of the key position */
         attn_line_start();
         printf("  %8s ", "");
@@ -689,6 +693,7 @@ void print_attn_trace(const nmz_trace_recorder *rec, const nmz_vocab *v, const p
         double ref = grad_e[T - 1] > 0 ? grad_e[T - 1] : 1;
         const nmz_tensor *w1 = nmz_trace_find(attn_event(rec, 1, NULL), "weights");
         section("THE GRADIENT PATH   the loss of the LAST prediction alone, at each position's input vector x_t");
+        if (cli_explain())
         printf("  |dL/dx_t| relative to the last position. Attention connects the last position to every earlier\n"
                "  one in one step, so the gradient does not have to pass through the positions in between (an RNN\n"
                "  multiplies it by W_hh and tanh' once per step). How much arrives follows the attention weights.\n\n");

@@ -3,6 +3,7 @@
  * or not a network is loaded. */
 #include "cli.h"
 #include "remote.h"
+#include "nmzp.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -50,8 +51,7 @@ typedef struct sample_args {
     int have_t;
     long sample; /* --sample N (1-based), 0 = values on the command line */
     const char *data;
-    const char *json;
-    int full;
+    const char *out; /* --out FILE.json: the trace as one JSON object */
     print_opts po;
     nmz_train_opts o;
     unsigned mask;
@@ -63,9 +63,9 @@ static void sample_free(sample_args *a) {
     a->x = a->t = NULL;
 }
 
-/* x1 .. xn | --sample N [--data SPEC]   [--target T.. | CLASS]  [--json F] [--full] [--at F,Y,X] [train opts] */
+/* x1 .. xn | --sample N [--data SPEC]   [--target T.. | CLASS]  [--out F] [--at F,Y,X] [train opts] (--full: global) */
 static int parse_sample(cli_state *st, int argc, char **argv, sample_args *a, int allow_train_opts, int need_target) {
-    /* n_out: the targets the loss reads (decision 191: a gauss loss reads one per mean) */
+    /* n_out: the targets the loss reads (a gauss loss reads one per mean) */
     int n_in = nmz_net_input_size(st->net), n_out = nmz_net_target_size(st->net), i = 1, header = -1;
     memset(a, 0, sizeof *a);
     a->o = *nmz_net_train_config(st->net);
@@ -101,11 +101,8 @@ static int parse_sample(cli_state *st, int argc, char **argv, sample_args *a, in
         } else if (!strcmp(s, "--data")) {
             if (!(a->data = cli_opt_value(argc, argv, &i))) return 1;
             i++;
-        } else if (!strcmp(s, "--json")) {
-            if (!(a->json = cli_opt_value(argc, argv, &i))) return 1;
-            i++;
-        } else if (!strcmp(s, "--full")) {
-            a->full = 1;
+        } else if (!strcmp(s, "--out")) {
+            if (!(a->out = cli_opt_value(argc, argv, &i))) return 1;
             i++;
         } else if (!strcmp(s, "--at")) {
             const char *v = cli_opt_value(argc, argv, &i);
@@ -148,13 +145,13 @@ static int parse_sample(cli_state *st, int argc, char **argv, sample_args *a, in
                 n_out, nmz_net_class_count(st->net) == n_out ? " or a class name" : "");
         return 1;
     }
-    a->po.full = a->full;
-    a->po.max_rows = a->full ? 0 : 12;
-    a->po.max_terms = a->full ? 0 : 6;
+    a->po.full = cli_full();
+    a->po.max_rows = a->po.full ? 0 : 12;
+    a->po.max_terms = a->po.full ? 0 : 6;
     return 0;
 }
 
-/* one sample's outputs, as `predict` prints them (local and remote alike, C22) */
+/* one sample's outputs, as `predict` prints them (local and remote alike) */
 void cli_print_outputs(const float *y, int n_out, int n_cls, const char *const *cls, int ce) {
     int k, b = 0;
     printf("output:");
@@ -170,7 +167,7 @@ void cli_print_outputs(const float *y, int n_out, int n_cls, const char *const *
     }
 }
 
-/* predict --rows FILE|-: every line a sample (C23) */
+/* predict --rows FILE|-: every line a sample */
 static int predict_rows(cli_state *st, const char *path) {
     float *x = NULL, *y = NULL;
     int n = 0, n_in = nmz_net_input_size(st->net), n_out = nmz_net_output_size(st->net), r, k, rc = 1;
@@ -246,13 +243,101 @@ out:
 
 /* --------------------------------------------------------- trace / step */
 
-static int write_json(const nmz_trace_recorder *rec, const char *path) {
-    FILE *f = cli_fopen(path, "w");
-    size_t i;
-    if (!f) return fail("cannot write '%s'", path);
-    for (i = 0; i < nmz_trace_recorder_count(rec); i++) nmz_trace_event_write_json(nmz_trace_recorder_get(rec, i), f);
-    if (fclose(f) != 0) return fail("cannot write '%s'", path);
-    printf("\n(%zu trace events written to %s, one JSON object per line)\n", nmz_trace_recorder_count(rec), path);
+static void put_num(FILE *f, double v) {
+    if (isfinite(v)) fprintf(f, "%.9g", v);
+    else fputs("null", f);
+}
+
+static void put_jstr(FILE *f, const char *s) {
+    const unsigned char *p = (const unsigned char *)(s ? s : "");
+    fputc('"', f);
+    for (; *p; p++) {
+        if (*p == '"' || *p == '\\') fprintf(f, "\\%c", *p);
+        else if (*p == '\n') fputs("\\n", f);
+        else if (*p == '\t') fputs("\\t", f);
+        else if (*p == '\r') fputs("\\r", f);
+        else if (*p < 0x20) fprintf(f, "\\u%04x", *p);
+        else fputc(*p, f);
+    }
+    fputc('"', f);
+}
+
+/* trace/step --out FILE --no-weights: the file without the layers' parameters, their gradients and the
+ * update's other tensors (only each update's delta stays). The names come from the model in use. */
+static const cli_state *g_trace_no_weights; /* set: --no-weights, with the session whose model names them */
+
+static int is_param_item(const nmz_trace_event *ev, const char *item) {
+    nmz_layer *l;
+    int i;
+    if (ev->phase == NMZ_TRACE_UPDATE) return strcmp(item, "delta") != 0;
+    if (!g_trace_no_weights->net || ev->layer < 0 || ev->layer >= nmz_net_layer_count(g_trace_no_weights->net)) return 0;
+    l = nmz_net_layer(g_trace_no_weights->net, ev->layer);
+    if (!strncmp(item, "dL/d", 4)) item += 4;
+    for (i = 0; i < nmz_layer_param_count(l); i++)
+        if (!strcmp(nmz_layer_param_name(l, i), item)) return 1;
+    return 0;
+}
+
+static nmz_status write_event(const nmz_trace_event *ev, FILE *f) {
+    nmz_trace_event e;
+    int i;
+    if (!g_trace_no_weights) return nmz_trace_event_write_json_obj(ev, f);
+    e = *ev;
+    e.n_items = 0;
+    for (i = 0; i < ev->n_items; i++)
+        if (!is_param_item(ev, ev->items[i].name)) e.items[e.n_items++] = ev->items[i];
+    return nmz_trace_event_write_json_obj(&e, f);
+}
+
+/* the trace as one JSON object: what went in, then the events by phase; one loss event is an object */
+int cli_write_trace(const char *path, const nmz_trace_recorder *rec, const char *model, const float *x, int nx,
+                    const char *text, const float *t, int nt) {
+    static const struct {
+        nmz_trace_phase ph;
+        const char *key;
+    } k_phases[] = {{NMZ_TRACE_FORWARD, "forward"}, {NMZ_TRACE_LOSS, "loss"}, {NMZ_TRACE_BACKWARD, "backward"},
+                    {NMZ_TRACE_UPDATE, "update"}};
+    FILE *f = cli_fopen(path, "wb");
+    size_t i, k, n = nmz_trace_recorder_count(rec);
+    int j;
+    if (!f) return fail("cannot write %s", path);
+    fputs("{\"model\": ", f);
+    if (model) put_jstr(f, model);
+    else fputs("null", f);
+    fputs(", \"input\": ", f);
+    if (text) {
+        put_jstr(f, text);
+    } else {
+        fputc('[', f);
+        for (j = 0; j < nx; j++) {
+            if (j) fputs(", ", f);
+            put_num(f, x[j]);
+        }
+        fputc(']', f);
+    }
+    fputs(", \"target\": [", f);
+    for (j = 0; j < nt; j++) {
+        if (j) fputs(", ", f);
+        put_num(f, t[j]);
+    }
+    fputc(']', f);
+    for (k = 0; k < sizeof k_phases / sizeof k_phases[0]; k++) {
+        size_t count = 0, done = 0;
+        int one;
+        for (i = 0; i < n; i++) count += nmz_trace_recorder_get(rec, i)->phase == k_phases[k].ph;
+        if (!count) continue; /* a phase the pass did not have */
+        one = k_phases[k].ph == NMZ_TRACE_LOSS && count == 1;
+        fprintf(f, ",\n\"%s\": %s", k_phases[k].key, one ? "" : "[");
+        for (i = 0; i < n; i++) {
+            const nmz_trace_event *ev = nmz_trace_recorder_get(rec, i);
+            if (ev->phase != k_phases[k].ph) continue;
+            if (done++) fputs(",\n ", f);
+            if (write_event(ev, f) != NMZ_OK) break;
+        }
+        if (!one) fputc(']', f);
+    }
+    fputs("}\n", f);
+    if (fclose(f) != 0) return fail("cannot write %s", path);
     return 0;
 }
 
@@ -272,9 +357,9 @@ static int sample_tensors(cli_state *st, const sample_args *a, nmz_tensor *x, nm
 /* ------------------------------------------------------ trace on a sequence */
 
 typedef struct seq_args {
-    int *ids, *tgt, T, unit, full, layer, pos, head, attn_n;
+    int *ids, *tgt, T, unit, layer, pos, head, attn_n;
     long sample;
-    const char *data, *json, *text;
+    const char *data, *out, *text;
     print_opts po;
     nmz_train_opts o;
     unsigned mask;
@@ -296,10 +381,6 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
     a->attn_n = 1;
     for (i = 1; i < argc; i++) {
         const char *s = argv[i], *val;
-        if (!strcmp(s, "--full")) {
-            a->full = 1;
-            continue;
-        }
         if (!strcmp(s, "--pos") || !strcmp(s, "--head")) {
             if (!(val = cli_opt_value(argc, argv, &i))) return 1;
             if (!net_has_attention(st->net)) return fail("%s applies to Transformer models (attention)", s);
@@ -312,12 +393,12 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
             else a->head = (int)n - 1;
             continue;
         }
-        if (!strcmp(s, "--text") || !strcmp(s, "--sample") || !strcmp(s, "--data") || !strcmp(s, "--json") ||
+        if (!strcmp(s, "--text") || !strcmp(s, "--sample") || !strcmp(s, "--data") || !strcmp(s, "--out") ||
             !strcmp(s, "--unit") || !strcmp(s, "--layer")) {
             if (!(val = cli_opt_value(argc, argv, &i))) return 1;
             if (!strcmp(s, "--text")) a->text = val;
             else if (!strcmp(s, "--data")) a->data = val;
-            else if (!strcmp(s, "--json")) a->json = val;
+            else if (!strcmp(s, "--out")) a->out = val;
             else if (!strcmp(s, "--sample")) {
                 if (!cli_parse_int(val, 1, 1000000000L, &a->sample)) return fail("--sample needs a positive integer, got '%s'", val);
             } else if (!strcmp(s, "--layer")) {
@@ -407,9 +488,9 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
             return 1;
         }
     }
-    a->po.full = a->full;
-    a->po.max_rows = a->full ? 0 : 24;
-    a->po.max_terms = a->full ? 0 : 6;
+    a->po.full = cli_full();
+    a->po.max_rows = a->po.full ? 0 : 24;
+    a->po.max_terms = a->po.full ? 0 : 6;
     a->po.at_set = a->unit >= 0;
     return 0;
 }
@@ -428,25 +509,64 @@ static int seq_tensors(const seq_args *a, int V, int last_only, nmz_tensor *x, n
     return 0;
 }
 
+/* every parameter after the other (a host copy): the size of a step's update */
+static float *params_copy(nmz_net *net) {
+    size_t n = nmz_net_param_count(net), at = 0;
+    float *p = malloc((n ? n : 1) * sizeof *p);
+    int i, j;
+    for (i = 0; p && i < nmz_net_layer_count(net); i++) {
+        nmz_layer *l = nmz_net_layer(net, i);
+        for (j = 0; j < nmz_layer_param_count(l); j++) {
+            const nmz_tensor *v = nmz_layer_param_value(l, j);
+            if (at + v->size > n) break;
+            memcpy(p + at, v->data, v->size * sizeof *p);
+            at += v->size;
+        }
+    }
+    return p;
+}
+
+/* step without --verbose: one line, the step, its time, the loss before and after it; --json also has the
+ * update's size */
+static void step_summary(nmz_net *net, const float *before, double L, double L_after, double secs) {
+    float *after = params_copy(net);
+    size_t i, n = nmz_net_param_count(net);
+    double sq = 0, mx = 0;
+    for (i = 0; before && after && i < n; i++) {
+        double d = fabs((double)after[i] - before[i]);
+        sq += d * d;
+        if (d > mx) mx = d;
+    }
+    free(after);
+    printf("step %ld done in %.2f s, loss %.4g -> %.4g\n", nmz_net_step(net), secs, L, L_after);
+    cli_json_int("step", nmz_net_step(net));
+    cli_json_num("loss_after", L_after);
+    cli_json_num("update_norm", sqrt(sq));
+    cli_json_num("update_max", mx);
+}
+
 static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
     seq_args a;
     nmz_trace_recorder *rec = NULL;
     nmz_tensor x = NMZ_TENSOR_EMPTY, t = NMZ_TENSOR_EMPTY;
     const nmz_vocab *v = nmz_net_vocab(st->net);
     seq_survival sv;
-    double L = 0, *grad_e = NULL;
-    int rc = 1, V = nmz_net_output_size(st->net);
+    double L = 0, L_after = 0, *grad_e = NULL, t0 = cli_now();
+    float *before = NULL;
+    int rc = 1, V = nmz_net_output_size(st->net), print;
     memset(&sv, 0, sizeof sv);
     if (parse_seq_args(st, argc, argv, &a)) goto out;
     if (!v || v->size != V) {
         fail("this sequence model has no matching vocabulary%s", NULL);
         goto out;
     }
+    /* the whole trace on the screen: trace without --out, step with --verbose */
+    print = apply ? cli_verbose() || cli_full() : !a.out || cli_verbose();
     if (nmz_trace_recorder_create(&rec) != NMZ_OK) goto lib;
-    /* 1. the loss of the last step alone, followed back through time */
+    if (print) { /* 1. the loss of the last step alone, followed back through time: a view, not a step */
     if (seq_tensors(&a, V, 1, &x, &t)) goto lib;
     nmz_net_set_trace(st->net, nmz_trace_recorder_fn, rec);
-    if (nmz_net_forward_mode(st->net, &x, 0, NULL) != NMZ_OK || nmz_net_backward(st->net, &t, NULL) != NMZ_OK) goto lib;
+    if (nmz_net_forward_mode(st->net, &x, 0, NULL) != NMZ_OK || nmz_net_backward_view(st->net, &t, NULL) != NMZ_OK) goto lib;
     if (seq_survival_collect(rec, a.layer, a.T, &sv)) seq_survival_free(&sv); /* (no recurrent layer: no view) */
     if (net_has_attention(st->net)) { /* |dL/dx_t| at the embedding output */
         size_t i;
@@ -465,8 +585,11 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
         }
     }
     nmz_trace_recorder_clear(rec);
-    /* 2. the real pass: every step's loss */
+    }
+    /* 2. the real pass: every step's loss (recorded for the screen or --out) */
     if (seq_tensors(&a, V, 0, &x, &t)) goto lib;
+    if (apply && !print && !(before = params_copy(st->net))) goto lib;
+    if (print || a.out) nmz_net_set_trace(st->net, nmz_trace_recorder_fn, rec);
     if (nmz_net_forward_mode(st->net, &x, apply, NULL) != NMZ_OK || nmz_net_backward(st->net, &t, &L) != NMZ_OK) goto lib;
     if (a.o.clip_norm > 0 && nmz_net_clip_gradients(st->net, a.o.clip_norm, NULL, NULL) != NMZ_OK) goto lib;
     if (apply ? nmz_net_optimizer_step(st->net, &a.o, a.o.learning_rate) != NMZ_OK
@@ -477,26 +600,44 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
         fail("out of memory while recording the trace%s", NULL);
         goto out;
     }
-    if (net_has_attention(st->net)) {
-        printf("%s of one sequence (%d positions) through a Transformer: attention step by step\n",
-               apply ? "STEP" : "TRACE", a.T);
-        print_attn_trace(rec, v, &a.po, a.pos, a.attn_n, a.head, grad_e, st->net);
-        print_update_section(rec, &a.po, apply);
-    } else {
-        printf("%s of one sequence (%d steps): every value of the forward and backward pass, unrolled through time\n",
-               apply ? "STEP" : "TRACE", a.T);
-        print_seq_trace(rec, v, &a.po, apply, a.unit, a.layer, &sv);
+    if (print) { /* --out: the file, and one line here */
+        if (net_has_attention(st->net)) {
+            printf("%s of one sequence (%d positions) through a Transformer: attention step by step\n",
+                   apply ? "STEP" : "TRACE", a.T);
+            print_attn_trace(rec, v, &a.po, a.pos, a.attn_n, a.head, grad_e, st->net);
+            print_update_section(rec, &a.po, apply);
+        } else {
+            printf("%s of one sequence (%d steps): every value of the forward and backward pass, unrolled through time\n",
+                   apply ? "STEP" : "TRACE", a.T);
+            print_seq_trace(rec, v, &a.po, apply, a.unit, a.layer, &sv);
+        }
+        printf("\n");
+        print_rule();
     }
-    printf("\n");
-    print_rule();
-    if (apply) {
-        printf("Weights updated (training step %ld). Loss before the step: %.6g\n", nmz_net_step(st->net), L);
-        st->dirty = 1;
-    } else {
-        printf("Loss %.6g (perplexity %.3f). Nothing was changed; `step` with the same arguments applies the update.\n", L,
-               exp(L));
+    if (apply) st->dirty = 1;
+    if (a.out) {
+        float *xf = malloc(sizeof(float) * (size_t)a.T), *tf = malloc(sizeof(float) * (size_t)a.T);
+        int k, w;
+        for (k = 0; xf && tf && k < a.T; k++) {
+            xf[k] = (float)a.ids[k];
+            tf[k] = (float)a.tgt[k];
+        }
+        w = xf && tf ? cli_write_trace(a.out, rec, st->path, xf, a.T, a.text, tf, a.T) : fail("out of memory%s", NULL);
+        free(xf);
+        free(tf);
+        if (w) goto out;
+        if (!cli_verbose()) cli_wrote_file(apply ? "step" : "trace", a.out);
     }
-    if (a.json && write_json(rec, a.json)) goto out;
+    if (apply && !print) { /* the step in two lines */
+        if (nmz_net_forward_mode(st->net, &x, 0, NULL) != NMZ_OK || nmz_net_compute_loss(st->net, &t, &L_after) != NMZ_OK)
+            goto lib;
+        step_summary(st->net, before, L, L_after, cli_now() - t0);
+    } else if (print) {
+        if (apply) printf("Weights updated (step %ld). Loss before: %.6g\n", nmz_net_step(st->net), L);
+        else printf("Loss %.6g (perplexity %.3f). Nothing changed; `step` applies the update.\n", L, exp(L));
+    }
+    cli_json_num("loss", L);
+    cli_json_bool("applied", apply);
     rc = 0;
     goto out;
 lib:
@@ -508,6 +649,7 @@ out:
     nmz_tensor_free(&t);
     seq_survival_free(&sv);
     free(grad_e);
+    free(before);
     free(a.ids);
     free(a.tgt);
     return rc;
@@ -517,15 +659,18 @@ static int run_trace(cli_state *st, int argc, char **argv, int apply) {
     sample_args a;
     nmz_trace_recorder *rec = NULL;
     nmz_tensor x = NMZ_TENSOR_EMPTY, t = NMZ_TENSOR_EMPTY;
-    int rc = 1;
-    double L;
+    int rc = 1, print;
+    double L, L_after = 0, t0 = cli_now();
+    float *before = NULL;
     if (!need_net(st)) return 1;
     if (nmz_net_layer_count(st->net) == 0) return fail("the network has no layers%s", NULL);
     if (nmz_net_is_sequence(st->net)) return run_trace_seq(st, argc, argv, apply);
     if (parse_sample(st, argc, argv, &a, 1, 1)) goto out;
+    print = apply ? cli_verbose() || cli_full() : !a.out || cli_verbose(); /* step: two lines unless --verbose */
     if (sample_tensors(st, &a, &x, &t)) goto lib;
     if (nmz_trace_recorder_create(&rec) != NMZ_OK) goto lib;
-    nmz_net_set_trace(st->net, nmz_trace_recorder_fn, rec);
+    if (apply && !print && !(before = params_copy(st->net))) goto lib;
+    if (print || a.out) nmz_net_set_trace(st->net, nmz_trace_recorder_fn, rec);
     /* trace = evaluation-mode pass + preview (changes nothing); step = a real training step */
     if (nmz_net_forward_mode(st->net, &x, apply, NULL) != NMZ_OK || nmz_net_backward(st->net, &t, &L) != NMZ_OK)
         goto lib;
@@ -538,19 +683,30 @@ static int run_trace(cli_state *st, int argc, char **argv, int apply) {
         fail("out of memory while recording the trace%s", NULL);
         goto out;
     }
-    printf("%s for one sample%s: every value of the forward and backward pass\n", apply ? "STEP" : "TRACE",
-           a.sample ? "" : "");
-    if (a.sample) printf("(sample %ld of %s)\n", a.sample, a.data);
-    print_trace_all(rec, &a.po, apply);
-    printf("\n");
-    print_rule();
-    if (apply) {
-        printf("Weights updated (training step %ld). Loss before the step: %.6g\n", nmz_net_step(st->net), L);
-        st->dirty = 1;
-    } else {
-        printf("Loss %.6g. Nothing was changed; run `step` with the same arguments to apply this update.\n", L);
+    if (print) { /* --out: the file, and one line here */
+        printf("%s for one sample: every value of the forward and backward pass\n", apply ? "STEP" : "TRACE");
+        if (a.sample) printf("(sample %ld of %s)\n", a.sample, a.data);
+        print_trace_all(rec, &a.po, apply);
+        printf("\n");
+        print_rule();
     }
-    if (a.json && write_json(rec, a.json)) goto out;
+    if (apply) st->dirty = 1;
+    if (a.out) {
+        if (cli_write_trace(a.out, rec, st->path, a.x, nmz_net_input_size(st->net), NULL, a.t,
+                            nmz_net_target_size(st->net)))
+            goto out;
+        if (!cli_verbose()) cli_wrote_file(apply ? "step" : "trace", a.out);
+    }
+    if (apply && !print) { /* the step in two lines */
+        if (nmz_net_forward_mode(st->net, &x, 0, NULL) != NMZ_OK || nmz_net_compute_loss(st->net, &t, &L_after) != NMZ_OK)
+            goto lib;
+        step_summary(st->net, before, L, L_after, cli_now() - t0);
+    } else if (print) {
+        if (apply) printf("Weights updated (step %ld). Loss before: %.6g\n", nmz_net_step(st->net), L);
+        else printf("Loss %.6g. Nothing changed; `step` applies the update.\n", L);
+    }
+    cli_json_num("loss", L);
+    cli_json_bool("applied", apply);
     rc = 0;
     goto out;
 lib:
@@ -561,6 +717,7 @@ out:
     nmz_tensor_free(&x);
     nmz_tensor_free(&t);
     sample_free(&a);
+    free(before);
     return rc;
 }
 
@@ -594,8 +751,13 @@ static int cmd_gradcheck(cli_state *st, int argc, char **argv) {
            r.worst_layer < 0 ? "input" : "layer", r.worst_layer < 0 ? 0 : r.worst_layer, r.worst_index,
            r.worst_analytic, r.worst_numeric);
     if (r.kinks)
-        printf("  skipped %zu check(s) where a relu changed side or a max-pool winner changed within +-e:\n"
-               "  the loss has a kink there, so (L(w+e) - L(w-e)) / 2e is not a derivative\n", r.kinks);
+        printf("  skipped %zu check(s) at kinks (a relu or max-pool switching within +-e)%s\n", r.kinks,
+               cli_explain() ? ": there (L(w+e) - L(w-e)) / 2e is not a derivative" : "");
+    cli_json_int("checked", (long long)r.checked);
+    cli_json_int("failures", (long long)r.failures);
+    cli_json_int("kinks", (long long)r.kinks);
+    cli_json_num("max_abs_error", r.max_abs_err);
+    cli_json_bool("passed", r.failures == 0);
     if (r.failures == 0)
         printf("PASS: backpropagation agrees with the numerical derivative\n");
     else
@@ -630,6 +792,8 @@ static int cmd_save(cli_state *st, int argc, char **argv) {
     if (path != st->path) cli_set_path(st, path);
     st->dirty = 0;
     printf("Saved to %s\n", st->path);
+    cli_json_file(st->path);
+    cli_json_bool("optimizer", !(flags & NMZ_SAVE_NO_OPTIMIZER));
     return 0;
 }
 
@@ -639,25 +803,43 @@ static int cmd_load(cli_state *st, int argc, char **argv) {
     if (nmz_net_load(&net, argv[1]) != NMZ_OK) return lib_fail("load");
     cli_timing("%s: model read", argv[1]);
     cli_replace_net(st, net, argv[1]);
+    cli_json_str("file", argv[1]);
+    cli_json_int("params", (long long)nmz_net_param_count(net));
+    cli_json_int("inputs", nmz_net_input_size(net));
+    cli_json_int("outputs", nmz_net_output_size(net));
     if (st->oneshot) return 0; /* -m FILE: stay quiet */
-    printf("Loaded %s: %d input(s) %s %d output(s), %zu parameters\n", argv[1], nmz_net_input_size(net),
-           sym("→", "->"), nmz_net_output_size(net), nmz_net_param_count(net));
+    printf("Loaded %s: %d input%s %s %d output%s, %zu parameters\n", argv[1], nmz_net_input_size(net),
+           CLI_S(nmz_net_input_size(net)), sym("→", "->"), nmz_net_output_size(net), CLI_S(nmz_net_output_size(net)),
+           nmz_net_param_count(net));
     return 0;
 }
 
-static void print_line(const char *line, void *user) {
+static void import_line(const char *line, void *user) {
     (void)user;
-    printf("%s\n", line);
+    if (cli_verbose()) printf("  %s\n", line); /* the format, the architecture, the steps: --verbose */
 }
 
-/* import-gpt2 DIR: a Hugging Face GPT-2 checkpoint as a NeuroMZ model (library decision 176) */
-static int cmd_import_gpt2(cli_state *st, int argc, char **argv) {
+/* import FILE|DIR: a model made elsewhere (the library's registries of formats and architectures): the format is
+ * detected, the architecture read from config.json */
+static int cmd_import(cli_state *st, int argc, char **argv) {
     nmz_net *net = NULL;
-    if (argc != 2) return fail("usage: import-gpt2 DIR   (config.json, model.safetensors, vocab.json, merges.txt)%s", NULL);
-    if (nmz_import_gpt2(&net, argv[1], print_line, NULL) != NMZ_OK) return lib_fail("import-gpt2");
+    nmz_import_report rep;
+    char size[32];
+    if (argc != 2)
+        return fail_hint("usage: import FILE|DIR%s", NULL,
+                         "a checkpoint's directory (config.json and its weights) or its weights file (.safetensors, .gguf, "
+                         ".bin, .onnx)");
+    if (nmz_import_ex(&net, argv[1], import_line, NULL, &rep) != NMZ_OK) return lib_fail("import");
     cli_replace_net(st, net, NULL);
-    printf("Imported %s: %zu parameters, context %d tokens%s\n", argv[1], nmz_net_param_count(net),
-           nmz_net_context_length(net), st->output ? "" : " (save it with `save FILE` or -o FILE)");
+    printf("Imported %s: %s parameters, context %d tokens\n", argv[1],
+           cli_fmt_count((long long)nmz_net_param_count(net), size, sizeof size), nmz_net_context_length(net));
+    if (rep.dequantised[0]) /* a quantised GGUF file: said always, in one line */
+        printf("Weights dequantised to float32 from %s.\n", rep.dequantised);
+    cli_json_str("format", rep.format);
+    if (rep.dequantised[0]) cli_json_str("dequantised", rep.dequantised);
+    if (!st->output) printf("(not saved: `save FILE`, or -o FILE)\n");
+    cli_json_int("params", (long long)nmz_net_param_count(net));
+    cli_json_int("context", nmz_net_context_length(net));
     return 0;
 }
 
@@ -689,13 +871,77 @@ static int set_device(cli_state *st, const char *d) {
     }
     cli_device_describe(st, value, sizeof value, &tag, why, sizeof why);
     printf("Device: %s %s %s\n", value, tag, why);
+    cli_json_str("device", value);
     return 0;
+}
+
+/* generation settings: length N, temperature X, end TEXT ("none" clears a number, "" the end). Returns 1 when
+ * argv[*i] is one (*i at its value), 0 when not, -1 on a bad value (printed). */
+int cli_gen_setting(int argc, char **argv, int *i, cli_gen_set *gs) {
+    const char *a = argv[*i], *v;
+    long n;
+    double d;
+    if (strcmp(a, "length") && strcmp(a, "temperature") && strcmp(a, "end")) return 0;
+    if (*i + 1 >= argc) return cli_fail("set %s needs a value%s", a), -1;
+    v = argv[++*i];
+    if (!strcmp(a, "length")) {
+        if (!strcmp(v, "none")) n = 0;
+        else if (!cli_parse_int(v, 1, 100000000, &n))
+            return cli_fail("set length needs the number of characters (tokens) to generate, or none; got '%s'", v), -1;
+        gs->length = (int)n;
+        gs->has_length = 1;
+    } else if (!strcmp(a, "temperature")) {
+        if (!strcmp(v, "none")) d = 0;
+        else if (!cli_parse_double(v, &d) || !(d > 0) || d > 1000)
+            return cli_fail("set temperature needs a number > 0 (0.7 is the default), or none; got '%s'", v), -1;
+        gs->temperature = d;
+        gs->has_temperature = 1;
+    } else {
+        cli_unescape((char *)v); /* \n and \\, as in every text option */
+        gs->end = v;
+        gs->has_end = 1;
+    }
+    return 1;
+}
+
+/* --json: "generate": {"length" (0: none), "temperature" (the one used), "end" ("": none)} */
+void cli_json_gen(int length, double temperature, const char *end) {
+    char t[32];
+    snprintf(t, sizeof t, "%g", temperature > 0 ? temperature : (double)NMZ_GEN_TEMPERATURE);
+    cli_json_begin_obj("generate");
+    cli_json_int("length", length);
+    cli_json_num("temperature", atof(t));
+    cli_json_str("end", end ? end : "");
+    cli_json_end_obj();
+}
+
+/* "length 150, temperature 0.7 (default), end "_done_"" */
+void cli_print_gen_settings(int length, double temperature, const char *end) {
+    char t[32];
+    if (length > 0) printf("length %d", length);
+    else printf("length none (generate --length N, or set length N)");
+    snprintf(t, sizeof t, "%g", temperature > 0 ? temperature : (double)NMZ_GEN_TEMPERATURE);
+    printf(", temperature %s%s, end ", t, temperature > 0 ? "" : " (default)");
+    if (end && *end) {
+        const char *p;
+        putchar('"');
+        for (p = end; *p; p++) {
+            if (*p == '\n') fputs("\\n", stdout);
+            else if (*p == '\\') fputs("\\\\", stdout);
+            else putchar(*p);
+        }
+        printf("\"\n");
+    } else {
+        printf("none\n");
+    }
 }
 
 static int cmd_set(cli_state *st, int argc, char **argv) {
     nmz_train_opts o;
     unsigned mask = 0;
-    int i, others = 0;
+    int i, others = 0, gen = 0;
+    cli_gen_set gs;
+    memset(&gs, 0, sizeof gs);
     if (argc < 2) return fail("usage: set OPTION VALUE ... (see `help set`)%s", NULL);
     for (i = 1; i < argc; i++) { /* the device first: it needs no network */
         const char *d = NULL;
@@ -710,6 +956,12 @@ static int cmd_set(cli_state *st, int argc, char **argv) {
         int r;
         const char *d;
         if (device_option(argc, argv, &i, &d)) continue;
+        r = cli_gen_setting(argc, argv, &i, &gs);
+        if (r < 0) return 1;
+        if (r > 0) {
+            gen = 1;
+            continue;
+        }
         if (!strcmp(argv[i], "--normalize")) {
             nmz_norm n;
             const char *v = cli_opt_value(argc, argv, &i);
@@ -722,10 +974,28 @@ static int cmd_set(cli_state *st, int argc, char **argv) {
         if (r < 0) return 1;
         if (r == 0) return fail("unknown setting '%s' (see `help set`)", argv[i]);
     }
+    if (gen) { /* stored with the model */
+        if (!nmz_net_vocab(st->net) && !nmz_net_tokenizer(st->net))
+            return fail("length, temperature and end are a text model's generation settings%s", NULL);
+        if ((gs.has_length && nmz_net_set_gen_length(st->net, gs.length) != NMZ_OK) ||
+            (gs.has_temperature && nmz_net_set_gen_temperature(st->net, (float)gs.temperature) != NMZ_OK) ||
+            (gs.has_end && nmz_net_set_gen_end(st->net, gs.end) != NMZ_OK))
+            return lib_fail("set");
+        st->dirty = 1;
+        printf("Generation: ");
+        cli_print_gen_settings(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net), nmz_net_gen_end(st->net));
+        cli_json_gen(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net), nmz_net_gen_end(st->net));
+        if (!mask) return 0;
+    }
     *nmz_net_train_config(st->net) = o;
     st->dirty = 1;
     printf("Training config: ");
     cli_print_train_config(&o);
+    {
+        char cfg[512];
+        nmz_train_describe(&o, cfg, sizeof cfg);
+        cli_json_str("config", cfg);
+    }
     return 0;
 }
 
@@ -736,6 +1006,7 @@ static int cmd_reinit(cli_state *st, int argc, char **argv) {
     if (nmz_net_reinit(st->net, seed) != NMZ_OK) return lib_fail("reinit");
     st->dirty = 1;
     printf("New random weights (seed %llu); training steps and optimizer state reset.\n", (unsigned long long)seed);
+    cli_json_int("seed", (long long)seed);
     return 0;
 }
 
@@ -749,6 +1020,27 @@ typedef struct cmd {
 } cmd;
 
 static int cmd_help(cli_state *st, int argc, char **argv);
+
+/* version: the program's version; --full: the builds, commits and dates of the program, library and protocol */
+static int cmd_version(cli_state *st, int argc, char **argv) {
+    (void)st;
+    (void)argv;
+    if (argc > 1) return fail("usage: version [--full]%s", NULL);
+    if (cli_full())
+        printf("neuromz-cli %s (build %s; library %s, build %s; protocol %s, build %s)\n", NMZ_CLI_VERSION,
+               cli_build_id(), NMZ_VERSION_STRING, nmz_build_id(), NMZP_VERSION, nmzp_build_id());
+    else
+        printf("neuromz %s\n", NMZ_CLI_VERSION);
+    cli_json_str("version", NMZ_CLI_VERSION);
+    if (cli_full()) {
+        cli_json_str("build", cli_build_id());
+        cli_json_str("library", NMZ_VERSION_STRING);
+        cli_json_str("library_build", nmz_build_id());
+        cli_json_str("protocol", NMZP_VERSION);
+        cli_json_str("protocol_build", nmzp_build_id());
+    }
+    return 0;
+}
 static int cmd_quit(cli_state *st, int argc, char **argv) {
     (void)argc;
     (void)argv;
@@ -757,7 +1049,7 @@ static int cmd_quit(cli_state *st, int argc, char **argv) {
 }
 
 static const cmd k_cmds[] = {
-    {"new", cmd_new, "new INPUT LAYER... [options]  |  new --preset NAME",
+    {"new", cmd_new, "new INPUT LAYER... [options]  |  new text LENGTH embed:WIDTH LAYER... SIZE:out [options]  |  new --preset NAME",
      "Create a network. INPUT is a size (784) or an image shape (1x28x28, or 28x28).\n"
      "  Layers (each one argument):\n"
      "    N[:ACT][:INIT]                     dense layer, e.g. 64:relu, 10:softmax, 4:tanh:xavier\n"
@@ -769,19 +1061,24 @@ static const cmd k_cmds[] = {
      "  More layers: pool:KxL | avgpool:K[xL] [:stride=SxT]   bn[:momentum=M][:eps=E]   'res(SPEC,...)' (y = x + f(x))\n"
      "    numeric sequences: INPUT STEPSxFEATURES (e.g. 500x4) with rnn/lstm/gru:H or proj:D [pos, block],\n"
      "    then last | tmean (one vector per sequence) before a dense head\n"
-     "  Text models: INPUT `text` with --data FILE (builds the character vocabulary), then\n"
-     "    embed:D  rnn:H  lstm:H[:forget_bias=F]  gru:H  (inits: auto = orthogonal, xavier, he)  vocab\n"
-     "    e.g. new text embed:32 lstm:64 dropout:0.2 lstm:64 vocab --data FILE   (stacked)\n"
-     "    --items/--no-items, --strip-diacritics (Arabic tashkeel + tatweel), --unify-alef (أ إ آ -> ا)\n"
-     "  Transformers (decoder-only, GPT-style), text input:\n"
-     "    pos:learned:CTX | pos:sin:CTX     position encoding; CTX = the context window\n"
-     "    block[:heads=H][:head_dim=K][:ff=F][:gelu|relu][:dropout=R]   pre-LN block (H=4, K=D/H, F=4D)\n"
-     "    attn[:heads=H][:head_dim=K]  ffn[:F][:gelu|relu]  ln          the parts on their own\n"
-     "    vocab:tied                        output = the embedding matrix, transposed (weight tying)\n"
-     "    e.g. new text embed:64 pos:learned:128 block:heads=4 block:heads=4 ln vocab:tied --data FILE\n"
-     "    defaults: AdamW (weight decay 0.1 on weight matrices), warm-up + cosine per batch, clip 1\n"
-     "    tokens: --bpe N (a byte-level BPE of N tokens trained on --data) or --tokenizer DIR|FILE.nmz (GPT-2's)\n"
-     "  Quick mode: new 2 4 1   (defaults chosen and explained).\n"
+     "  Text models, every layer written:\n"
+     "    new text 320 embed:64 64 64 96:out --length 120 --end \"_agent_done_\"\n"
+     "    320          the model's maximum text length (a Transformer's context; a recurrent model's\n"
+     "                 training sequence)\n"
+     "    embed:64     characters become 64 numbers, with their position: the model's width\n"
+     "                 [:pos=learned (default) | :pos=sin] [:INIT]\n"
+     "    64           a Transformer block of that width (its own LayerNorms; one head unless\n"
+     "                 :heads=H; :ff=F feed-forward, default 4 x width, gelu; :relu :gelu_tanh :dropout=R)\n"
+     "    64:lstm      a recurrent layer (64:rnn, 64:lstm[:forget_bias=F], 64:gru [:INIT]); dropout:R between\n"
+     "    96:out       the output: one score per character, the number = the vocabulary's size; the final\n"
+     "                 LayerNorm, then embed's table read backwards (:untied: a table of its own; :nobias)\n"
+     "    --vocab ascii (printable ASCII and newline, the default) | --vocab FILE (the characters of FILE)\n"
+     "    --bpe N (a byte-level BPE of N tokens learned from --vocab FILE) | --tokenizer DIR|FILE.nmz\n"
+     "    --length N, --temperature X (0.7), --end TEXT: stored with the model for generate (`set` changes them)\n"
+     "    --seed N (without it, new random weights each time), --items/--no-items, --strip-diacritics\n"
+     "    (Arabic tashkeel + tatweel), --unify-alef (أ إ آ -> ا)\n"
+     "    Transformer defaults: AdamW (weight decay 0.1 on weight matrices), warm-up + cosine per batch, clip 1\n"
+     "  Quick mode: new 2 4 1   (defaults chosen; --explain says why, one line per choice).\n"
      "  Presets: mnist-cnn mnist-mlp cifar10-cnn cifar10-vgg names char-rnn names-lstm char-lstm\n"
      "           arabic-text names-gpt char-gpt arabic-gpt\n"
      "  options: --loss mse|ce|huber[:delta=D]|gauss|bce|heads (e.g. mse:0-1,bce:2) --normalize none|minmax|zscore\n"
@@ -790,9 +1087,11 @@ static const cmd k_cmds[] = {
      "           --weight-decay X --decay-all --warmup N (batches)\n"
      "           --schedule constant|step|cosine|warmup-cosine --step-size N --gamma X --min-lr X\n"
      "           --batch N --epochs N --target-loss X --no-shuffle --device auto|cpu|cuda"},
-    {"show", cmd_show, "show [weights [--full] [--csv FILE] | filters | vocab | params | device | gates [--text T | --data FILE] | attention [--text T | --data FILE] | sample N [--data SPEC] | importance --data FILE [--groups SPEC|@FILE] [--repeats N] [--seed N]]",
-     "Describe the network; `weights` prints the parameters, the first 12 columns of each matrix (--full: every\n"
-     "  column, in blocks of 12; --csv FILE writes every parameter as layer,tensor,shape,index,value with 9\n"
+    {"show", cmd_show, "show [weights [--out FILE.csv] | filters | vocab | params | device | storage [--detail] [--user U] | gates [--text T | --data FILE] | attention [--text T | --data FILE] | sample N [--data SPEC] | importance --data FILE [--groups SPEC|@FILE] [--repeats N] [--seed N] [--sample N]]",
+     "Describe the network; `storage` (on a server) is what you keep there against your quota: models,\n"
+     "  datasets and jobs (--detail: each one, largest first; an admin: --user U); nothing is deleted by itself.\n"
+     "  `weights` prints the parameters, the first 12 columns of each matrix (--full: every\n"
+     "  column, in blocks of 12; --out FILE.csv writes every parameter as layer,tensor,shape,index,value with 9\n"
      "  significant digits), `filters` draws the conv kernels as\n"
      "  ASCII heatmaps, `sample N` draws sample N (default from mnist:test) with the prediction,\n"
      "  `vocab` lists a text model's characters. `gates` runs a text (--text, or --data FILE with\n"
@@ -803,12 +1102,14 @@ static const cmd k_cmds[] = {
      "  character, itself, start of the word, ...) - measured over the text (default 4000 characters of\n"
      "  --data), in windows of the context length. Without --text/--data, gates and attention use the\n"
      "  first 2000 characters of the file the model was trained on. `params`: parameters per layer and\n"
-     "  per component. `device`: where networks compute (CPU or GPU), why, the GPU's memory, and which\n"
-     "  devices this build can use (no network needed). `importance`: permutation importance of the inputs on\n"
+     "  per component. `device`: where networks compute and whether it is ready (--full: why, the GPU's\n"
+     "  memory, every device this build can use; no network needed). `importance`: permutation importance on\n"
      "  --data FILE, ranked with 95% intervals and the first layer's weights; --groups inputs|features|ages[:N]|\n"
      "  NAME=COLS;NAME=COLS or @FILE (one NAME=COLS per line); groups may overlap, each is permuted on its own\n"
      "  pass; repeat r uses seed --seed + r (printed), and with several targets the increase of each target's own\n"
-     "  loss term is shown (remotely: a job on the server; --detach, --queue-batch B)."},
+     "  loss term is shown with its 95% interval (remotely: a job on the server; --detach, --queue-batch B).\n"
+     "  --sample N: N rows at random (--limit N: the first N). A long run says its time after the first pass;\n"
+     "  Ctrl-C (or `jobs cancel` of a job) keeps the repeats finished by then."},
     {"train", cmd_train, "train DATA... [options]",
      "Train. DATA is a CSV file (first INPUTS columns are inputs, the rest targets; a text label column\n"
      "  is one-hot encoded), a .nmzd file (`pack`), `mnist` (the training set, after `cmake --build build --target data`)\n"
@@ -824,12 +1125,22 @@ static const cmd k_cmds[] = {
      "  memory is the series, not the windows. --shuffle-files-from N: the listed order for the epochs before N, then\n"
      "  a new order every epoch. Normalisation: --normalize-from FILE, --normalize-groups\n"
      "  feature|channel (a warning when it was fitted on few rows). Remotely: --detach (print the job and\n"
-     "  return; `jobs wait ID`), --queue-batch B (the job joins batch B, `help batch`).\n"
+     "  return; `jobs wait ID`), --queue-batch B (the job joins batch B, `help batch`), --stages (one job per file,\n"
+     "  in order, on the same model: a training plan; `status` follows it; each stage saves MODEL@stageK),\n"
+     "  --as LABEL (the result is also saved as the read-only version MODEL@LABEL; with --stages, LABEL,LABEL,...),\n"
+     "  --checkpoint-every N (MODEL@checkpoint every N epochs, readable while it trains; `jobs show ID --json`\n"
+     "  has every epoch). With bce outputs and validation, the AUC per output is printed after training.\n"
      "  Options override the stored config for this run only (use `set` to change it):\n"
      "  --limit N (first N samples) --epochs N --batch N --lr X --optimizer sgd|adam|adamw --schedule ...\n"
-     "  --every N --quiet --header/--no-header. A live progress line is shown on terminals.\n"
-     "  Validation: --val F (the last fraction F of DATA) or --val-file FILE (a separate set; then all\n"
-     "  of DATA trains). Text models: --seq-len N --carry/--no-carry --clip X --patience N.\n"
+     "  --every N --quiet --header/--no-header. On a terminal one progress line, then a summary line;\n"
+     "  --verbose: what goes in, the settings, a line per epoch (--every N); --quiet: the summary only.\n"
+     "  Warnings (once each): dead relu units, a constant output, huge pre-activations.\n"
+     "  Validation: --val F (the last fraction F of DATA; of lines and CSV rows, F of them taken at random) or\n"
+     "  --val-file FILE (a separate set, repeatable: the files join; then all of DATA trains). Text models: --seq-len N --carry/--no-carry\n"
+     "  --clip X --patience N. A text model's DATA: running text (windows of --seq-len), one item per line (a\n"
+     "  model made with --items: every line its own sequence) or a CSV of rows, each input + output from\n"
+     "  position 0 with only the output counted in the loss: columns `input` and `output`, or --inputs NAME\n"
+     "  --targets NAME (other columns are ignored; a row longer than the context window is refused).\n"
      "  AdamW: --weight-decay X --decay-all; per-batch schedule: --schedule warmup-cosine --warmup N.\n"
      "  --device auto|cpu|cuda: where this run computes (default: the session's, see `show device`); on a\n"
      "  GPU the line after training reports the GPU memory used. Out of GPU memory: try a smaller --batch."},
@@ -841,9 +1152,8 @@ static const cmd k_cmds[] = {
      "Run one sample forward and print the outputs; --rows FILE (- = standard input): one sample per line,\n"
      "  printed as single predictions are (remotely in as few requests as the server's max_frame allows);\n"
      "  with --data FILE (and no --sample): every row of the file, one line each with 9 significant digits,\n"
-     "  to --out FILE or standard output (remotely: a job on the server; --detach, --queue-batch B).\n"
-     "  Remotely the first prediction of a session says where it was computed (--quiet before the command: never)."},
-    {"trace", cmd_trace_fwd, "trace (X1 ... Xn --target T... | --sample N [--data SPEC] | --text TEXT) [--at F,Y,X] [--unit J] [--layer N] [--head H] [--pos P] [--json FILE] [--full]",
+     "  to --out FILE or standard output (remotely: a job on the server; --detach, --queue-batch B)."},
+    {"trace", cmd_trace_fwd, "trace (X1 ... Xn --target T... | --sample N [--data SPEC] | --text TEXT) [--at F,Y,X] [--unit J] [--layer N] [--head H] [--pos P] [--out FILE.json [--no-weights]]",
      "Run ONE sample forward and backward and print every value with its formula; conv layers show\n"
      "  the receptive-field patch, the kernel, the products and the sum at one output position\n"
      "  (--at FILTER,ROW,COL, 1-based; default: filter 1 where it responds most), max-pool shows the window and\n"
@@ -859,79 +1169,118 @@ static const cmd k_cmds[] = {
      "  (--layer N, --head H; default layer 1 and its most decisive head): q, every k, the raw scores,\n"
      "  the causal mask, the softmax weights as bars with the characters, why the winner wins, the\n"
      "  weighted sum of the values; then all heads at that position, a heatmap, what each head\n"
-     "  attends to, the residual stream, the prediction and the direct gradient path."},
-    {"step", cmd_step_fwd, "step (same arguments as trace) [--lr X] [--optimizer ...]",
-     "Like trace, but in training mode and the weight update is applied: one step you can follow."},
+     "  attends to, the residual stream, the prediction and the direct gradient path.\n"
+     "  --out FILE.json: the whole trace as one JSON object {model, input, target, forward, loss, backward,\n"
+     "  update}, and one line here (the printed trace with --verbose). --full: no row or term is left out."},
+    {"step", cmd_step_fwd, "step (same arguments as trace) [--lr X] [--optimizer ...] [--out FILE.json [--no-weights]] [--verbose]",
+     "One training step: one forward pass in training mode, one backward pass, one weight update. One line:\n"
+     "  the step's number, its time, the loss before and after it on the same input (--json: also the update's size);\n"
+     "  --verbose prints every value as trace does (--full: every row of it), --out FILE.json writes them as one\n"
+     "  JSON object."},
+    {"preset", cmd_preset, "preset save NAME ARGS... | preset list | preset show NAME | preset delete NAME",
+     "Your own presets: `preset save NAME ARGS...` keeps `new`'s arguments under NAME (e.g. `preset save\n"
+     "  tiny 2 8:relu 1 --loss bce`), and `new --preset NAME [more options]` builds from them; yours win over a\n"
+     "  built-in preset of the same name. They are files next to client.conf (presets/NAME.preset), one\n"
+     "  argument per line."},
     {"generate", cmd_generate,
-     "generate [--prime TEXT | --prime-file FILE] [--length N] [--temperature X] [--top-k K] [--top-p P] [--repetition-penalty R] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--stop TEXT ...] [--end] [--continuation]",
-     "Sample text from a character model. Line-per-item models (names) print --count distinct items\n"
+     "generate [TEXT | --file FILE] [--length N] [--temperature X] [--end TEXT] [--stop TEXT ...] [--top-k K] [--top-p P] [--repetition-penalty R] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--continuation] [--escape]",
+     "Continue TEXT (generate \"hello\"; --file FILE: the text of a file). The model stores its length,\n"
+     "  temperature and end (new --length N --temperature X --end TEXT, or `set length N`, `set temperature X`,\n"
+     "  `set end TEXT`); --length, --temperature and --end here apply to this run only. There is no default\n"
+     "  length: without one, generate says so. The temperature is 0.7 unless the model has one; generation\n"
+     "  stops when the model writes its end text, which is not printed (--end \"\" for none this run).\n"
+     "  Line-per-item models (names) print --count distinct items\n"
      "  (default 10), each ended by the end-of-item token; items that occur in the training data are\n"
      "  marked and --new-only skips them (the model stores its training file's path and a hash of each\n"
-     "  item; --data FILE checks another list). Running-text models print --length characters (300).\n"
+     "  item; --data FILE checks another list).\n"
      "  --temperature < 1 is safer/more repetitive, > 1 wilder; --top-k K samples among the K most\n"
      "  likely characters only; the same --seed gives the same text.\n"
      "  Transformers use a KV cache (one new position per step); past the context window the newest half\n"
      "  is kept and re-encoded. --context N uses a smaller window; --no-cache recomputes the whole window\n"
      "  at every step (same text, slower: the reference the cache is tested against).\n"
-     "  Models with a BPE tokenizer count --length in tokens; --stop TEXT ends the output where TEXT appears\n"
-     "  (\\n for a newline; repeatable: the first of them ends it, and none is printed), --end at\n"
-     "  <|endoftext|>. --top-p P samples among the most likely tokens whose probabilities add up to P\n"
+     "  Models with a BPE tokenizer count --length in tokens (--end \"<|endoftext|>\" ends at that token);\n"
+     "  --stop TEXT ends the output where TEXT appears too (\\n for a newline; repeatable: the first of\n"
+     "  them ends it, and none is printed). --top-p P samples among the most likely tokens whose probabilities add up to P\n"
      "  (nucleus; after --top-k); --repetition-penalty R (> 1) makes tokens already in the text less likely.\n"
      "  One running text is printed as it is generated (also from a server with generate-stream);\n"
-     "  --continuation prints the generated text only, --prime-file FILE takes a prime with newlines.\n"
-     "  In the shell the model stays loaded and a Transformer's cache is kept between generates: a prime\n"
-     "  that extends the previous text (prime and output) encodes only its new part (a chat's history).\n"
+     "  --continuation prints the generated text only, --file FILE takes a text with newlines (or write\n"
+     "  them in TEXT: \\n is a newline and \\\\ a backslash, as in every option that takes text: --text,\n"
+     "  --stop, --end, --say); --escape prints the text on one line, a newline as \\n, ready for the next generate.\n"
+     "  In the shell the model stays loaded and a Transformer's cache is kept between generates: a text\n"
+     "  that extends the previous one (text and output) encodes only its new part (a chat's history).\n"
      "  A program driving the shell: `neuromz --marker TEXT` prints TEXT after each command."},
     {"chat", cmd_chat, "chat [--say TEXT ...] [--length N] [--temperature X] [--top-k K] [--seed S]",
-     "A conversation with a text model that has a BPE tokenizer (a dialogue fine-tune, or an imported GPT-2):\n"
+     "A conversation with a text model that has a BPE tokenizer (a dialogue fine-tune, or an imported model):\n"
      "  each line you type is a turn; the model answers in the format it was trained on\n"
      "  (\"User: ...\" / \"Assistant: ...\", conversations separated by <|endoftext|>) and stops at the end of\n"
-     "  its turn (the next \"User:\", <|endoftext|>, or --length tokens, default 200). The history keeps the\n"
-     "  newest turns that fit the context window. --say TEXT (repeatable) plays scripted turns instead of\n"
-     "  reading them; /reset starts over, /quit ends. Defaults: temperature 0.8, top-k 40."},
+     "  its turn (the next \"User:\", <|endoftext|>, the model's end text, or its length in tokens: the\n"
+     "  model's, or --length N; without one, chat says so). The history keeps the newest turns that fit the\n"
+     "  context window. --say TEXT (repeatable) plays scripted turns instead of reading them; /reset starts\n"
+     "  over, /quit ends. Defaults: the model's temperature (0.7 when it has none), top-k 40."},
     {"compare", cmd_compare, "compare MODEL.nmz [MODEL.nmz ...] (--text TEXT | --data FILE [--from K] [--chars N]) [--layer N] [--full]",
      "Gradient survival side by side: for each trained text model (e.g. an rnn, an lstm and a gru\n"
      "  trained on the same data), how much of the LAST character's loss gradient reaches the step k\n"
      "  characters back - along h, along an LSTM's cell state c, and the product of the forget (LSTM)\n"
      "  or update (GRU) gates. With --data the text is --chars characters (default 65) from offset --from.\n"
      "  Transformers are compared at the input of their first block: attention reaches every earlier\n"
-     "  position directly (the text must fit the context window)."},
+     "  position directly (the text must fit the context window). Against a server the models are its models'\n"
+     "  names (`compare a b --text \"...\"`)."},
     {"gradcheck", cmd_gradcheck, "gradcheck (X1 ... Xn --target T... | --sample N [--data SPEC] | --text TEXT)",
      "Compare every backprop gradient with a numerical derivative (L(w+e)-L(w-e))/2e."},
-    {"pack", cmd_pack, "pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C] [--f64-columns SPEC|auto]",
-     "Convert a CSV file to .nmzd (binary float32 with the shape and column names, docs/DESIGN.md of the\n"
-     "  library section 7.1): read in a fraction of the time, smaller than long decimals, and uploaded as it\n"
+    {"pack", cmd_pack, "pack FILE.csv [--out FILE.nmzd] [--header|--no-header] [--delimiter C] [--f64-columns SPEC|auto|digits]",
+     "Convert a CSV file to .nmzd (binary float32 with the shape and column names; the layout is in the\n"
+     "  library's docs/FORMATS.md): read in a fraction of the time, smaller than long decimals, and uploaded as it\n"
      "  is in remote mode. A column of labels keeps its class names. The header is decided as `train`\n"
      "  decides it unless --header/--no-header. Default output: FILE.nmzd beside FILE.csv.\n"
      "  --f64-columns SPEC keeps those columns as float64 (names, indices or ranges, as --inputs), and\n"
      "  --f64-columns auto every column float32 cannot hold exactly (prices such as 2650.123): windows are\n"
      "  then scaled from the exact values, as from the CSV. Such a file is .nmzd version 2, which NeuroMZ\n"
-     "  before 2.0.0's float64 columns (and a server without capability nmzd-f64) refuses."},
+     "  before 2.0.0's float64 columns (and a server without capability nmzd-f64) refuses. --f64-columns digits\n"
+     "  keeps float64 only for columns written with more than 7 significant digits (smaller, but windows of\n"
+     "  differences of 7-digit prices then differ a little from the CSV's); --verbose says why for each column."},
     {"save", cmd_save, "save [FILE] [--no-optimizer]",
      "Save (portable .nmz). Optimizer state is included so training can resume; --no-optimizer omits it."},
     {"load", cmd_load, "load FILE", "Load a .nmz model (format 2 or 3)."},
-    {"import-gpt2", cmd_import_gpt2, "import-gpt2 DIR",
-     "Import a Hugging Face GPT-2 checkpoint (e.g. openai-community/gpt2: config.json, model.safetensors,\n"
-     "  vocab.json, merges.txt in DIR) as a NeuroMZ model: embedding, learned positions, pre-LN blocks with\n"
-     "  gelu_tanh, the tied LM head without bias, GPT-2's BPE tokenizer. Then generate, chat, train, save."},
-    {"set", cmd_set, "set OPTION VALUE ...",
-     "Change the stored training configuration (--lr, --optimizer, --schedule, --batch, --epochs, ...)\n"
+    {"import", cmd_import, "import FILE|DIR",
+     "Import a model made elsewhere: a checkpoint's directory or its weights file. The format is detected\n"
+     "  (safetensors, GGUF, PyTorch .bin, ONNX; Keras files are refused, saying why). A quantised GGUF file\n"
+     "  (Q4_0 ... Q8_0, Q2_K ... Q8_K, IQ4_NL, IQ4_XS) is dequantised to float32, and import says so;\n"
+     "  the architecture is read from config.json beside the weights, or from the GGUF file; the model\n"
+     "  gets the same arithmetic and its tokenizer. A .bin is read without running any of its code.\n"
+     "  Then generate, chat, train, save. --verbose shows the format, the settings and each step."},
+    {"set", cmd_set, "set OPTION VALUE ...  |  set length N|none  temperature X|none  end TEXT",
+     "A text model's generation settings: set length 150, set temperature 0.5, set end \"_done_\"\n"
+     "  (several at once; none, or end \"\", removes one); generate and chat use them.\n"
+     "  Change the stored training configuration (--lr, --optimizer, --schedule, --batch, --epochs, ...)\n"
      "  or the input normalization (--normalize none|minmax|zscore; refitted at the next train).\n"
      "  set --device auto|cpu|cuda: where this session's networks compute from now on (no network needed;\n"
      "  not stored in the model: model files are the same on every device)."},
     {"reinit", cmd_reinit, "reinit [SEED]", "Start over with new random weights (default seed 42)."},
     {"clear", cmd_clear, "clear", "Unload the current network."},
     {"help", cmd_help, "help [COMMAND]", "Show help."},
+    {"version", cmd_version, "version [--full]", "The program's version; --full: the builds of the program, library and protocol."},
     {"quit", cmd_quit, "quit", "Leave the shell (also: exit, Ctrl-D)."},
     {"exit", cmd_quit, "exit", NULL},
 };
 
-/* the server's own commands (cmd_server.c), for `help TOPIC` (C20) */
+/* the server's own commands (cmd_server.c), for `help TOPIC` */
 static const struct {
     const char *name, *usage, *help;
 } k_server_help[] = {
-    {"jobs", "jobs list [--state S] [--queue-batch B] [--all-projects] [--limit N] | jobs show|wait|cancel|retry|delete ID... | jobs output ID [--out FILE]",
+    {"status", "status [MODEL]",
+     "A model's jobs on the server, oldest first: each training stage's dataset and state, the progress of\n"
+     "  the one running with the time left at its pace so far, and what the waiting ones wait for. Stages are\n"
+     "  queued with `train A B C --stages` (one job per file, in order) or by several `train ... --detach`.\n"
+     "  Each stage saves a read-only version, MODEL@stage1, MODEL@stage2 ... (or `--as a,b,c`): test, predict,\n"
+     "  show and save take NAME@VERSION while the next stage trains; `models delete NAME@VERSION` removes one,\n"
+     "  `models delete --latest MODEL` goes back to the newest version."},
+    {"jobs", "jobs list [--state S] [--queue-batch B] [--tag T] [--all-projects] [--limit N] | jobs show ID [--follow] | jobs wait|cancel|retry|delete ID... | jobs output ID [--out FILE] | jobs queue | jobs pause|resume ID | jobs move ID --first|--before ID2",
      "The jobs on the server (remote mode): training, predict (`predict --data`, `test --out`) and importance\n"
+     "  jobs. A job command takes --tag T (repeatable, up to 4) and `jobs list --tag T` lists those; `jobs show\n"
+     "  ID --follow` shows a running job's progress line until it ends.\n"
+     "  The queue: `jobs queue` lists the waiting jobs in the order they start; `jobs pause ID` holds a\n"
+     "  waiting job back (it keeps its place, and its model's later jobs wait for it) until `jobs resume ID`;\n"
+     "  `jobs move ID --first` or `--before ID2` changes its place. A running job is stopped with `jobs cancel`.\n"
      "  jobs. `list` shows the newest first with their type, state and progress (mini-batches, rows or passes);\n"
      "  the count is of the jobs --state/--queue-batch let through. A job is queued, then preparing (reading\n"
      "  the model and the data, with the time so far), then running, then succeeded, failed or cancelled.\n"
@@ -943,24 +1292,31 @@ static const struct {
      "  it first). A project's trainers act on their own jobs, its owners on every job; readers only look.\n"
      "  Submitting without waiting: `train ... --detach` (also test, predict --data, show importance) prints\n"
      "  the job id and returns at once; --json gives it as \"job\"."},
-    {"datasets", "datasets list | datasets upload FILE... [--format csv|nmzd|text] | datasets delete NAME...",
+    {"datasets", "datasets list | datasets upload FILE... [--format csv|nmzd|text] | datasets derive NEW --from OLD --columns-file FILE | datasets delete NAME...",
      "The datasets on the server (remote mode). `upload` sends files without starting a job: a glob\n"
      "  ('m*.csv') or @LIST works, each dataset is named after its file and its SHA-256 (printed, and in\n"
      "  --json as \"datasets\": [{\"file\", \"name\"}]), and a file the server already has is not sent again\n"
      "  (the program remembers each file's hash; an upload cut off resumes where the server is). Job\n"
      "  commands take those names where they take a file: `train NAME`, `test NAME`, `predict --data NAME`,\n"
      "  `show importance --data NAME`, `--val-file NAME` (a local file of the same name wins). `list` shows\n"
-     "  them, `delete` removes them (refused while a job reads one)."},
-    {"batch", "batch create [LABEL] | batch list [--limit N] | batch show|cancel|delete B...",
+     "  them, `delete` removes them (refused while a job reads one). `derive NEW --from OLD --columns-file\n"
+     "  FILE` makes a new dataset on the server: OLD (a CSV with a header) with each column of FILE (a CSV\n"
+     "  with a header, the same number of rows) replacing the column of its name or added at the end; OLD\n"
+     "  is not changed (--targets-file FILE is the same option)."},
+    {"batch", "batch create [LABEL] [--jobs N] | batch list [--limit N] | batch show|cancel|delete B...",
      "Batches group jobs on the server (one per file of a study, say) and add up their progress. `create`\n"
-     "  makes one and prints its id; `train ... --queue-batch B` (also test, predict --data, show importance)\n"
-     "  puts a job into it; `list` and `show progress-status` show each batch's jobs and mini-batches; `show B`\n"
+     "  makes one and prints its id (--jobs N: the jobs it will have; when they do not all fit in the queue\n"
+     "  and its held places, the batch is refused whole, saying how many fit); `train ... --queue-batch B`\n"
+     "  (also test, predict --data, show importance) puts a job into it; `list` and `show progress-status` show each batch's jobs and mini-batches; `show B`\n"
      "  lists its jobs; `cancel B` stops its queued and running jobs; `delete B` forgets a finished batch and\n"
      "  its jobs. (--batch N is something else: the mini-batch size of training.)"},
-    {"models", "models list | models delete NAME...",
+    {"models", "models list | models delete [--latest] NAME...",
      "The models on the server (remote mode), in the current project: `list` shows each one's version,\n"
-     "  size, owner and storage (server, or client: kept until downloaded, then by retention); `delete`\n"
-     "  removes them (refused while a job trains one). Use one with -m NAME or `load NAME`; `save FILE`\n"
+     "  size, owner and storage (server, or client: kept until downloaded, then by retention). `delete NAME`\n"
+     "  removes the model and its saved versions (NAME@stage1, NAME@checkpoint ...); `delete NAME@LABEL` one\n"
+     "  version; `delete --latest NAME` only the current model, which then continues from its newest version\n"
+     "  (that version's weights, trainable again; the version stays; with no version left the model goes).\n"
+     "  Each is refused while a job uses what it would delete. Use one with -m NAME or `load NAME`; `save FILE`\n"
      "  downloads it (the only command that does: `show` describes it without the weights)."},
     {"project", "project create NAME [--owner USER] | project list | project show [NAME] | project delete NAME [--force] | project use NAME|-",
      "Projects group a server's models and datasets (users mode). `create` makes one (you, or --owner USER, own\n"
@@ -974,12 +1330,13 @@ static const struct {
      "  manages the members and every job). `revoke USER` takes the role back."},
     {"revoke", "revoke USER [--project P]",
      "Takes USER's role in the project back (its owners or an admin). The user's jobs and models stay."},
-    {"user", "user create NAME [--admin] [--password-stdin | --no-password] | user list | user show [NAME] | user delete NAME | user passwd [NAME] [--password-stdin]",
+    {"user", "user create NAME [--admin] [--password-stdin | --no-password] | user list | user show [NAME] | user delete NAME | user passwd [NAME] [--password-stdin] | user quota NAME [MB|unlimited|inherit]",
      "The server's users (users mode; an admin, except `passwd` of yourself and `show` of yourself).\n"
      "  `create` asks for a password twice on a terminal (--password-stdin: one line of standard input;\n"
      "  --no-password: none yet, only API tokens); --admin makes an administrator. `passwd` changes a\n"
      "  password (yours, or NAME's as an admin). Passwords never go into client.conf: a profile names the\n"
-     "  user and password_env or password_command."},
+     "  user and password_env or password_command. `quota NAME MB` sets a user's storage quota (an admin;\n"
+     "  `inherit`: the server's quota_per_user_mb again); `quota NAME` shows their storage (`show storage`)."},
     {"token", "token create NAME [--scope read|train|admin] [--expires-hours H] [--user U] | token list [--all] | token delete NAME",
      "API tokens for scripts (users mode): `create` prints a token once (the server keeps only its hash),\n"
      "  with your rights or fewer (--scope), valid for H hours (--expires-hours) or until deleted; an admin\n"
@@ -1005,63 +1362,122 @@ static const struct {
      "  It prints what was freed. `show device` then says the GPU was released and why."},
 };
 
+static int g_help_failed; /* `help NAME` of no command */
+
+/* `help`: the commands by group, one line each; `help COMMAND`: its usage and details */
+static const struct {
+    const char *group, *name, *summary;
+} k_index[] = {
+    {"Models", "new", "create a network (new 2 4 1, new --preset mnist-cnn)"},
+    {"Models", "load", "load a model file (on a server: upload it, or name a model there)"},
+    {"Models", "save", "save the model to a file (on a server: download it)"},
+    {"Models", "import", "import a model made elsewhere (a checkpoint's directory or weights file)"},
+    {"Models", "show", "describe the model; its weights, filters, vocabulary, device, importance"},
+    {"Models", "set", "change the training settings or the device"},
+    {"Models", "reinit", "start again from new random weights"},
+    {"Models", "clear", "unload the model"},
+    {"Training", "train", "train on data files"},
+    {"Training", "test", "loss and accuracy on a dataset"},
+    {"Training", "predict", "the outputs for one sample, or for every row of a file"},
+    {"Training", "pack", "convert a CSV file to binary .nmzd"},
+    {"Inside a model", "trace", "one sample forward and backward, every value with its formula"},
+    {"Inside a model", "step", "like trace, and the update is applied"},
+    {"Inside a model", "gradcheck", "backpropagation against numerical gradients"},
+    {"Inside a model", "compare", "how far the gradient reaches back, model by model"},
+    {"Text", "generate", "sample text from a text model"},
+    {"Text", "chat", "a conversation with a BPE text model"},
+    {"Server", "status", "a model's training stages: done, running (time left), waiting"},
+    {"Server", "jobs", "the server's jobs: list, show, wait, output, cancel, retry, delete"},
+    {"Server", "datasets", "datasets on the server: list, upload, delete"},
+    {"Server", "models", "models on the server: list, delete"},
+    {"Server", "batch", "groups of jobs: create, list, show, cancel, delete"},
+    {"Server", "project", "projects: create, list, show, delete, use"},
+    {"Server", "grant", "give a user a role in a project (revoke takes it back)"},
+    {"Server", "user", "accounts: create, list, show, delete, passwd"},
+    {"Server", "token", "API tokens: create, list, delete"},
+    {"Server", "quota", "storage limits (also retention, settings)"},
+    {"Server", "show server", "the server: version, your role and storage, your limits"},
+    {"Server", "release", "an admin's: the server gives its GPU memory back"},
+    {"Other", "options", "the global options (-m, --json, --verbose, --profile, ...)"},
+    {"Other", "version", "the program's version (--full: the builds)"},
+    {"Other", "quit", "leave the shell (also exit, Ctrl-D)"},
+};
+
+static const char k_options_help[] =
+    "usage: neuromz [OPTIONS] [COMMAND ARGS...]   (without a command: the shell)\n"
+    "Global options go anywhere on the command line; `--` ends them.\n"
+    "  -m FILE|NAME      load a model before the command (on a server: upload FILE, or use model NAME)\n"
+    "  -o FILE           save the model after the command\n"
+    "  --json            one JSON object for the whole run on standard output (docs/JSON.md)\n"
+    "  --jsonl           one JSON object per step, each on its own line as it ends (a stream)\n"
+    "  --verbose         the details: what goes in, the settings, every epoch, where it ran\n"
+    "  --full            every row and column of a view (show, trace, show device, show server, version)\n"
+    "  --explain         the reasons, where a command teaches something (new: one line per choice)\n"
+    "  --profile NAME    a profile of client.conf (a neuromz-server, or mode = local; `local` always works)\n"
+    "  --host HOST[:PORT] --token TOKEN   a neuromz-server without a profile\n"
+    "  --user NAME       a password login (password_command, password_env, $NEUROMZ_PASSWORD, or asked)\n"
+    "  --project NAME    the project to act in on a server\n"
+    "  --device auto|cpu|cuda   where networks compute (`show device`)\n"
+    "  --cpu-kernels fast|reference   --gpu-driver native|cudnn   the CPU and GPU code\n"
+    "  --keep-alive DURATION   a server keeps its GPU loaded this long after each request (30s, 10m, 2h)\n"
+    "  --no-compress     send dataset files as they are (client.conf: compress, compress_level)\n"
+    "  --ascii           plain ASCII formulas      --quiet   no provenance line, no progress line\n"
+    "  --echo            a piped shell prints each line it reads\n"
+    "  --marker TEXT     a piped shell prints TEXT after each command (for a program driving it)\n"
+    "In the shell: `load FILE` for -m, `save FILE` for -o, `project use NAME` for --project, `set --device D`.\n";
+
 void cli_print_help(const char *topic) {
     size_t i;
+    const char *group = "";
+    if (topic && (!strcmp(topic, "options") || !strcmp(topic, "global"))) {
+        fputs(k_options_help, stdout);
+        return;
+    }
+    if (topic && !strcmp(topic, "exit")) topic = "quit"; /* the same command */
     if (topic) {
         for (i = 0; i < sizeof k_cmds / sizeof k_cmds[0]; i++)
             if (!strcmp(k_cmds[i].name, topic) && k_cmds[i].help) {
                 printf("usage: %s\n%s\n", k_cmds[i].usage, k_cmds[i].help);
+                cli_json_str("command", topic);
+                cli_json_str("usage", k_cmds[i].usage);
+                cli_json_str("details", k_cmds[i].help);
                 return;
             }
         for (i = 0; i < sizeof k_server_help / sizeof k_server_help[0]; i++)
             if (!strcmp(k_server_help[i].name, topic)) {
                 printf("usage: %s\n%s\n", k_server_help[i].usage, k_server_help[i].help);
+                cli_json_str("command", topic);
+                cli_json_str("usage", k_server_help[i].usage);
+                cli_json_str("details", k_server_help[i].help);
                 return;
             }
-        printf("No help for '%s'.\n", topic);
+        fprintf(stderr, "error: no help for '%s'\nhint: `help` lists the commands\n", topic);
+        g_help_failed = 1;
         return;
     }
-    printf("NeuroMZ %s — an educational neural-network engine\n\n", NMZ_VERSION_STRING);
-    printf("Commands:\n");
-    for (i = 0; i < sizeof k_cmds / sizeof k_cmds[0]; i++)
-        if (k_cmds[i].help) printf("  %s\n", k_cmds[i].usage);
-    printf("\nOne-shot use from the shell:  neuromz [-m MODEL] COMMAND ARGS... [-o MODEL]\n"
-           "  -m FILE  load a model before the command     -o FILE  save the model after it\n"
-           "  --ascii  plain ASCII formulas (no Greek letters)\n"
-           "  --json   one JSON object per command (stable fields, full precision; docs/USING-NEUROMZ.md section 8)\n"
-           "  --echo   a piped shell prints each line it reads (\"> ...\"; by default it prints only the results)\n"
-           "  --marker TEXT  a piped shell prints TEXT on its own line after each command (a program driving it\n"
-           "           knows where a command's output ends, e.g. a streamed generate)\n"
-           "  --keep-alive DURATION  remote: the server keeps its GPU loaded this long after each request (30s, 10m, 2h)\n"
-           "  --device auto|cpu|cuda  where networks compute (auto: the GPU when the CUDA module and a GPU\n"
-           "           are there, else the CPU; `show device` says which, why, and what is missing)\n"
-           "  --cpu-kernels fast|reference  the CPU code (fast by default; trace/step/gradcheck/compare: reference)\n"
-           "  --gpu-driver native|cudnn  the GPU code: native (default) or cuDNN for the convolutions, where it\n"
-           "           is installed (cudnn_path in client.conf or NMZ_CUDNN_PATH); remotely sent with each request\n"
-           "  --no-compress  remote: send dataset files as they are (by default zstd, when the server takes it;\n"
-           "           compress = no and compress_level = 1..19 in client.conf)\n"
-           "  --profile NAME  use a profile of client.conf (a neuromz-server, or mode = local)\n"
-           "  --host HOST[:PORT] --token TOKEN   a neuromz-server without a profile\n"
-           "  --user NAME  a password login (the password: password_command or password_env of the profile,\n"
-           "           $NEUROMZ_PASSWORD, or asked; never in client.conf)   --project NAME  the project to act in\n"
-           "  Remote mode: new, load FILE (upload), save FILE (download), train, test, predict, generate,\n"
-           "  trace and show run against the server; local data files are uploaded when needed.\n"
-           "  The server's own commands:\n"
-           "    show server | show progress-status        jobs list|show|wait|output|cancel|retry|delete (help jobs)\n"
-           "    batch create|list|show|cancel|delete (help batch)    models list|delete   datasets list|upload|delete\n"
-           "    project create|list|show|delete|use       grant USER ROLE | revoke USER    (roles reader trainer owner)\n"
-           "    user create|list|show|delete|passwd       token create|list|delete\n"
-           "    quota show|set   retention show|set   settings show|set   (--user U | --project P | --system)\n"
-           "    release (admin: give the server's GPU memory back now)\n"
-           "  Every command names the server, the user and the project it acted on.\n"
-           "Without a command, neuromz starts an interactive shell. `help COMMAND` for details.\n");
+    printf("NeuroMZ %s: `help COMMAND` for one in full, `help options` for the global options.\n", NMZ_CLI_VERSION);
+    cli_json_begin_arr("commands");
+    for (i = 0; i < sizeof k_index / sizeof k_index[0]; i++) {
+        if (strcmp(group, k_index[i].group)) {
+            group = k_index[i].group;
+            printf("%s\n", group);
+        }
+        printf("  %-10s %s\n", k_index[i].name, k_index[i].summary);
+        cli_json_begin_obj(NULL);
+        cli_json_str("group", k_index[i].group);
+        cli_json_str("name", k_index[i].name);
+        cli_json_str("summary", k_index[i].summary);
+        cli_json_end_obj();
+    }
+    cli_json_end_arr();
 }
 
 static int cmd_help(cli_state *st, int argc, char **argv) {
     (void)st;
     if (argc > 2) return fail("usage: help [COMMAND]%s", NULL);
+    g_help_failed = 0;
     cli_print_help(argc == 2 ? argv[1] : NULL);
-    return 0;
+    return g_help_failed;
 }
 
 /* commands that compute select the device first (new and train do it
@@ -1076,24 +1492,39 @@ static int computes(const char *name) {
 
 static int run_command(cli_state *st, int argc, char **argv);
 
-/* --json: the command's output captured, then one JSON object (json.c) */
+/* one command: its flags (--verbose --full --explain), and with --json its step of the run's object */
 int cli_run(cli_state *st, int argc, char **argv) {
     static int depth;
     char *out = NULL, *err = NULL;
-    int rc;
+    int rc, captured = 0, json = cli_json_enabled();
     if (argc < 1) return 0;
-    if (!cli_json_enabled() || depth > 0) return run_command(st, argc, argv);
+    if (depth > 0) return run_command(st, argc, argv);
     depth++;
-    cli_json_reset();
-    if (cli_capture_begin() != 0) {
-        depth--;
-        return run_command(st, argc, argv);
+    if (json) {
+        cli_json_reset();
+        captured = cli_capture_begin() == 0;
     }
-    rc = run_command(st, argc, argv);
-    cli_capture_end(&out, &err);
-    cli_json_emit(argv[0], rc, out, err);
-    free(out);
-    free(err);
+    if (!st->oneshot && cli_shell_refuses(argc, argv)) { /* -m on a shell line */
+        rc = 1;
+    } else {
+        cli_take_flags(&argc, argv);
+        rc = argc < 1 ? 0 : run_command(st, argc, argv);
+    }
+    if (json) {
+        static const char *const with_sub[] = {"show", "jobs", "models", "datasets", "batch", "project", "user",
+                                                "token", "quota", "retention", "settings", NULL};
+        char name[96];
+        int k, sub = 0;
+        for (k = 0; with_sub[k]; k++) sub |= !strcmp(argv[0], with_sub[k]);
+        if (sub && argc > 1 && argv[1][0] != '-') /* the step names its view: "show weights", "models list" */
+            snprintf(name, sizeof name, "%s %s", argv[0], argv[1]);
+        else
+            snprintf(name, sizeof name, "%s", argv[0]);
+        if (captured) cli_capture_end(&out, &err);
+        cli_json_step(name, rc, err);
+        free(out);
+        free(err);
+    }
     depth--;
     return rc;
 }
@@ -1101,25 +1532,40 @@ int cli_run(cli_state *st, int argc, char **argv) {
 static int run_command(cli_state *st, int argc, char **argv) {
     size_t i;
     if (argc < 1) return 0;
+    cli_unescape_text_options(argc, argv); /* \n and \\ in --text, --stop, --say, --end */
+    cli_text_escape(0);                    /* generate --escape is the command's own */
+    g_trace_no_weights = NULL;
+    if (!strcmp(argv[0], "trace") || !strcmp(argv[0], "step")) { /* --no-weights: read here, for both modes */
+        int k, w;
+        for (k = w = 1; k < argc; k++) {
+            if (!strcmp(argv[k], "--no-weights")) {
+                g_trace_no_weights = st; /* its model when the file is written (a server's: fetched by then) */
+                continue;
+            }
+            argv[w++] = argv[k];
+        }
+        argc = w;
+    }
+    if (!strcmp(argv[0], "test") && cli_test_numbers(argc, argv)) return 1; /* `test 1 1`: test takes a data file */
     if (st->remote.active) { /* the same commands on the server (remote.c) */
         int handled = 0, r = cli_remote_run(st, argc, argv, &handled);
         if (handled) return r;
     } else { /* the server's own commands (users, projects, jobs, ...) need a server */
         int handled = 0, r = cmd_server_local(st, argc, argv, &handled), k;
         if (handled) return r;
-        for (k = 1; k < argc; k++) /* the job options (C20): a local command runs to its end here */
+        for (k = 1; k < argc; k++) /* the job options: a local command runs to its end here */
             if (!strcmp(argv[k], "--detach") || !strncmp(argv[k], "--queue-batch", 13))
                 return fail("%s is for jobs on a neuromz-server; in local mode a command runs here, to its end (use "
                             "--profile NAME with a host, or --host HOST)", argv[k]);
     }
-    /* the generation session's cache is the net's state: any other command may use the net or change it (C37) */
+    /* the generation session's cache is the net's state: any other command may use the net or change it */
     if (strcmp(argv[0], "generate")) cli_gen_session_drop(st);
     for (i = 0; i < sizeof k_cmds / sizeof k_cmds[0]; i++)
         if (!strcmp(k_cmds[i].name, argv[0])) {
             int rc, ref = !strcmp(argv[0], "trace") || !strcmp(argv[0], "step") || !strcmp(argv[0], "gradcheck") ||
                           !strcmp(argv[0], "compare");
             if (!st->remote.active && computes(argv[0]) && cli_device_apply(st)) return 1;
-            /* the teaching views compute with the reference loops, whatever --cpu-kernels says (C30) */
+            /* the teaching views compute with the reference loops, whatever --cpu-kernels says */
             if (ref) nmz_cpu_kernels_set_thread(NMZ_CPU_REFERENCE);
             rc = k_cmds[i].fn(st, argc, argv);
             if (ref) nmz_cpu_kernels_set_thread(-1);

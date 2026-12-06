@@ -25,8 +25,11 @@ nmzp_client *remote_client(cli_state *st);
 nmzp_mw *remote_begin(cli_state *st, req *r, const char *op);
 /* send r (consumed) and wait for the answer: 0, 1 (ERROR), -1 (no connection) */
 int remote_call(cli_state *st, req *r, reply *rp);
+/* the request with a stream of n bytes (§8.1): "size" added, the map closed (remote_data.c) */
+int upload(cli_state *st, req *r, const void *data, size_t n, reply *rp);
+void remote_json_val(const char *k, const nmzp_val *v); /* --json: a server's value as it is */
 int remote_download(cli_state *st, req *r, nmzp_buf *out, reply *rp);
-int remote_predict_one(cli_state *st, const float *x, int n_in, float *y, int n_out); /* show sample (C42) */
+int remote_predict_one(cli_state *st, const float *x, int n_in, float *y, int n_out); /* show sample */
 void reply_free(reply *rp);
 /* the error, with the server, user and project it came from; returns 1 */
 int server_error(cli_state *st, const reply *rp);
@@ -35,10 +38,12 @@ const char *remote_project(const cli_state *st);
 /* project use: remembered for this profile in client.state; 0 = ok */
 int remote_remember_project(cli_state *st, const char *project);
 
-/* jobs wait ID... (0: every job succeeded) and jobs output ID [FILE] (remote.c, C20) */
+/* jobs wait ID... (0: every job succeeded) and jobs output ID [FILE] (remote.c) */
 int remote_jobs_wait(cli_state *st, int n, char **ids);
+int remote_jobs_follow(cli_state *st, const char *id); /* jobs show ID --follow */
+int remote_show_storage(cli_state *st, int argc, char **argv); /* show storage */
 int remote_jobs_output(cli_state *st, const char *id, const char *path);
-/* datasets upload FILE: the dataset's name into out (C29) */
+/* datasets upload FILE: the dataset's name into out */
 int remote_put_data(cli_state *st, const char *file, const char *format, char *out, size_t n);
 
 /* cmd_server.c: users, projects, settings, tokens, jobs, datasets and models, the server.

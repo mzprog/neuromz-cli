@@ -1,5 +1,5 @@
 #!/bin/sh
-# quickstart_check_test.sh PYTHON NEUROMZ — dist/quickstart_check.py (DESIGN C46), the Windows package test's
+# quickstart_check_test.sh PYTHON NEUROMZ — dist/quickstart_check.py, the Windows package test's
 # QUICKSTART checker, run on this build's program through the isolation guard (tests/isolate.sh):
 #   - the guide, with this build's versions in its --version line: exit 0 (its build ids, the guide's, are not
 #     compared);
@@ -38,7 +38,7 @@ run() { # GUIDE: the checker's exit status; its output in $T/out
 # A build of other parts than the release's (CI's "library 2.0.0-dev, not the pin") has other versions than the
 # guide, which the checker rightly reports; dist/test-package.sh checks the release's package against the guide as
 # it is.
-"$B" --version >"$T/v" 2>&1
+"$B" --version --full >"$T/v" 2>&1
 pv=$(sed -n 's/^neuromz-cli \([^ ]*\) .*/\1/p' "$T/v")
 lv=$(sed -n 's/.*; library \([^ ,]*\), build .*/\1/p' "$T/v")
 qv=$(sed -n 's/.*; protocol \([^ ,]*\), build .*/\1/p' "$T/v")

@@ -1,0 +1,221 @@
+#!/bin/sh
+# json_contract_test.sh — the --json contract (docs/JSON.md): every command of the program, run with
+# --json, prints exactly ONE JSON object on standard output, of the run's shape:
+#   {"ok", "server", "model", "steps": [{"step", "ok", ...}], "error": {"message", "hint"?} when not ok}
+# and no step has the text it printed ("output") or empty "messages". --jsonl prints one object per line.
+#   sh tests/json_contract_test.sh NEUROMZ PYTHON [NEUROMZ_SERVER]
+# With NEUROMZ_SERVER: the server's commands too, against a server of its own (port 0, a temporary folder).
+B=${1:?usage: json_contract_test.sh NEUROMZ PYTHON [NEUROMZ_SERVER]}
+PY=${2:?usage: json_contract_test.sh NEUROMZ PYTHON [NEUROMZ_SERVER]}
+SRV=${3:-}
+here=$(cd "$(dirname "$0")" && pwd)
+T=$(mktemp -d "${TMPDIR:-/tmp}/nmz_json.XXXXXX") || exit 2
+umask 077
+if command -v cygpath >/dev/null 2>&1; then T=$(cygpath -m "$T"); fi
+SRV_PID=
+trap '[ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null; rm -rf "$T"' EXIT
+NMZ_ISOLATE_SH="$here/isolate.sh"
+. "$NMZ_ISOLATE_SH"
+NMZ_TEST_PORTS=
+nmz_isolate "$T" "$B" >/dev/null 2>&1 || true
+if ! nmz_guard "$T"; then
+    echo "json_contract_test: refusing to start: the program would not be isolated from the user's client.conf"
+    exit 2
+fi
+fails=0
+count=0
+ex="$here/../examples"
+
+# the checker: stdout is one JSON object of the contract's shape; WANT is ok, fail or any
+cat >"$T/check.py" <<'EOF'
+import json, sys
+want, path = sys.argv[1], sys.argv[2]
+text = open(path, encoding="utf-8").read()
+try:
+    d = json.loads(text)
+except ValueError as e:
+    sys.exit("not one JSON object: %s: %r" % (e, text[:300]))
+if not isinstance(d, dict):
+    sys.exit("not an object")
+for k in ("ok", "server", "model", "steps"):
+    if k not in d:
+        sys.exit("no %r" % k)
+if not isinstance(d["steps"], list):
+    sys.exit("steps is not an array")
+if want == "ok" and d["ok"] is not True:
+    sys.exit("ok is not true: %r" % d.get("error"))
+if want == "fail" and d["ok"] is not False:
+    sys.exit("ok is not false")
+if d["ok"] is False and not (isinstance(d.get("error"), dict) and d["error"].get("message")):
+    sys.exit("a failed run without error.message")
+if d["ok"] is True and "error" in d:
+    sys.exit("error on an ok run")
+for s in d["steps"]:
+    if not isinstance(s, dict) or "step" not in s or "ok" not in s:
+        sys.exit("a step without step/ok: %r" % s)
+    for bad in ("output", "messages"):
+        if bad in s:
+            sys.exit("a step has %r" % bad)
+    if s.get("notes") == []:
+        sys.exit("empty notes")
+EOF
+
+run() { # run WANT ARGS...: one --json run
+    want=$1
+    shift
+    count=$((count + 1))
+    "$B" --json "$@" >"$T/out" 2>"$T/err"
+    if nmz_refused "$T"; then
+        cat "$T/err"
+        echo "json_contract_test: stopped: the isolation guard refused a run"
+        exit 2
+    fi
+    if why=$("$PY" "$T/check.py" "$want" "$T/out" 2>&1); then
+        echo "ok   $*"
+    else
+        echo "FAIL $*: $why"
+        fails=$((fails + 1))
+    fi
+}
+
+cd "$T" || exit 2
+cp "$ex/xor.csv" "$ex/names_en.txt" .
+"$B" new 2 4 1 -o xor.nmz >/dev/null 2>&1
+"$B" -m xor.nmz train xor.csv -o xor.nmz >/dev/null 2>&1
+"$B" new --preset names --vocab names_en.txt --epochs 1 --length 20 -o names.nmz >/dev/null 2>&1
+"$B" new text 16 embed:8 8:lstm 53:out --vocab names_en.txt --epochs 1 -o lstm.nmz >/dev/null 2>&1
+"$B" new text 16 embed:8 8:heads=2 53:out --vocab names_en.txt --epochs 1 -o gpt.nmz >/dev/null 2>&1
+"$B" new 1x4x4 conv:2:3:relu pool:2 2:softmax -o conv.nmz >/dev/null 2>&1
+printf '1 1\n0 1\n' >rows.txt
+
+# --- every local command, one object each
+run ok version
+run ok version --full
+run ok help
+run ok help train
+run fail help frob
+run ok new 2 4 1
+run ok new --preset mnist-cnn --explain
+run ok -m xor.nmz show
+run ok -m xor.nmz show weights
+run ok -m xor.nmz show weights --out w.csv
+run ok -m conv.nmz show filters
+run ok -m names.nmz show vocab
+run ok -m xor.nmz show params
+run ok -m lstm.nmz show gates --text anna
+run ok -m gpt.nmz show attention --text anna
+run ok -m xor.nmz show sample 1 --data xor.csv
+run ok -m xor.nmz show importance --data xor.csv --repeats 2
+run ok show device
+run ok show device --full
+run ok -m xor.nmz train xor.csv --epochs 3
+run ok -m xor.nmz test xor.csv
+run ok -m xor.nmz test xor.csv --out t.csv
+run ok -m xor.nmz predict 1 1
+run ok -m xor.nmz predict --rows rows.txt
+run ok -m xor.nmz predict --data xor.csv --out p.csv
+run ok -m xor.nmz trace 1 1 --target 0
+run ok -m xor.nmz trace 1 1 --target 0 --out t.json
+run ok -m xor.nmz step 1 1 --target 0
+run ok -m xor.nmz gradcheck 1 1 --target 0
+run ok -m names.nmz generate --count 3
+run ok -m gpt.nmz generate an --length 5
+run fail -m gpt.nmz generate an
+run ok -m gpt.nmz set length 5 end x
+run ok -m lstm.nmz compare lstm.nmz --text anna
+run ok pack xor.csv --out x.nmzd
+run ok -m xor.nmz save copy.nmz
+run ok -m xor.nmz set --lr 0.1
+run ok set --device cpu
+run ok -m xor.nmz reinit 3
+run ok -m xor.nmz clear
+run ok load xor.nmz
+run fail import no-such-checkpoint
+run fail -m xor.nmz train no-such.csv
+run fail -m xor.nmz test 1 1
+run fail -m no-such.nmz predict 1 1
+run fail frobnicate
+run fail -m
+run fail jobs list   # a server's command in local mode
+# a shell whose stdin is a pipe: still one object, a step per line
+count=$((count + 1))
+printf 'load xor.nmz\npredict 1 1\npredict 0 1\n' | "$B" --json >"$T/out" 2>"$T/err"
+if why=$("$PY" "$T/check.py" ok "$T/out" 2>&1) && [ "$("$PY" -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["steps"]))' "$T/out")" = 3 ]; then
+    echo "ok   a piped shell: one object, 3 steps"
+else
+    echo "FAIL a piped shell: $why"
+    fails=$((fails + 1))
+fi
+# --jsonl: one object per line, one line per step
+count=$((count + 1))
+printf 'load xor.nmz\npredict 1 1\n' | "$B" --jsonl >"$T/out" 2>"$T/err"
+if "$PY" -c '
+import json, sys
+lines = open(sys.argv[1]).read().splitlines()
+assert len(lines) == 2, lines
+for l in lines:
+    assert isinstance(json.loads(l), dict)
+' "$T/out" 2>"$T/why"; then
+    echo "ok   --jsonl: one object per line"
+else
+    echo "FAIL --jsonl: $(cat "$T/why")"
+    fails=$((fails + 1))
+fi
+
+# --- the server's commands (a server of the test's own)
+if [ -n "$SRV" ] && [ -f "$SRV" ]; then
+    S="$T/srv"
+    mkdir -p "$S"
+    TOK=json-admin-token-0123456789abcdef
+    printf 'admin admin %s\n' "$TOK" >"$S/tokens.conf"
+    "$SRV" --port 0 --port-file "$S/port" --models-dir "$S/models" --datasets-dir "$S/datasets" \
+        --tokens-file "$S/tokens.conf" --log-file "$S/server.log" --set "auth.accounts_file=$S/accounts.json" \
+        --set "jobs.dir=$S/jobs" --set "logging.audit_file=$S/audit.log" >"$S/out" 2>&1 &
+    SRV_PID=$!
+    i=0
+    while [ ! -s "$S/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    PORT=$(tr -d '\r\n' <"$S/port" 2>/dev/null)
+    case $PORT in '' | *[!0-9]* | 0)
+        echo "FAIL: the test server did not write its port"
+        exit 1 ;;
+    esac
+    NMZ_TEST_PORTS="$PORT"
+    export NMZ_TEST_PORTS
+    printf 'default = local\n[srv]\nhost = 127.0.0.1:%s\ntoken = %s\n' "$PORT" "$TOK" >"$T/client.conf"
+    NEUROMZ_CLIENT_CONFIG="$T/client.conf"
+    export NEUROMZ_CLIENT_CONFIG
+    run ok --profile srv new 2 4 1 --name jx
+    run ok --profile srv -m jx train xor.csv --epochs 3
+    run ok --profile srv -m xor.nmz predict 1 1
+    run ok --profile srv -m xor.nmz predict 1 1          # the same file: not uploaded again
+    run ok --profile srv -m jx test xor.csv
+    run ok --profile srv -m jx predict --data xor.csv --out rp.csv
+    run ok --profile srv -m jx trace 1 1 --target 0
+    run ok --profile srv -m jx show
+    run ok --profile srv -m jx save jx.nmz
+    run ok --profile srv show server
+    run ok --profile srv show server --full
+    run ok --profile srv show device
+    run ok --profile srv show progress-status
+    run ok --profile srv models list
+    run ok --profile srv datasets list
+    run ok --profile srv datasets upload xor.csv
+    run ok --profile srv jobs list
+    run ok --profile srv batch create b1
+    run ok --profile srv batch list
+    run ok --profile srv quota show
+    run ok --profile srv settings show
+    run ok --profile srv retention show
+    run ok --profile srv -m names.nmz generate --count 2
+    run ok --profile srv -m xor.nmz gradcheck 1 0 --target 1     # on the server
+    run ok --profile srv -m jx step 1 1 --target 0
+    run ok --profile srv -m jx set --lr 0.1
+    run ok --profile srv -m jx reinit 3
+    run ok --profile srv -m names.nmz compare names --text anna
+    run fail --profile srv chat --say Hi                         # refused before anything is sent
+    run ok --profile srv models delete jx
+fi
+
+echo
+echo "$count JSON contract checks, $fails failure(s)"
+[ "$fails" -eq 0 ]

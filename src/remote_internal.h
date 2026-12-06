@@ -1,5 +1,5 @@
 /* remote_internal.h — private to the remote mode's sources (remote.c,
- * remote_config.c, remote_data.c, remote_run.c; decision C39): the
+ * remote_config.c, remote_data.c, remote_run.c): the
  * functions another of them calls. */
 #ifndef NMZ_CLI_REMOTE_INTERNAL_H
 #define NMZ_CLI_REMOTE_INTERNAL_H
@@ -15,26 +15,33 @@
 
 /* a job followed to its end (train, predict and importance jobs) */
 typedef struct follow {
-    int ce, has_val, ended, every, max_epochs, quiet, ran, held; /* held: it waited for room in the queue (S46) */
+    int ce, has_val, ended, every, max_epochs, quiet, ran, held; /* held: it waited for room in the queue */
+    int warned; /* the collapse warnings printed (bits 1, 2, 4) */
     double t0;
     /* the end: the final job object's parts */
     char state[16], out[80], err_name[40], err_msg[700];
     long long epochs, best;
-    double loss, acc, vloss, peak, target, setup;
+    double loss, acc, vloss, vacc, peak, target, setup;
+    cli_prog line; /* the progress line */
     int converged, early, has_early, detached;
+    long long norm_fit_rows;  /* the rows the input normalization was fitted on in this job */
+    long long n_train, n_val; /* the samples that trained and validated (0: an older server), and whether the */
+    int val_random;           /* validation rows were taken at random (items, CSV rows) */
     char type[16], model[80], dataset[80];
     nmzp_buf result; /* the end's "result", encoded (predict and importance jobs) */
+    double auc[64];  /* the last epoch's val_auc */
+    int n_auc;
 } follow;
 
 /* functions of remote.c shared between its files */
 void state_path(char *out, size_t n);
 int password_for(cli_state *st);
 const char *with_files(const char *msg, char *buf, size_t n);
-int upload(cli_state *st, req *r, const void *data, size_t n, reply *rp);
 int need_model(cli_state *st);
 void random_name(char *out, size_t n, const char *prefix);
 void name_from_file(const char *file, char *out, size_t n);
 char *read_all(const char *path, size_t *n);
+int remote_file_sha256(const char *file, char hex[65]); /* through client.hashes; 0 = ok */
 int remote_data(cli_state *st, const char *spec, int want_test, int sequence, char *out, size_t n);
 int model_info(cli_state *st, reply *rp);
 int is_sequence(const reply *info);

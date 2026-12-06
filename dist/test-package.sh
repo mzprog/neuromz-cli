@@ -1,7 +1,7 @@
 #!/bin/sh
-# test-package.sh — the Linux package's test (DESIGN C45, C46), for a clean machine or container: POSIX sh,
+# test-package.sh — the Linux package's test, for a clean machine or container: POSIX sh,
 # coreutils, grep, sed, awk and ldd only (Ubuntu's and Debian's base images). Every run of the program goes through
-# the isolation guard of tests/isolate.sh (C40), so this file needs the repository's tests/ next to dist/.
+# the isolation guard of tests/isolate.sh, so this file needs the repository's tests/ next to dist/.
 #
 #   sh dist/test-package.sh PKGDIR    PKGDIR: the unpacked neuromz-VERSION-linux-x64.tar.gz
 #
@@ -40,7 +40,7 @@ bad() { count=$((count + 1)); fails=$((fails + 1)); echo "FAIL $1"; }
 BUILD_RE='build \([0-9a-f]\{7,40\}\(-dirty\)\{0,1\}\|unknown\) [0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}'
 
 # --- the programs, their versions
-if "$B" --version >"$T/v" 2>&1; then
+if "$B" --version --full >"$T/v" 2>&1; then
     v=$(sed -n 's/^neuromz-cli \([^ ]*\) .*/\1/p' "$T/v")
     if sed "s/$BUILD_RE/build B/g" "$T/v" | grep -q '^neuromz-cli [0-9][^ ]* (build B; library [0-9][^ ]*, build B; protocol [0-9][^ ]*, build B)$'; then
         ok "$(cat "$T/v")"
@@ -75,7 +75,7 @@ for f in neuromz neuromz-server libneuromz_cuda.so libcublas.so.13 libcublasLt.s
 done
 
 # --- show device, auto, --device cuda
-"$B" show device >"$T/dev" 2>&1
+"$B" show device --full >"$T/dev" 2>&1   # the devices and the notes (--full)
 cat "$T/dev"
 cudaline=$(grep -E '^ *cuda +(not usable|ready)' "$T/dev" | sed 's/^ *//')
 if [ "${NMZ_PKG_EXPECT_GPU:-}" = 1 ]; then
@@ -104,7 +104,7 @@ if [ "${NMZ_PKG_EXPECT_GPU:-}" != 1 ]; then
 fi
 
 # --- a training (auto), with no error
-(cd "$T" && "$B" new 2 8 1 --seed 3 -o xor.nmz >"$T/new" 2>&1 && "$B" -m xor.nmz train "$pkg/examples/xor.csv" --epochs 200 >"$T/train" 2>&1)
+(cd "$T" && "$B" new 2 8 1 --seed 3 -o xor.nmz >"$T/new" 2>&1 && "$B" -m xor.nmz train "$pkg/examples/xor.csv" --epochs 200 --verbose >"$T/train" 2>&1)
 rc=$?
 # (the program's errors and warnings start their line with "error:" / "warning:"; "squared error" is a default's
 # explanation, not one)

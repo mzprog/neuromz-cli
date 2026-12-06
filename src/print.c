@@ -135,7 +135,7 @@ static void title(const nmz_trace_event *ev, const char *what) {
 
 void print_matrix(const char *name, const nmz_tensor *t, int max_rows) { print_matrix_cols(name, t, max_rows, 12); }
 
-/* max_cols 0: every column, in blocks of 12 (show weights --full, C23) */
+/* max_cols 0: every column, in blocks of 12 (show weights --full) */
 void print_matrix_cols(const char *name, const nmz_tensor *t, int max_rows, int max_cols) {
     int rows, cols, i, j, j0, block = 12;
     if (!t) return;
@@ -239,10 +239,112 @@ static void act_forward(const nmz_trace_event *ev, const print_opts *o) {
 
 /* ------------------------------------------------------------------ loss */
 
+/* the heads of a loss spec ("bce", "mse:0-1,bce:2", "huber", "gauss"), each with its output and target columns, for
+ * n outputs: 0 = not a heads loss */
+static int heads_of(const char *spec, int n, nmz_loss_head *h, int max) {
+    nmz_loss kind;
+    int nh = 0, i, tc = 0;
+    if (!spec || !strcmp(spec, "mse") || !strcmp(spec, "cross_entropy")) return 0;
+    if (nmz_loss_spec_parse(spec, &kind, h, max, &nh) != NMZ_OK || nh < 1) return 0;
+    for (i = 0; i < nh; i++) {
+        if (h[i].count == 0) {
+            h[i].first = 0;
+            h[i].count = n;
+        }
+        h[i].target_first = tc;
+        h[i].target_count = h[i].kind == NMZ_HEAD_GAUSS ? h[i].count / 2 : h[i].count;
+        tc += h[i].target_count;
+    }
+    return nh;
+}
+
+static double sigm(double z) { return z >= 0 ? 1.0 / (1.0 + exp(-z)) : exp(z) / (1.0 + exp(z)); }
+
+/* a heads loss, head by head, on the raw outputs (bce reads logits, it is not a softmax) */
+static void heads_loss_event(const nmz_trace_event *ev, const nmz_loss_head *h, int nh, const print_opts *o) {
+    const nmz_tensor *y = nmz_trace_find(ev, "y"), *t = nmz_trace_find(ev, "t");
+    int i, k;
+    double L = NAN;
+    nmz_trace_scalar_get(ev, "L", &L);
+    printf("\nLOSS  (%s)   on the raw outputs y (logits for bce and ce); L = %s_h w_h%s%s_h\n", ev->detail, S_SUM, S_DOT,
+           sym("ℓ", "l"));
+    for (i = 0; i < nh; i++) {
+        const nmz_loss_head *hd = &h[i];
+        double l = 0;
+        int shown = 0;
+        if (hd->count == 1)
+            printf("  head %d: %s, output %d, w = %g\n", i + 1, nmz_head_kind_name(hd->kind), hd->first + 1,
+                   hd->weight > 0 ? (double)hd->weight : 1.0);
+        else
+            printf("  head %d: %s, outputs %d-%d, w = %g\n", i + 1, nmz_head_kind_name(hd->kind), hd->first + 1,
+                   hd->first + hd->count, hd->weight > 0 ? (double)hd->weight : 1.0);
+        if (hd->kind == NMZ_HEAD_BCE) {
+            printf("    %s = %s_k max(z,0) %s z%st + log(1 + e^%s|z|)      (= %st%slog p %s (1%st)%slog(1%sp), p = %s(z))\n",
+                   sym("ℓ", "l"), S_SUM, S_MINUS, S_DOT, S_MINUS, S_MINUS, S_DOT, S_MINUS, S_MINUS, S_DOT, S_MINUS, S_SIG);
+            for (k = 0; k < hd->count; k++) {
+                double z = at(y, hd->first + k), tt = at(t, hd->target_first + k);
+                double lk = (z > 0 ? z : 0) - z * tt + log1p(exp(-fabs(z)));
+                l += lk;
+                if (o->max_rows > 0 && shown++ >= o->max_rows) continue;
+                printf("    output %d: z = %s, t = %s, p = %s(z) = %s, %s = %s\n", hd->first + k + 1, num(z), num(tt),
+                       S_SIG, num(sigm(z)), sym("ℓ", "l"), num(lk));
+            }
+        } else if (hd->kind == NMZ_HEAD_CE) {
+            double mx = -HUGE_VAL, sum = 0;
+            for (k = 0; k < hd->count; k++)
+                if (at(y, hd->first + k) > mx) mx = at(y, hd->first + k);
+            for (k = 0; k < hd->count; k++) sum += exp(at(y, hd->first + k) - mx);
+            printf("    %s = %s%s_k t_k%slog p_k,  p = softmax(z) over the head\n", sym("ℓ", "l"), S_MINUS, S_SUM, S_DOT);
+            for (k = 0; k < hd->count; k++) {
+                double z = at(y, hd->first + k), tt = at(t, hd->target_first + k), p = exp(z - mx) / sum;
+                l -= tt * log(p > 1e-300 ? p : 1e-300);
+                if (o->max_rows > 0 && shown++ >= o->max_rows) continue;
+                printf("    output %d: z = %s, p = %s, t = %s\n", hd->first + k + 1, num(z), num(p), num(tt));
+            }
+        } else if (hd->kind == NMZ_HEAD_GAUSS) {
+            int K = hd->count / 2;
+            printf("    %s = %s_k %s(s_k + (t_k %s %s_k)%s e^%ss_k)    %s = outputs %d-%d, s = log %s%s = outputs %d-%d\n",
+                   sym("ℓ", "l"), S_SUM, S_HALF, S_MINUS, sym("μ", "mu"), S_SQ, S_MINUS, sym("μ", "mu"), hd->first + 1,
+                   hd->first + K, sym("σ", "sigma"), S_SQ, hd->first + K + 1, hd->first + hd->count);
+            for (k = 0; k < K; k++) {
+                double mu = at(y, hd->first + k), sv = at(y, hd->first + K + k), tt = at(t, hd->target_first + k);
+                double lk = 0.5 * (sv + (tt - mu) * (tt - mu) * exp(-sv));
+                l += lk;
+                if (o->max_rows > 0 && shown++ >= o->max_rows) continue;
+                printf("    target %d: %s = %s, s = %s, t = %s, %s = %s\n", k + 1, sym("μ", "mu"), num(mu), num(sv), num(tt),
+                       sym("ℓ", "l"), num(lk));
+            }
+        } else { /* mse, huber */
+            double d = hd->kind == NMZ_HEAD_HUBER ? (hd->delta > 0 ? hd->delta : 1.0) : HUGE_VAL;
+            if (hd->kind == NMZ_HEAD_HUBER)
+                printf("    %s = %s_k h(y_k %s t_k),  h(e) = %se%s for |e| %s %g, %g(|e| %s %s%s%g) beyond\n", sym("ℓ", "l"), S_SUM,
+                       S_MINUS, S_HALF, S_SQ, sym("≤", "<="), d, d, S_MINUS, S_HALF, S_DOT, d);
+            else
+                printf("    %s = %s_k %s(y_k %s t_k)%s\n", sym("ℓ", "l"), S_SUM, S_HALF, S_MINUS, S_SQ);
+            for (k = 0; k < hd->count; k++) {
+                double yy = at(y, hd->first + k), tt = at(t, hd->target_first + k), e = yy - tt;
+                double lk = fabs(e) <= d ? 0.5 * e * e : d * (fabs(e) - 0.5 * d);
+                l += lk;
+                if (o->max_rows > 0 && shown++ >= o->max_rows) continue;
+                printf("    output %d: y = %s, t = %s, %s = %s\n", hd->first + k + 1, num(yy), num(tt), sym("ℓ", "l"), num(lk));
+            }
+        }
+        if (o->max_rows > 0 && shown > o->max_rows) printf("    %s %d more\n", S_DOTS, shown - o->max_rows);
+        printf("    %s_%d = %s\n", sym("ℓ", "l"), i + 1, num(l));
+    }
+    printf("  L = %s   (the mean over the batch's rows)\n", num(L));
+}
+
 static void loss_event(const nmz_trace_event *ev, const print_opts *o) {
     const nmz_tensor *y = nmz_trace_find(ev, "y"), *t = nmz_trace_find(ev, "t");
     int n = width(y), k;
     double L = NAN, sum = 0;
+    nmz_loss_head h[NMZ_MAX_LOSS_HEADS];
+    int nh = heads_of(ev->detail, n, h, NMZ_MAX_LOSS_HEADS);
+    if (nh > 0) {
+        heads_loss_event(ev, h, nh, o);
+        return;
+    }
     nmz_trace_scalar_get(ev, "L", &L);
     printf("\nLOSS  (%s)\n", ev->detail);
     if (!strcmp(ev->detail, "mse")) {
@@ -284,7 +386,40 @@ static void loss_backward(const nmz_trace_event *ev, const print_opts *o) {
         }
     } else {
         const nmz_tensor *y = nmz_trace_find(ev, "y"), *t = nmz_trace_find(ev, "t"), *g = nmz_trace_find(ev, "dL/dy");
+        nmz_loss_head h[NMZ_MAX_LOSS_HEADS];
+        int nh, i;
         n = width(y);
+        if ((nh = heads_of(ev->detail, n, h, NMZ_MAX_LOSS_HEADS)) > 0) { /* each head's own derivative */
+            printf("\n[loss] %s   (backward)   %sL/%sy = w_h%s%s%s/%sy, B = batch size = 1\n", ev->detail, S_D, S_D, S_DOT,
+                   S_D, sym("ℓ", "l"), S_D);
+            for (i = 0; i < nh; i++) {
+                const nmz_loss_head *hd = &h[i];
+                double w = hd->weight > 0 ? hd->weight : 1.0;
+                int K = hd->kind == NMZ_HEAD_GAUSS ? hd->count / 2 : hd->count;
+                if (hd->kind == NMZ_HEAD_BCE) printf("  head %d (bce): %sL/%sz_k = w%s(%s(z_k) %s t_k)\n", i + 1, S_D, S_D, S_DOT, S_SIG, S_MINUS);
+                else if (hd->kind == NMZ_HEAD_CE) printf("  head %d (ce): %sL/%sz_k = w%s(p_k %s t_k)\n", i + 1, S_D, S_D, S_DOT, S_MINUS);
+                else if (hd->kind == NMZ_HEAD_GAUSS)
+                    printf("  head %d (gauss): %sL/%s%s_k = w%s(%s_k %s t_k)%se^%ss_k,  %sL/%ss_k = w%s%s(1 %s (t_k %s %s_k)%s e^%ss_k)\n", i + 1,
+                           S_D, S_D, sym("μ", "mu"), S_DOT, sym("μ", "mu"), S_MINUS, S_DOT, S_MINUS, S_D, S_D, S_DOT, S_HALF,
+                           S_MINUS, S_MINUS, sym("μ", "mu"), S_SQ, S_MINUS);
+                else if (hd->kind == NMZ_HEAD_HUBER) printf("  head %d (huber): %sL/%sy_k = w%sclamp(y_k %s t_k, %s%s, %s)\n", i + 1, S_D, S_D, S_DOT, S_MINUS, S_MINUS, S_DELTA, S_DELTA);
+                else printf("  head %d (mse): %sL/%sy_k = w%s(y_k %s t_k)\n", i + 1, S_D, S_D, S_DOT, S_MINUS);
+                for (k = 0; k < hd->count; k++) {
+                    int c = hd->first + k;
+                    double z = at(y, c), tt = at(t, hd->target_first + (k < K ? k : k - K));
+                    if (over_limit(k, hd->count, o)) break;
+                    if (hd->kind == NMZ_HEAD_BCE)
+                        printf("    %sL/%sz_%d = %g%s(%s %s %s) = %s\n", S_D, S_D, c + 1, w, S_DOT, num(sigm(z)), S_MINUS, num(tt),
+                               num(at(g, c)));
+                    else if (hd->kind == NMZ_HEAD_MSE)
+                        printf("    %sL/%sy_%d = %g%s(%s %s %s) = %s\n", S_D, S_D, c + 1, w, S_DOT, num(z), S_MINUS, num(tt),
+                               num(at(g, c)));
+                    else
+                        printf("    %sL/%sy_%d = %s\n", S_D, S_D, c + 1, num(at(g, c)));
+                }
+            }
+            return;
+        }
         printf("\n[loss] %s   (backward)\n", ev->detail);
         printf("  %sL/%sy_k = (y_k %s t_k) / B        B = batch size = 1\n", S_D, S_D, S_MINUS);
         for (k = 0; k < n; k++) {

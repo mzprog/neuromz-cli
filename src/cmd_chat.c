@@ -1,5 +1,5 @@
 /* cmd_chat.c — `chat`: a conversation with a text model that has a byte-level
- * BPE tokenizer (DESIGN C7), in local mode.
+ * BPE tokenizer, in local mode.
  *
  * The dialogue format is the one the fine-tuning data is written in:
  *
@@ -63,10 +63,11 @@ static char *trim_reply(char *s) {
 }
 
 int cmd_chat(cli_state *st, int argc, char **argv) {
-    nmz_gen_opts g = nmz_gen_defaults();
+    nmz_gen_opts g;
+    const char *stops[2];
     const nmz_bpe *b;
     turn *t = NULL;
-    int n = 0, cap = 0, i, n_say = 0, rc = 0, ctx;
+    int n = 0, cap = 0, i, n_say = 0, rc = 0, ctx, turned = 0;
     const char **say = NULL;
     uint64_t seed = 1;
     long v;
@@ -74,11 +75,13 @@ int cmd_chat(cli_state *st, int argc, char **argv) {
     if (!cli_need_net(st)) return 1;
     b = nmz_net_tokenizer(st->net);
     if (!b || !nmz_net_is_sequence(st->net))
-        return cli_fail("chat needs a text model with a BPE tokenizer (new text ... --bpe N, or an imported GPT-2)%s", NULL);
-    g.length = 200;
-    g.temperature = 0.8f;
+        return cli_fail("chat needs a text model with a BPE tokenizer (new text ... --bpe N, or an imported model)%s", NULL);
+    g = nmz_net_gen_opts(st->net); /* the model's length, temperature (0.7) and end, as generate's */
     g.top_k = 40;
+    stops[0] = g.stop; /* the model's end text, if any, ends a turn too */
     g.stop = "\nUser:";
+    g.stops = stops;
+    g.n_stops = stops[0] ? 1 : 0;
     g.stop_at_end = 1;
     say = calloc((size_t)argc + 1, sizeof *say);
     if (!say) return cli_fail("out of memory%s", NULL);
@@ -112,6 +115,10 @@ int cmd_chat(cli_state *st, int argc, char **argv) {
             free(say);
             return rc;
         }
+    }
+    if (g.length <= 0) {
+        free(say);
+        return cli_fail("no output length: set length N, or chat ... --length N%s", "");
     }
     ctx = nmz_net_context_length(st->net);
     if (st->interactive && !n_say)
@@ -183,6 +190,12 @@ int cmd_chat(cli_state *st, int argc, char **argv) {
         trim_reply(reply);
         printf("Assistant: %s\n", reply);
         fflush(stdout);
+        if (!turned) cli_json_begin_arr("turns"); /* --json: {user, assistant} per turn */
+        cli_json_begin_obj(NULL);
+        cli_json_str("user", line);
+        cli_json_str("assistant", reply);
+        cli_json_end_obj();
+        turned = 1;
         if (from > 0) { /* forget what no longer fits */
             int k;
             for (k = 0; k < from; k++) {
@@ -210,6 +223,7 @@ int cmd_chat(cli_state *st, int argc, char **argv) {
         n++;
         free(prompt);
     }
+    if (turned) cli_json_end_arr();
     turns_free(t, n);
     free(t);
     free(say);

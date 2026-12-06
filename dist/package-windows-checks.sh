@@ -1,4 +1,4 @@
-# package-windows-checks.sh — the checks of dist/package-windows.sh (DESIGN C46), sourced by it and by
+# package-windows-checks.sh — the checks of dist/package-windows.sh, sourced by it and by
 # tests/package_checks_test.sh, which runs them on Linux with fake dependency lists. For a shell with
 # `set -o pipefail` (package-windows.sh sets it): each function's status is its answer, a grep that finds
 # nothing is an answer (no), not an error, and a real error (a grep that fails, status 2) still fails.

@@ -104,3 +104,26 @@ oom:
     *err = "out of memory";
     return -1;
 }
+
+/* `~/` at the start of an argument: the home folder (HOME; on Windows USERPROFILE), as a shell does.
+ * Only `~/` and `~\\`: `~` alone and `~user` stay as they are. */
+void cli_expand_home(int n, char **tok) {
+    char home[1024];
+    int i, have = -1;
+    for (i = 1; i < n; i++) {
+        const char *t = tok[i];
+        char *x;
+        size_t hl, tl;
+        if (t[0] != '~' || (t[1] != '/' && t[1] != '\\')) continue;
+        if (have < 0) have = cli_home_dir(home, sizeof home) == 0;
+        if (!have) return;
+        hl = strlen(home);
+        while (hl > 1 && (home[hl - 1] == '/' || home[hl - 1] == '\\')) hl--; /* "C:\\Users\\me\\" */
+        tl = strlen(t + 1);
+        if (!(x = malloc(hl + tl + 1))) return;
+        memcpy(x, home, hl);
+        memcpy(x + hl, t + 1, tl + 1);
+        free(tok[i]);
+        tok[i] = x;
+    }
+}

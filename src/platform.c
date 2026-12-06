@@ -1,6 +1,6 @@
 /* platform.c — everything the `neuromz` program needs from the operating
  * system, in one file, so the rest of the CLI (and the whole library) is
- * plain C11 (DESIGN decision 113):
+ * plain C11:
  *
  *   terminal detection   isatty (POSIX)           _isatty (Windows CRT)
  *   terminal width       ioctl(TIOCGWINSZ)        GetConsoleScreenBufferInfo
@@ -18,6 +18,7 @@
 #include <windows.h>
 #include <io.h>
 #include <shellapi.h>
+#include <signal.h>
 #include <sys/stat.h>
 #elif defined(__unix__) || defined(__APPLE__)
 #define _XOPEN_SOURCE 700 /* realpath */
@@ -26,6 +27,7 @@
 #include <limits.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <signal.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -105,6 +107,36 @@ int cli_term_width(void) {
     return w >= 20 && w <= 1000 ? w : 80;
 }
 
+#if defined(_WIN32)
+static int g_vt; /* the console takes ANSI escape sequences (VT processing on) */
+#endif
+
+#if defined(_WIN32) && !defined(ENABLE_VIRTUAL_TERMINAL_PROCESSING)
+#define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004 /* older SDK and MinGW headers */
+#endif
+
+/* colours on stdout: a terminal, NO_COLOR not set (no-color.org), not TERM=dumb; on Windows the console
+ * must take escape sequences (Windows 10 1511 and later, turned on in cli_console_init) */
+int cli_colour(void) {
+    const char *nc = getenv("NO_COLOR"), *term = getenv("TERM");
+    if (!cli_stdout_is_tty() || (nc && *nc)) return 0;
+#if defined(_WIN32)
+    (void)term;
+    return g_vt;
+#else
+    return !(term && !strcmp(term, "dumb"));
+#endif
+}
+
+/* the home folder: HOME, on Windows USERPROFILE (UTF-8); 0 = found */
+int cli_home_dir(char *out, size_t n) {
+#if defined(_WIN32)
+    return cli_env_utf8("USERPROFILE", out, n);
+#else
+    return cli_env_utf8("HOME", out, n);
+#endif
+}
+
 void cli_console_init(int *argc, char ***argv) {
 #if defined(_WIN32)
     /* The console shows UTF-8 bytes as characters (Arabic, Greek, box
@@ -122,9 +154,58 @@ void cli_console_init(int *argc, char ***argv) {
         if (u) *argv = u;
     }
     if (wargv) LocalFree(wargv);
+    { /* ANSI colours for the shell's prompt: VT processing on this console, when it has it */
+        HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+        DWORD mode = 0;
+        if (h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &mode))
+            g_vt = (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) ||
+                   SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
+    }
 #else
     (void)argc;
     (void)argv;
+#endif
+}
+
+/* SIGINT's handler (NULL: the default), kept across deliveries: POSIX sigaction (ISO C's signal() may reset it
+ * to the default when it fires, so a second Ctrl-C right after the first would end the program); Windows:
+ * signal(), and the handler installs itself again */
+void cli_on_sigint(void (*fn)(int)) {
+#if defined(NMZ_POSIX)
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = fn ? fn : SIG_DFL;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    sigaction(SIGINT, &sa, NULL);
+#else
+    signal(SIGINT, fn ? fn : SIG_DFL);
+#endif
+}
+
+int cli_is_dir(const char *path) {
+#if defined(_WIN32)
+    wchar_t *wp = widen(path);
+    DWORD a = wp ? GetFileAttributesW(wp) : INVALID_FILE_ATTRIBUTES;
+    free(wp);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    struct stat st;
+    return !stat(path, &st) && S_ISDIR(st.st_mode);
+#endif
+}
+
+/* a directory (the user's only on POSIX); 0 = made or there already */
+int cli_mkdir(const char *path) {
+#if defined(_WIN32)
+    wchar_t *wp = widen(path);
+    int ok = wp && (CreateDirectoryW(wp, NULL) || GetLastError() == ERROR_ALREADY_EXISTS);
+    free(wp);
+    return ok ? 0 : -1;
+#else
+    struct stat st;
+    if (!stat(path, &st)) return S_ISDIR(st.st_mode) ? 0 : -1;
+    return mkdir(path, 0700) ? -1 : 0;
 #endif
 }
 
@@ -141,7 +222,7 @@ FILE *cli_fopen(const char *path, const char *mode) {
 }
 
 /* a file of the user's (client.state, client.hashes, a downloaded model on its way): only the user may read
- * it (C41). POSIX: 0600, also when it existed with a wider mode; Windows: the file inherits its folder's
+ * it. POSIX: 0600, also when it existed with a wider mode; Windows: the file inherits its folder's
  * access (%APPDATA% and %TEMP% are the user's own) */
 FILE *cli_fopen_private(const char *path, const char *mode) {
     FILE *f = cli_fopen(path, mode);
@@ -219,8 +300,16 @@ char *cli_abspath(const char *path) {
     free(full);
     return s ? s : cli_strdup(path);
 #elif defined(NMZ_POSIX)
-    char *r = realpath(path, NULL);
-    return r ? r : cli_strdup(path);
+    char *r = realpath(path, NULL), cwd[4096], *j;
+    size_t n;
+    if (r) return r;
+    /* a path that does not resolve (for a "no such file" message): the current folder joined to it */
+    if (path[0] == '/' || !getcwd(cwd, sizeof cwd)) return cli_strdup(path);
+    if (path[0] == '.' && path[1] == '/') path += 2;
+    n = strlen(cwd) + strlen(path) + 2;
+    if (!(j = malloc(n))) return cli_strdup(path);
+    snprintf(j, n, "%s/%s", strcmp(cwd, "/") ? cwd : "", path);
+    return j;
 #else
     return cli_strdup(path);
 #endif
@@ -346,8 +435,8 @@ static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *
 
 int cli_has_wildcard(const char *s) { return strpbrk(s, "*?[") != NULL; }
 
-/* the files a pattern matches, sorted (malloc'd strings); 0 = ok (none is ok too) */
-int cli_glob(const char *pattern, char ***out, int *n) {
+/* the files a pattern matches, sorted (malloc'd strings); 0 = ok (none is ok too); dirs: folders too (for Tab) */
+static int glob_ex(const char *pattern, char ***out, int *n, int dirs) {
     char **list = NULL;
     int cnt = 0;
     *out = NULL;
@@ -371,7 +460,7 @@ int cli_glob(const char *pattern, char ***out, int *n) {
             do {
                 int len;
                 char *name;
-                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                if (!dirs && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
                 len = WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, NULL, 0, NULL, NULL);
                 if (len <= 0) continue;
                 name = malloc(dir_len + (size_t)len);
@@ -405,7 +494,7 @@ int cli_glob(const char *pattern, char ***out, int *n) {
             }
             for (i = 0; i < g.gl_pathc; i++) {
                 struct stat sb;
-                if (stat(g.gl_pathv[i], &sb) == 0 && S_ISDIR(sb.st_mode)) continue;
+                if (!dirs && stat(g.gl_pathv[i], &sb) == 0 && S_ISDIR(sb.st_mode)) continue;
                 if (!(list[cnt] = cli_strdup(g.gl_pathv[i]))) break;
                 cnt++;
             }
@@ -423,6 +512,10 @@ int cli_glob(const char *pattern, char ***out, int *n) {
     *n = cnt;
     return 0;
 }
+
+int cli_glob(const char *pattern, char ***out, int *n) { return glob_ex(pattern, out, n, 0); }
+
+int cli_glob_all(const char *pattern, char ***out, int *n) { return glob_ex(pattern, out, n, 1); }
 
 /* ------------------------------------- capturing stdout and stderr (--json) */
 
@@ -488,7 +581,7 @@ void cli_capture_end(char **out_text, char **err_text) {
 }
 
 /* a line for the terminal's stderr even while --json captures stderr
- * (NEUROMZ_TIMING, C24): the trace never goes into the JSON's messages */
+ * (NEUROMZ_TIMING): the trace never goes into the JSON's messages */
 void cli_stderr_line(const char *line) {
     size_t n = strlen(line);
     if (g_cap[1] && g_saved[1] >= 0) {

@@ -15,6 +15,13 @@ int cli_fail(const char *fmt, const char *arg) {
     return 1;
 }
 
+/* an error and what to do instead, on two lines ("error: ...", "hint: ..."; --json: error.message, error.hint) */
+int cli_fail_hint(const char *fmt, const char *arg, const char *hint) {
+    cli_fail(fmt, arg);
+    if (hint) fprintf(stderr, "hint: %s\n", hint);
+    return 1;
+}
+
 int cli_lib_fail(const char *what) {
     fprintf(stderr, "error: %s: %s\n", what, nmz_last_error());
     return 1;
@@ -22,8 +29,7 @@ int cli_lib_fail(const char *what) {
 
 int cli_need_net(cli_state *st) {
     if (st->net) return 1;
-    fprintf(stderr, "error: no network loaded. Create one with `new 2 4 1` (or `new --preset mnist-cnn`) "
-                    "or open one with `load FILE`.\n");
+    fprintf(stderr, "error: no model loaded\nhint: `load FILE`, or `new 2 4 1` to create one\n");
     return 0;
 }
 
@@ -122,6 +128,37 @@ static int file_exists(const char *p) {
 
 static int check_fit(cli_state *st, const char *spec, int inputs_only, nmz_dataset **out);
 
+int cli_is_csv(const char *path) {
+    size_t n = strlen(path);
+    return n > 4 && (!strcmp(path + n - 4, ".csv") || !strcmp(path + n - 4, ".CSV"));
+}
+
+/* a text model's data: a CSV of input,output rows (the columns named by in_col and out_col, default
+ * "input" and "output"), a one-item-per-line text (a sequence per line) or running text (windows of
+ * seq_len); rows and items are limited to the model's context window */
+static int load_text(cli_state *st, const char *spec, int limit, int seq_len, const char *in_col, const char *out_col,
+                     nmz_dataset **out) {
+    nmz_text_opts to = nmz_text_defaults();
+    const nmz_vocab *v = nmz_net_vocab(st->net);
+    int csv = cli_is_csv(spec);
+    to.bpe = nmz_net_tokenizer(st->net);
+    if (!v && !to.bpe) return cli_fail("this sequence model has no vocabulary or tokenizer%s", NULL);
+    if ((in_col || out_col) && !csv)
+        return cli_fail("--inputs and --targets name the columns of a CSV file of rows; '%s' is a text", spec);
+    to.vocab = v;
+    to.items = v ? v->items : 0;
+    to.seq_len = seq_len > 0 ? seq_len : nmz_net_train_config(st->net)->seq_len > 0 ? nmz_net_train_config(st->net)->seq_len : 64;
+    to.max_len = nmz_net_context_length(st->net) > 0 ? nmz_net_context_length(st->net) : 0;
+    to.input_column = in_col;
+    to.output_column = out_col;
+    if ((csv ? nmz_dataset_load_text_csv(out, spec, &to) : nmz_dataset_load_text(out, spec, &to)) != NMZ_OK)
+        return cli_lib_fail("cannot read text");
+    if ((*out)->invalid_utf8)
+        fprintf(stderr, "warning: %s: %zu invalid UTF-8 byte(s) were read as U+FFFD\n", spec, (*out)->invalid_utf8);
+    if (limit > 0) nmz_dataset_truncate(*out, limit);
+    return 0;
+}
+
 /* "mnist", "mnist:train", "mnist:test", "cifar10", "cifar10:train",
  * "cifar10:test", an IDX image file (labels found by name), or a CSV file. */
 int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int header, int seq_len,
@@ -131,11 +168,13 @@ int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int
     if (st->net && nmz_net_is_sequence(st->net)) { /* text: the model's vocabulary (or tokenizer) and item mode */
         nmz_text_opts to = nmz_text_defaults();
         const nmz_vocab *v = nmz_net_vocab(st->net);
+        if (cli_is_csv(spec)) return load_text(st, spec, limit, seq_len, NULL, NULL, out);
         to.bpe = nmz_net_tokenizer(st->net);
         if (!v && !to.bpe) return cli_fail("this sequence model has no vocabulary or tokenizer%s", NULL);
         to.vocab = v;
         to.items = v ? v->items : 0;
         to.seq_len = seq_len > 0 ? seq_len : nmz_net_train_config(st->net)->seq_len > 0 ? nmz_net_train_config(st->net)->seq_len : 64;
+        to.max_len = nmz_net_context_length(st->net) > 0 ? nmz_net_context_length(st->net) : 0;
         if (nmz_dataset_load_text(out, spec, &to) != NMZ_OK) return cli_lib_fail("cannot read text");
         if ((*out)->invalid_utf8)
             fprintf(stderr, "warning: %s: %zu invalid UTF-8 byte(s) were read as U+FFFD\n", spec, (*out)->invalid_utf8);
@@ -151,7 +190,10 @@ int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int
         snprintf(img, sizeof img, "%s/%s-images-idx3-ubyte", dir, test ? "t10k" : "train");
         snprintf(lab, sizeof lab, "%s/%s-labels-idx1-ubyte", dir, test ? "t10k" : "train");
         if (!file_exists(img) || !file_exists(lab)) {
-            fprintf(stderr, "error: MNIST not found in %s/ — run `cmake --build build --target data` (downloads ~11 MB, verifies checksums)\n", dir);
+            char *abs = cli_abspath(dir);
+            fprintf(stderr, "error: MNIST not found in %s/\nhint: " CLI_DATA_HINT("get_mnist", "data") " (~11 MB)\n",
+                    abs ? abs : dir);
+            free(abs);
             return 1;
         }
         s = nmz_dataset_load_idx(out, img, lab, limit);
@@ -167,8 +209,9 @@ int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int
             else snprintf(paths[i], sizeof paths[i], "%s/cifar-10-batches-bin/data_batch_%d.bin", dir, i + 1);
             pp[i] = paths[i];
             if (!file_exists(paths[i])) {
-                fprintf(stderr, "error: CIFAR-10 not found in %s/cifar-10-batches-bin/ — run `cmake --build build --target "
-                                "data-cifar10` (downloads ~163 MB, verifies checksums)\n", dir);
+                char *abs = cli_abspath(dir);
+                fprintf(stderr, "error: CIFAR-10 not found in %s/cifar-10-batches-bin/\nhint: " CLI_DATA_HINT("get_cifar10", "data-cifar10") " (~163 MB)\n", abs ? abs : dir);
+                free(abs);
                 return 1;
             }
         }
@@ -188,7 +231,17 @@ int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int
         nmz_csv_opts co = nmz_csv_defaults();
         co.n_inputs = st->net ? nmz_net_input_size(st->net) : 0;
         co.header = header;
-        s = nmz_dataset_load_csv(out, spec, &co);
+        if (cli_is_nmzd(spec)) { /* a .nmzd here too (show sample without a model): its table, the CSV's rule */
+            nmz_table *t = NULL;
+            nmz_select sel = nmz_select_defaults();
+            sel.n_inputs = co.n_inputs;
+            sel.header = header;
+            s = nmz_table_load(&t, spec, NULL);
+            if (s == NMZ_OK) s = nmz_table_dataset(t, &sel, out);
+            nmz_table_free(t);
+        } else {
+            s = nmz_dataset_load_csv(out, spec, &co);
+        }
         if (s == NMZ_OK && limit > 0) nmz_dataset_truncate(*out, limit);
     }
     if (s != NMZ_OK) return cli_lib_fail("cannot read data");
@@ -217,7 +270,7 @@ static int check_fit(cli_state *st, const char *spec, int inputs_only, nmz_datas
 }
 
 /* the first words of a training summary, the same locally and remotely
- * (C24): "Early stop" only when patience ended the run before the epoch
+ *: "Early stop" only when patience ended the run before the epoch
  * limit; a run that reaches the limit says so, with the epoch it kept.
  * target: the loss target (NaN: not known, 0: none). */
 void cli_print_train_head(int cancelled, int converged, int early, long epochs, long best, double loss, double target) {
@@ -239,14 +292,14 @@ void cli_print_train_head(int cancelled, int converged, int early, long epochs, 
 
 /* --groups SPEC or @FILE (one NAME=COLUMNS per line; blank lines and
  * lines starting with # skipped): *out = the groups joined by ';' for a
- * file, NULL for a spec given as it is (C26). 0 = ok */
+ * file, NULL for a spec given as it is. 0 = ok */
 int cli_groups_arg(const char *spec, char **out) {
     char *text, *p, *res;
     size_t n = 0, len;
     FILE *f;
     *out = NULL;
     if (spec[0] != '@') return 0;
-    if (!(f = cli_fopen(spec + 1, "rb"))) return cli_fail("--groups @FILE: cannot open '%s'", spec + 1);
+    if (!(f = cli_fopen(spec + 1, "rb"))) return cli_fail_file("--groups @FILE", spec + 1);
     fseek(f, 0, SEEK_END);
     len = (size_t)ftell(f);
     fseek(f, 0, SEEK_SET);
@@ -256,7 +309,7 @@ int cli_groups_arg(const char *spec, char **out) {
         fclose(f);
         free(text);
         free(res);
-        return cli_fail("--groups @FILE: cannot read '%s'", spec + 1);
+        return cli_fail_file("--groups @FILE", spec + 1);
     }
     fclose(f);
     text[len] = '\0';
@@ -284,7 +337,7 @@ int cli_groups_arg(const char *spec, char **out) {
 }
 
 /* predict --rows FILE|-: rows of numbers, one sample per line (commas or
- * spaces between them; blank lines skipped), each of n_in values (C23) */
+ * spaces between them; blank lines skipped), each of n_in values */
 int cli_read_rows(const char *path, int n_in, float **out, int *n_rows) {
     FILE *f = !strcmp(path, "-") ? stdin : cli_fopen(path, "r");
     char *line;
@@ -292,7 +345,7 @@ int cli_read_rows(const char *path, int n_in, float **out, int *n_rows) {
     int n = 0, cap = 0, lineno = 0;
     *out = NULL;
     *n_rows = 0;
-    if (!f) return cli_fail("cannot open '%s'", path);
+    if (!f) return cli_fail_file(NULL, path);
     while ((line = cli_read_line(f)) != NULL) {
         char *p = line, *end;
         int k = 0;
@@ -362,9 +415,9 @@ int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
         else if (!strcmp(a, "--targets")) d->targets = v;
         else if (!strcmp(a, "--scale-columns")) d->win.scale_columns = v;
         else if (!strcmp(a, "--scale-ref")) d->win.scale_ref = v;
-        else if (!strcmp(a, "--scale-only")) d->win.scale_only = v; /* C27: divided by the window's scale, no shift */
-        else if (!strcmp(a, "--window-rows")) d->win.rows = v;      /* C27: the rows that end a window */
-        else if (!strcmp(a, "--val-window-rows")) d->val_rows = v;  /* C43: those of the validation file */
+        else if (!strcmp(a, "--scale-only")) d->win.scale_only = v; /* divided by the window's scale, no shift */
+        else if (!strcmp(a, "--window-rows")) d->win.rows = v;      /* the rows that end a window */
+        else if (!strcmp(a, "--val-window-rows")) d->val_rows = v;  /* those of the validation file */
         else d->win.series = v;
         return 1;
     }
@@ -394,7 +447,7 @@ int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
             fprintf(stderr, "error: %s\n", nmz_last_error());
             return -1;
         }
-        if (colon) { /* minmax:LO,HI, an output range (C27) */
+        if (colon) { /* minmax:LO,HI, an output range */
             char *end;
             double lo = strtod(colon + 1, &end), hi;
             if (d->win.scale != NMZ_WSCALE_MINMAX || end == colon + 1 || *end != ',' ||
@@ -413,7 +466,7 @@ int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
         if (!strcmp(v, "none")) d->win.scale_targets = 0;
         else if (!strcmp(v, "same")) d->win.scale_targets = 1;
         else if (!strcmp(v, "diff")) d->win.scale_targets = 2;
-        else if (strchr(v, ',')) d->win.target_modes = v; /* one per target (C27): the library checks them */
+        else if (strchr(v, ',')) d->win.target_modes = v; /* one per target: the library checks them */
         else {
             cli_fail("--scale-targets is none, same (like the inputs) or diff (the scale only), or one of them per target "
                      "(M,M,...), not '%s'", v);
@@ -454,7 +507,7 @@ char *cli_read_file(const char *path, size_t *n) {
 
 int cli_is_nmzd(const char *path) { return cli_nmzd_version(path) > 0; }
 
-/* a .nmzd file's version (1, or 2 with float64 columns: the library's decision 215), 0 if not one */
+/* a .nmzd file's version (1, or 2 with float64 columns), 0 if not one */
 int cli_nmzd_version(const char *path) {
     static const unsigned char magic[8] = {0x89, 'N', 'M', 'Z', 'D', '\r', '\n', 0x1a};
     unsigned char b[12];
@@ -478,6 +531,10 @@ int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_d
     if (!strcmp(spec, "mnist") || !strncmp(spec, "mnist:", 6) || !strcmp(spec, "cifar10") || !strncmp(spec, "cifar10:", 8) ||
         ends_with(spec, "idx3-ubyte"))
         special = 1;
+    if (st->net && nmz_net_is_sequence(st->net) && cli_is_csv(spec)) { /* rows of a text model */
+        if (d->windowed) return cli_fail("--window is for series of numbers, not the rows of a text model%s", NULL);
+        return load_text(st, spec, d->limit, d->seq_len, d->inputs, d->targets, out);
+    }
     if (special || (!cli_data_used(d) && !d->inputs_only && !d->want_names && !cli_is_nmzd(spec))) { /* as before */
         if (special && cli_data_used(d))
             return cli_fail("--inputs, --targets and --window are for CSV and .nmzd files, not '%s'", spec);
@@ -492,7 +549,7 @@ int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_d
     sel.name = spec;
     sel.inputs_only = d->inputs_only;
     if (!d->inputs && !d->targets) sel.n_inputs = st->net ? nmz_net_input_size(st->net) : 0;
-    if (d->windowed) { /* one copy of the series, each batch's windows cut when needed (library 223) */
+    if (d->windowed) { /* one copy of the series, each batch's windows cut when needed */
         nmz_window_opts w = d->win;
         w.lazy = 1;
         s = nmz_table_windows(t, &sel, &w, out);
@@ -501,7 +558,8 @@ int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_d
     nmz_table_free(t);
     if (s != NMZ_OK) return cli_lib_fail("cannot read data");
     if (d->limit > 0) nmz_dataset_truncate(*out, d->limit);
-    return check_fit(st, spec, d->inputs_only && (*out)->n_outputs == 0, out);
+    /* predict without --targets reads the inputs; the other columns are not targets to check */
+    return check_fit(st, spec, d->inputs_only && ((*out)->n_outputs == 0 || !d->targets), out);
 }
 
 /* the files of DATA arguments: FILE, a glob pattern, or @LIST (a file of
@@ -521,7 +579,7 @@ static int add_spec(char ***v, int *n, int *cap, const char *a, int depth) {
     if (a[0] == '@' && a[1]) {
         FILE *f = cli_fopen(a + 1, "rb");
         char *line;
-        if (!f) return cli_fail("cannot open the list %s", a + 1);
+        if (!f) return cli_fail_file("the list", a + 1);
         if (depth > 0) {
             fclose(f);
             return cli_fail("a list file cannot name another list (%s)", a);
@@ -546,7 +604,11 @@ static int add_spec(char ***v, int *n, int *cap, const char *a, int depth) {
         char **m = NULL;
         int k, nm = 0, r = 0;
         if (cli_glob(a, &m, &nm)) return cli_fail("cannot expand '%s'", a);
-        if (nm == 0) r = cli_fail("no file matches '%s'", a);
+        if (nm == 0) {
+            char *abs = cli_abspath(a);
+            r = cli_fail("no file matches %s", abs ? abs : a);
+            free(abs);
+        }
         for (k = 0; k < nm; k++) {
             if (!r) r = add_file(v, n, cap, m[k]);
             free(m[k]);
@@ -609,7 +671,7 @@ const char *cli_fmt_output(float v) {
     return b;
 }
 
-/* ------------------------------------------------------------ timing (C19) */
+/* ------------------------------------------------------------ timing */
 
 static int g_timing = -1;
 static double g_t_start, g_t_last;
@@ -634,7 +696,8 @@ void cli_timing(const char *fmt, ...) {
     {
         char line[400];
         snprintf(line, sizeof line, "timing: %.4f s (+%.4f) %s\n", now - g_t_start, now - g_t_last, what);
-        cli_stderr_line(line); /* past --json's capture */
+        if (cli_json_enabled() && !cli_json_lines()) cli_json_timing(now - g_t_start, now - g_t_last, what); /* into the object */
+        cli_stderr_line(line); /* past --json's capture, as before */
     }
     g_t_last = now;
 }
@@ -650,7 +713,7 @@ const char *cli_job_state_phrase(const char *state) {
 }
 
 /* every row's outputs, in chunks of whole library chunks (256 rows: the same numbers as one call); the inputs
- * copied, or a lazy dataset's windows cut now (library decision 223). 0 = ok */
+ * copied, or a lazy dataset's windows cut now. 0 = ok */
 int cli_predict_dataset(nmz_net *net, const nmz_dataset *ds, float *y) {
     int at, chunk = 256 * 64, n_out = nmz_net_output_size(net);
     float *xb = malloc((size_t)chunk * (size_t)ds->n_inputs * sizeof *xb + 1);
@@ -664,4 +727,140 @@ int cli_predict_dataset(nmz_net *net, const nmz_dataset *ds, float *y) {
     }
     free(xb);
     return 0;
+}
+
+/* a size for people: 812 B, 6 KB, 4.2 MB (1024-based, like the file managers' KiB) */
+const char *cli_fmt_size(long long n, char *buf, size_t len) {
+    if (n < 1024) snprintf(buf, len, "%lld B", n);
+    else if (n < 1024LL * 1024) snprintf(buf, len, n < 10 * 1024 ? "%.1f KB" : "%.0f KB", n / 1024.0);
+    else if (n < 1024LL * 1024 * 1024) snprintf(buf, len, n < 10LL * 1024 * 1024 ? "%.1f MB" : "%.0f MB", n / 1048576.0);
+    else snprintf(buf, len, "%.1f GB", n / 1073741824.0);
+    return buf;
+}
+
+/* --json: the file a command wrote, "file" (absolute) and "bytes" */
+void cli_json_file(const char *path) {
+    long long size = -1, mtime = 0;
+    char *abs = cli_abspath(path);
+    if (cli_file_stamp(path, &size, &mtime)) size = -1;
+    cli_json_str("file", abs ? abs : path);
+    if (size >= 0) cli_json_int("bytes", size);
+    free(abs);
+}
+
+/* a command wrote its result to a file (--out): one line for the terminal, `trace -> t.json (6 KB)` */
+void cli_wrote_file(const char *what, const char *path) {
+    long long size = -1, mtime = 0;
+    char sz[32];
+    if (cli_file_stamp(path, &size, &mtime)) size = -1;
+    if (size >= 0) printf("%s -> %s (%s)\n", what, path, cli_fmt_size(size, sz, sizeof sz));
+    else printf("%s -> %s\n", what, path);
+    cli_json_file(path);
+}
+
+/* ASCII letters compared without case (file extensions); <0, 0, >0 */
+int cli_strcasecmp(const char *a, const char *b) {
+    for (;; a++, b++) {
+        int ca = (unsigned char)*a, cb = (unsigned char)*b;
+        if (ca >= 'A' && ca <= 'Z') ca += 32;
+        if (cb >= 'A' && cb <= 'Z') cb += 32;
+        if (ca != cb || !ca) return ca - cb;
+    }
+}
+
+/* `test 1 1`: numbers where test takes a data file: the message says what test takes and that one sample is
+ * `predict 1 1`; 1 = refused */
+int cli_test_numbers(int argc, char **argv) {
+    char hint[400] = "one sample is `predict";
+    int i, n = 0;
+    double d;
+    for (i = 1; i < argc && !cli_is_option(argv[i]); i++) {
+        if (!cli_parse_double(argv[i], &d) || (n == 0 && cli_file_exists(argv[i]))) return 0;
+        if (strlen(hint) + strlen(argv[i]) + 4 < sizeof hint) {
+            strcat(hint, " ");
+            strcat(hint, argv[i]);
+        }
+        n++;
+    }
+    if (n == 0) return 0;
+    strcat(hint, "`");
+    return cli_fail_hint("test takes a data file (CSV, .nmzd, mnist), not numbers%s", NULL, hint);
+}
+
+/* a count for people: 812, 27.6K, 124.4M, 1.5B */
+const char *cli_fmt_count(long long n, char *buf, size_t len) {
+    if (n < 10000) snprintf(buf, len, "%lld", n);
+    else if (n < 1000000) snprintf(buf, len, "%.1fK", n / 1e3);
+    else if (n < 1000000000) snprintf(buf, len, "%.1fM", n / 1e6);
+    else snprintf(buf, len, "%.2fB", n / 1e9);
+    return buf;
+}
+
+/* a file that could not be opened or read: "WHAT: no file /abs/path" when it is not there, else "WHAT: cannot
+ * read /abs/path"; WHAT may be NULL. Returns 1. */
+int cli_fail_file(const char *what, const char *path) {
+    char *abs = cli_abspath(path);
+    int there = cli_file_exists(path);
+    fprintf(stderr, "error: %s%s%s %s\n", what ? what : "", what ? ": " : "", there ? "cannot read" : "no file",
+            abs ? abs : path);
+    free(abs);
+    return 1;
+}
+
+/* ------------------------------------------------------- escapes */
+
+/* \n is a newline, \\ a backslash; any other backslash stays as it is. In place: never longer. */
+void cli_unescape(char *s) {
+    char *w = s;
+    if (!s) return;
+    while (*s) {
+        if (s[0] == '\\' && s[1] == 'n') {
+            *w++ = '\n';
+            s += 2;
+        } else if (s[0] == '\\' && s[1] == '\\') {
+            *w++ = '\\';
+            s += 2;
+        } else {
+            *w++ = *s++;
+        }
+    }
+    *w = '\0';
+}
+
+/* the values of the options that take text, before any command reads them: --text (trace, step,
+ * gradcheck, show gates and attention, compare), --stop, --say, --end (generate's text: cli_generate_text) */
+void cli_unescape_text_options(int argc, char **argv) {
+    static const char *const k[] = {"--text", "--stop", "--say", "--end", NULL};
+    int i, j;
+    for (i = 1; i < argc; i++)
+        for (j = 0; k[j]; j++) {
+            size_t n = strlen(k[j]);
+            if (!strncmp(argv[i], k[j], n) && argv[i][n] == '=') {
+                cli_unescape(argv[i] + n + 1);
+            } else if (!strcmp(argv[i], k[j]) && i + 1 < argc) {
+                cli_unescape(argv[++i]);
+            } else {
+                continue;
+            }
+            break;
+        }
+}
+
+static int g_escape_out; /* generate --escape */
+
+void cli_text_escape(int on) { g_escape_out = on; }
+
+/* generated text on stdout; with --escape on one line: a newline as \n, a backslash as \\, so that it
+ * pastes into the next --prime */
+void cli_put_text(const char *p, size_t n) {
+    size_t i;
+    if (!g_escape_out) {
+        fwrite(p, 1, n, stdout);
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        if (p[i] == '\n') fputs("\\n", stdout);
+        else if (p[i] == '\\') fputs("\\\\", stdout);
+        else putchar(p[i]);
+    }
 }

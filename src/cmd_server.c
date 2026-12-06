@@ -1,4 +1,4 @@
-/* cmd_server.c — the commands that only a server has (DESIGN C9–C11):
+/* cmd_server.c — the commands that only a server has:
  *
  *   user create NAME [--admin] [--password-stdin] | list | show [NAME] | delete NAME | passwd [NAME]
  *   grant USER reader|trainer|owner [--project P]      revoke USER [--project P]
@@ -144,6 +144,82 @@ static void user_line(const nmzp_val *u) {
     (void)when;
 }
 
+static int set_setting(cli_state *st, const char *user, const char *proj, const char *key, const char *value);
+static int has_cap(cli_state *st, const char *cap, const char *what);
+
+static void size_words(long long b, char *out, size_t n) {
+    if (b < 1024) snprintf(out, n, "%lld B", b);
+    else if (b < 1048576) snprintf(out, n, "%.1f KiB", b / 1024.0);
+    else if (b < 1073741824LL) snprintf(out, n, "%.1f MiB", b / 1048576.0);
+    else snprintf(out, n, "%.2f GiB", b / 1073741824.0);
+}
+
+typedef struct {
+    const nmzp_val *v;
+    long long size;
+} sitem;
+
+static int cmp_sitem(const void *a, const void *b) {
+    long long x = ((const sitem *)a)->size, y = ((const sitem *)b)->size;
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+
+/* show storage [--detail] [--user U]: a user's storage against the quota */
+int remote_show_storage(cli_state *st, int argc, char **argv) {
+    req r;
+    reply rp;
+    const char *user = take(&argc, argv, "--user", 1);
+    int detail = take(&argc, argv, "--detail", 0) != NULL || cli_full();
+    long long used = 0, m = 0, d = 0, j = 0, quota = 0;
+    char a[32], b[32], c[32], e[32];
+    if (argc > 2) return cli_fail("usage: show storage [--detail] [--user U]  (got '%s')", argv[2]);
+    if (!has_cap(st, "storage", "show storage")) return 1;
+    begin(&r, "storage.usage");
+    if (user) nmzp_mw_kstr(&r.w, "user", user);
+    if (detail) nmzp_mw_kbool(&r.w, "detail", 1);
+    if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+    nmzp_get_int(rp.v, "used", &used);
+    nmzp_get_int(rp.v, "models", &m);
+    nmzp_get_int(rp.v, "datasets", &d);
+    nmzp_get_int(rp.v, "jobs", &j);
+    nmzp_get_int(rp.v, "quota_mb", &quota);
+    size_words(used, a, sizeof a);
+    if (quota > 0)
+        printf("Storage of %s on %s: %s of %lld MiB (%.1f%%)\n", str_or(rp.v, "user", "?"), cli_remote_where(st), a, quota,
+               100.0 * (double)used / ((double)quota * 1048576.0));
+    else
+        printf("Storage of %s on %s: %s (no quota)\n", str_or(rp.v, "user", "?"), cli_remote_where(st), a);
+    size_words(m, b, sizeof b);
+    size_words(d, c, sizeof c);
+    size_words(j, e, sizeof e);
+    printf("  models %s, datasets %s, jobs %s%s\n", b, c, e, detail ? "" : " (--detail lists them)");
+    cli_json_str("user", str_or(rp.v, "user", "?"));
+    cli_json_int("quota_mb", quota);
+    cli_json_int("used", used);
+    cli_json_int("models", m);
+    cli_json_int("datasets", d);
+    cli_json_int("jobs", j);
+    if (detail) {
+        const nmzp_val *it = nmzp_get(rp.v, "items");
+        size_t i, n = it ? it->n : 0;
+        sitem *v = calloc(n ? n : 1, sizeof *v);
+        for (i = 0; v && i < n; i++) {
+            v[i].v = it->items[i];
+            v[i].size = int_or(it->items[i], "size", 0);
+        }
+        if (v) qsort(v, n, sizeof *v, cmp_sitem);
+        for (i = 0; v && i < n; i++) {
+            size_words(v[i].size, a, sizeof a);
+            printf("  %-8s %-12s %-40s %10s\n", str_or(v[i].v, "kind", "?"), str_or(v[i].v, "project", "?"),
+                   str_or(v[i].v, "name", "?"), a);
+        }
+        free(v);
+        remote_json_val("items", it);
+    }
+    reply_free(&rp);
+    return 0;
+}
+
 static int c_user(cli_state *st, int argc, char **argv) {
     req r;
     reply rp;
@@ -157,6 +233,7 @@ static int c_user(cli_state *st, int argc, char **argv) {
             const nmzp_val *it = nmzp_get(rp.v, "items");
             size_t i;
             for (i = 0; it && i < it->n; i++) user_line(it->items[i]);
+            remote_json_val("users", it);
         }
         reply_free(&rp);
         return 0;
@@ -216,7 +293,15 @@ static int c_user(cli_state *st, int argc, char **argv) {
         reply_free(&rp);
         return 0;
     }
-    return cli_fail("usage: user create|list|show|delete|passwd ... (got '%s')", sub);
+    if (!strcmp(sub, "quota")) { /* an admin sets (or shows) a user's storage quota */
+        if (argc < 3 || argc > 4) return cli_fail("usage: user quota NAME [MB|unlimited|inherit]%s", "");
+        if (argc == 3) {
+            char *av[4] = {"show", "storage", "--user", argv[2]};
+            return remote_show_storage(st, 4, av);
+        }
+        return set_setting(st, argv[2], NULL, "quota_mb", argv[3]);
+    }
+    return cli_fail("usage: user create|list|show|delete|passwd|quota ... (got '%s')", sub);
 }
 
 /* ---------------------------------------------------------- projects */
@@ -271,6 +356,7 @@ static int c_project(cli_state *st, int argc, char **argv) {
             const nmzp_val *it = nmzp_get(rp.v, "items");
             size_t i;
             for (i = 0; it && i < it->n; i++) project_line(it->items[i]);
+            remote_json_val("projects", it);
         }
         reply_free(&rp);
         return 0;
@@ -368,6 +454,10 @@ static int show_settings(cli_state *st, const char *user, const char *proj, int 
     set = nmzp_get(rp.v, "settings");
     for (i = 0; set && i < set->n; i++)
         if (!only || strstr(set->items[i]->key, only)) setting_line(set->items[i]->key, set->items[i]);
+    remote_json_val("level", nmzp_get(rp.v, "level"));
+    remote_json_val("target", nmzp_get(rp.v, "target"));
+    remote_json_val("settings", set);
+    if (nmzp_get(rp.v, "usage")) remote_json_val("usage", nmzp_get(rp.v, "usage"));
     if (nmzp_get(rp.v, "usage")) {
         char b[32];
         fmt_bytes(int_or(rp.v, "usage", 0), b, sizeof b);
@@ -466,6 +556,7 @@ static int c_token(cli_state *st, int argc, char **argv) {
         if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
         printf("API tokens on %s:\n", cli_remote_where(st));
         it = nmzp_get(rp.v, "items");
+        remote_json_val("tokens", it);
         for (i = 0; it && i < it->n; i++) {
             char used[32], exp[32];
             fmt_time(int_or(it->items[i], "last_used", 0), used, sizeof used);
@@ -493,7 +584,7 @@ static int c_token(cli_state *st, int argc, char **argv) {
 /* -------------------------------------------------------------- jobs */
 
 /* the progress unit in words: a training job's mini-batches, a predict
- * job's rows, an importance job's passes over the data (C21) */
+ * job's rows, an importance job's passes over the data */
 static const char *unit_words(const char *unit) {
     if (!unit || !strcmp(unit, "batches")) return "mini-batches";
     return unit;
@@ -506,23 +597,40 @@ static void job_line(const nmzp_val *j) {
     double setup = 0;
     fmt_time(int_or(j, "created", 0), when, sizeof when);
     if (total > 0) snprintf(frac, sizeof frac, "%lld/%lld %s (%.0f%%)", done, total, unit, 100.0 * (double)done / (double)total);
+    else if (done == 0) snprintf(frac, sizeof frac, "-"); /* not computing yet: queued, or reading its data */
     else snprintf(frac, sizeof frac, "%lld/? %s", done, unit);
     snprintf(state, sizeof state, "%s", str_or(j, "state", "?"));
-    if (!strcmp(state, "preparing") && nmzp_get_num(j, "setup_s", &setup)) /* the setup, visible (S41) */
+    if (!strcmp(state, "preparing") && nmzp_get_num(j, "setup_s", &setup)) /* the setup, visible */
         snprintf(state, sizeof state, "preparing %.1fs", setup);
-    printf("  %-8s %-11s %-11s %-30s %-18s %-18s %s%s%s\n", str_or(j, "id", "?"), str_or(j, "type", "train"), state, frac,
-           str_or(j, "model", "?"), str_or(j, "dataset", "?"), when, batch ? "  in batch " : "", batch ? batch : "");
-    if (nmzp_get_str(j, "waiting")) printf("           waiting %s\n", nmzp_get_str(j, "waiting"));
+    {
+        char tags[120] = ""; /* the job's tags */
+        const nmzp_val *tv = nmzp_get(j, "tags");
+        size_t t;
+        for (t = 0; tv && t < tv->n; t++)
+            snprintf(tags + strlen(tags), sizeof tags - strlen(tags), "%s%s", t ? "," : "  [", nmzp_str(tv->items[t]) ? nmzp_str(tv->items[t]) : "");
+        if (tags[0]) snprintf(tags + strlen(tags), sizeof tags - strlen(tags), "]");
+        printf("  %-8s %-11s %-11s %-30s %-18s %-18s %s%s%s%s\n", str_or(j, "id", "?"), str_or(j, "type", "train"), state,
+               frac, str_or(j, "model", "?"), str_or(j, "dataset", "?"), when, batch ? "  in batch " : "", batch ? batch : "",
+               tags);
+    }
+    {
+        int paused = 0;
+        if (nmzp_bool(nmzp_get(j, "paused"), &paused) && paused) /* a paused job: how to resume it */
+            printf("           paused: `jobs resume %s` lets it start\n", str_or(j, "id", "?"));
+        else if (nmzp_get_str(j, "waiting")) printf("           waiting %s\n", nmzp_get_str(j, "waiting"));
+    }
     if (nmzp_get(j, "error") && !nmzp_is_nil(nmzp_get(j, "error")))
         printf("           %s: %s\n", str_or(nmzp_get(j, "error"), "name", "?"), str_or(nmzp_get(j, "error"), "message", ""));
 }
 
-static int list_jobs(cli_state *st, const char *state, const char *batch, int all, long limit, const char *heading) {
+static int list_jobs(cli_state *st, const char *state, const char *batch, const char *tag, int all, long limit,
+                     const char *heading) {
     req r;
     reply rp;
     char cursor[32] = "";
     long shown = 0;
     int first = 1;
+    cli_json_begin_arr("jobs");
     do { /* page after page (the server sends at most 1000 at a time) */
         const nmzp_val *it;
         size_t i;
@@ -530,14 +638,16 @@ static int list_jobs(cli_state *st, const char *state, const char *batch, int al
         begin(&r, "jobs.list");
         if (state) nmzp_mw_kstr(&r.w, "state", state);
         if (batch) nmzp_mw_kstr(&r.w, "batch", batch);
+        if (tag) nmzp_mw_kstr(&r.w, "tag", tag);
         if (all) nmzp_mw_kbool(&r.w, "all_projects", 1);
         nmzp_mw_kint(&r.w, "limit", want);
         if (cursor[0]) nmzp_mw_kstr(&r.w, "cursor", cursor);
         if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
-        if (first) { /* the count is of the jobs the filters let through (C21) */
+        if (first) { /* the count is of the jobs the filters let through */
             char what[160] = "";
             if (state) snprintf(what, sizeof what, " with state %s", state);
             if (batch) snprintf(what + strlen(what), sizeof what - strlen(what), " in batch %s", batch);
+            if (tag) snprintf(what + strlen(what), sizeof what - strlen(what), " tagged %s", tag);
             printf("%s on %s (%lld%s, newest first):\n", heading, cli_remote_where(st), int_or(rp.v, "total", 0),
                    what[0] ? what : " in all");
             printf("  %-8s %-11s %-11s %-30s %-18s %-18s %s\n", "job", "type", "state", "progress", "model", "dataset",
@@ -545,12 +655,16 @@ static int list_jobs(cli_state *st, const char *state, const char *batch, int al
             first = 0;
         }
         it = nmzp_get(rp.v, "items");
-        for (i = 0; it && i < it->n; i++) job_line(it->items[i]);
+        for (i = 0; it && i < it->n; i++) {
+            job_line(it->items[i]);
+            remote_json_val(NULL, it->items[i]);
+        }
         shown += it ? (long)it->n : 0;
         snprintf(cursor, sizeof cursor, "%s", str_or(rp.v, "next", ""));
         if (cursor[0] && shown >= limit) printf("  ... more: --limit N shows more\n");
         reply_free(&rp);
     } while (cursor[0] && shown < limit);
+    cli_json_end_arr();
     return 0;
 }
 
@@ -559,9 +673,16 @@ static int job_op(cli_state *st, const char *op, const char *id, const char *ver
     reply rp;
     begin(&r, op);
     nmzp_mw_kstr(&r.w, "id", id);
+    if (!strcmp(op, "jobs.status") && cli_json_enabled()) { /* --json has every epoch, as "history" */
+        nmzp_client *c = remote_client(st);
+        nmzp_error ce;
+        if (c && (c->connected || nmzp_client_connect(c, &ce) == 0) && nmzp_client_has(c, "job-metrics"))
+            nmzp_mw_kbool(&r.w, "history", 1);
+    }
     if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
-    printf("%s %s on %s:\n", verb, id, cli_remote_where(st));
+    printf("%s %s:\n", verb, id);
     job_line(rp.v);
+    remote_json_val("job", rp.v);
     if (!strcmp(op, "jobs.status") && nmzp_get(rp.v, "result") && !nmzp_is_nil(nmzp_get(rp.v, "result"))) {
         const nmzp_val *res = nmzp_get(rp.v, "result");
         double loss = 0, su = 0;
@@ -584,6 +705,9 @@ static int job_op(cli_state *st, const char *op, const char *id, const char *ver
                    !strcmp(str_or(rp.v, "state", ""), "preparing") ? " so far" : "");
     }
     if (nmzp_get_str(rp.v, "output_model")) printf("           trained model: %s\n", nmzp_get_str(rp.v, "output_model"));
+    if (nmzp_get_str(nmzp_get(rp.v, "checkpoint"), "model")) /* the checkpoint's name and epoch */
+        printf("           checkpoint: %s (epoch %lld)\n", nmzp_get_str(nmzp_get(rp.v, "checkpoint"), "model"),
+               int_or(nmzp_get(rp.v, "checkpoint"), "epoch", 0));
     printf("           attempt %lld, project %s, owner %s\n", int_or(rp.v, "attempt", 1), str_or(rp.v, "project", "?"),
            str_or(rp.v, "owner", "?"));
     reply_free(&rp);
@@ -591,8 +715,9 @@ static int job_op(cli_state *st, const char *op, const char *id, const char *ver
 }
 
 #define JOBS_USAGE                                                                                                     \
-    "usage: jobs list [--state S] [--queue-batch B] [--all-projects] [--limit N] | jobs show|wait|cancel|retry|delete "   \
-    "ID... | jobs output ID [--out FILE]"
+    "usage: jobs list [--state S] [--queue-batch B] [--tag T] [--all-projects] [--limit N] | jobs show ID [--follow] | "  \
+    "jobs wait|cancel|retry|delete ID... | jobs output ID [--out FILE] | jobs queue | jobs pause|resume ID | "    \
+    "jobs move ID --first|--before ID2"
 
 /* the server can do it, or a clear error (an older server) */
 static int has_cap(cli_state *st, const char *cap, const char *what) {
@@ -603,9 +728,9 @@ static int has_cap(cli_state *st, const char *cap, const char *what) {
     if (c && !nmzp_client_has(c, cap)) {
         char lacks[600];
         cli_server_lacks(st, lacks, sizeof lacks);
-        fprintf(stderr, "error: %s cannot do %s: it has no capability %s. It runs %s, older than this program, and "
-                        "lacks: %s (update the server)\n",
-                cli_remote_where(st), what, cap, cli_server_build(st), lacks);
+        fprintf(stderr, "error: %s cannot do %s (no capability %s: it runs %s)\nhint: update the server%s%s\n",
+                cli_remote_where(st), what, cap, cli_server_build(st), cli_verbose() ? "; it lacks: " : "",
+                cli_verbose() ? lacks : "");
         return 0;
     }
     return 1;
@@ -630,26 +755,122 @@ static int delete_jobs(cli_state *st, int n, char **ids, int batches) {
     return rc;
 }
 
+/* the waiting jobs in the order they start (jobs.list queued + held, by "order") */
+typedef struct {
+    const nmzp_val *j;
+    double order;
+} qitem;
+
+static int cmp_qitem(const void *a, const void *b) {
+    double x = ((const qitem *)a)->order, y = ((const qitem *)b)->order;
+    return x < y ? -1 : x > y;
+}
+
+static int jobs_queue(cli_state *st, const char *tag, int all) {
+    static const char *const states[2] = {"queued", "held"};
+    reply rp[2];
+    qitem *q = NULL;
+    size_t n = 0, cap = 0, i;
+    int s, rc = 0;
+    if (!has_cap(st, "job-queue", "jobs queue")) return 1;
+    memset(rp, 0, sizeof rp);
+    for (s = 0; s < 2; s++) {
+        req r;
+        const nmzp_val *it;
+        begin(&r, "jobs.list");
+        nmzp_mw_kstr(&r.w, "state", states[s]);
+        if (tag) nmzp_mw_kstr(&r.w, "tag", tag);
+        if (all) nmzp_mw_kbool(&r.w, "all_projects", 1);
+        nmzp_mw_kint(&r.w, "limit", 1000);
+        if (remote_call(st, &r, &rp[s])) {
+            rc = fail_reply(st, &rp[s]);
+            if (s) reply_free(&rp[0]);
+            free(q);
+            return rc;
+        }
+        it = nmzp_get(rp[s].v, "items");
+        for (i = 0; it && i < it->n; i++) {
+            if (n == cap) {
+                qitem *g = realloc(q, (cap = cap ? 2 * cap : 64) * sizeof *q);
+                if (!g) {
+                    free(q);
+                    reply_free(&rp[0]);
+                    reply_free(&rp[1]);
+                    return cli_fail("out of memory%s", NULL);
+                }
+                q = g;
+            }
+            q[n].j = it->items[i];
+            if (!nmzp_get_num(it->items[i], "order", &q[n].order)) q[n].order = 0;
+            n++;
+        }
+    }
+    qsort(q, n, sizeof *q, cmp_qitem);
+    printf("Queue on %s: %zu waiting job%s, in the order they start%s\n", cli_remote_where(st), n, n == 1 ? "" : "s",
+           n ? " (each when its model's earlier jobs are done and the limits allow)" : "");
+    if (n) printf("  %-4s %-8s %-11s %-11s %-30s %-18s %-18s %s\n", "#", "job", "type", "state", "progress", "model", "dataset",
+                  "created");
+    cli_json_begin_arr("queue");
+    for (i = 0; i < n; i++) {
+        printf("  %-3zu", i + 1);
+        job_line(q[i].j);
+        remote_json_val(NULL, q[i].j);
+    }
+    cli_json_end_arr();
+    free(q);
+    reply_free(&rp[0]);
+    reply_free(&rp[1]);
+    return 0;
+}
+
+/* jobs move ID --first | --before ID2 */
+static int jobs_move(cli_state *st, const char *id, const char *before, int first) {
+    req r;
+    reply rp;
+    if (!before == !first) return cli_fail("usage: jobs move ID --first | jobs move ID --before ID2%s", NULL);
+    if (!has_cap(st, "job-queue", "jobs move")) return 1;
+    begin(&r, "jobs.move");
+    nmzp_mw_kstr(&r.w, "id", id);
+    if (before) nmzp_mw_kstr(&r.w, "before", before);
+    else nmzp_mw_kbool(&r.w, "first", 1);
+    if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+    printf("Moved job %s %s%s; `jobs queue` shows the order\n", id, before ? "before job " : "first in the queue",
+           before ? before : "");
+    remote_json_val("job", rp.v);
+    reply_free(&rp);
+    return 0;
+}
+
 static int c_jobs(cli_state *st, int argc, char **argv) {
     const char *state = take(&argc, argv, "--state", 1), *batch = take(&argc, argv, "--queue-batch", 1);
-    const char *lim = take(&argc, argv, "--limit", 1), *out = take(&argc, argv, "--out", 1);
-    int all = take(&argc, argv, "--all-projects", 0) != NULL;
+    const char *lim = take(&argc, argv, "--limit", 1), *out = take(&argc, argv, "--out", 1), *tag = take(&argc, argv, "--tag", 1);
+    int all = take(&argc, argv, "--all-projects", 0) != NULL, follow = take(&argc, argv, "--follow", 0) != NULL;
+    const char *before = take(&argc, argv, "--before", 1);
+    int first = take(&argc, argv, "--first", 0) != NULL;
     const char *sub = argc > 1 ? argv[1] : "list";
     long limit = lim ? atol(lim) : 50;
     if (!batch) batch = take(&argc, argv, "--batch", 1); /* the older spelling: a queue's batch here, never a mini-batch */
     if (limit < 1) limit = 1;
-    if (!strcmp(sub, "list")) return list_jobs(st, state, batch, all, limit, "Jobs");
+    if (!strcmp(sub, "list")) return list_jobs(st, state, batch, tag, all, limit, "Jobs");
+    if (!strcmp(sub, "queue")) return jobs_queue(st, tag, all);
     if (argc < 3) return cli_fail(JOBS_USAGE "%s", "");
+    if (!strcmp(sub, "show") && follow) return remote_jobs_follow(st, argv[2]); /* the progress, live, to the end */
     if (!strcmp(sub, "show")) return job_op(st, "jobs.status", argv[2], "Job");
     if (!strcmp(sub, "cancel")) return job_op(st, "jobs.cancel", argv[2], "Cancelling job");
     if (!strcmp(sub, "retry")) return job_op(st, "jobs.retry", argv[2], "Queued again: job");
+    if (!strcmp(sub, "pause") || !strcmp(sub, "resume")) {
+        if (!has_cap(st, "job-queue", !strcmp(sub, "pause") ? "jobs pause" : "jobs resume")) return 1;
+        return job_op(st, !strcmp(sub, "pause") ? "jobs.pause" : "jobs.resume", argv[2],
+                      !strcmp(sub, "pause") ? "Paused job" : "Resumed job");
+    }
+    if (!strcmp(sub, "move")) return jobs_move(st, argv[2], before, first);
     if (!strcmp(sub, "wait")) return remote_jobs_wait(st, argc - 2, argv + 2);
     if (!strcmp(sub, "delete")) return delete_jobs(st, argc - 2, argv + 2, 0);
     if (!strcmp(sub, "output")) return remote_jobs_output(st, argv[2], out ? out : argc > 3 ? argv[3] : "-");
     return cli_fail(JOBS_USAGE " (got '%s')", sub);
 }
 
-/* ", N held for room in the queue" when a batch has jobs past the queue's limits (S46) */
+/* ", N held for room in the queue" when a batch has jobs past the queue's limits */
 static const char *held_words(const nmzp_val *b, char *buf, size_t n) {
     long long h = int_or(nmzp_get(b, "counts"), "held", 0);
     buf[0] = '\0';
@@ -669,15 +890,24 @@ static void batch_line(const nmzp_val *b) {
 
 #define BATCH_USAGE "usage: batch create [LABEL] | batch list [--limit N] | batch show|cancel|delete B..."
 
-/* batch: a queue's batch of jobs (C20; never the mini-batch size, --batch) */
+/* batch: a queue's batch of jobs (never the mini-batch size, --batch) */
 static int c_batch(cli_state *st, int argc, char **argv) {
     const char *sub = argc > 1 ? argv[1] : "list", *lim = take(&argc, argv, "--limit", 1);
+    const char *njobs = take(&argc, argv, "--jobs", 1); /* the jobs it will have; refused whole when they do not fit */
     req r;
     reply rp;
     if (!has_cap(st, "batches", "batch")) return 1;
     if (!strcmp(sub, "create")) {
+        long nj = 0;
+        if (njobs) {
+            char *end;
+            nj = strtol(njobs, &end, 10);
+            if (*end || nj < 1 || nj > 100000) return cli_fail("--jobs N: the number of jobs the batch will have, 1..100000, not '%s'", njobs);
+            if (!has_cap(st, "hold-limits", "batch create --jobs")) return 1;
+        }
         begin(&r, "batches.create");
         if (argc > 2) nmzp_mw_kstr(&r.w, "label", argv[2]);
+        if (nj) nmzp_mw_kint(&r.w, "jobs", nj);
         if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
         printf("Created batch %s on %s%s%s: `--queue-batch %s` puts a job into it\n",
                str_or(nmzp_get(rp.v, "batch"), "id", "?"), cli_remote_where(st), argc > 2 ? ", label " : "",
@@ -697,6 +927,7 @@ static int c_batch(cli_state *st, int argc, char **argv) {
         printf("Batches on %s (%lld, newest first):\n", cli_remote_where(st),
                int_or(rp.v, "total", it ? (long long)it->n : 0));
         for (i = 0; it && i < it->n; i++) batch_line(it->items[i]);
+        remote_json_val("batches", it);
         if (nmzp_get_str(rp.v, "next")) printf("  ... more: --limit N shows more\n");
         reply_free(&rp);
         return 0;
@@ -712,7 +943,7 @@ static int c_batch(cli_state *st, int argc, char **argv) {
                cli_remote_where(st));
         batch_line(rp.v);
         reply_free(&rp);
-        rc = list_jobs(st, NULL, argv[2], 0, 1000, "Its jobs");
+        rc = list_jobs(st, NULL, argv[2], NULL, 0, 1000, "Its jobs");
         return rc;
     }
     return cli_fail(BATCH_USAGE " (got '%s')", sub);
@@ -731,6 +962,7 @@ static int progress_status(cli_state *st, int argc, char **argv) {
     if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
     printf("Progress on %s:\n", cli_remote_where(st));
     it = nmzp_get(rp.v, "items");
+    remote_json_val("batches", it);
     for (i = 0; it && i < it->n; i++) {
         const nmzp_val *b = it->items[i];
         long long done = int_or(b, "done", 0), total = int_or(b, "total", 0);
@@ -741,7 +973,7 @@ static int progress_status(cli_state *st, int argc, char **argv) {
                nmzp_get_str(b, "label") ? "  " : "", str_or(b, "label", ""));
     }
     reply_free(&rp);
-    return list_jobs(st, NULL, NULL, 0, limit > 0 ? limit : 20, "Jobs");
+    return list_jobs(st, NULL, NULL, NULL, 0, limit > 0 ? limit : 20, "Jobs");
 }
 
 /* ---------------------------------------------- datasets, models, server */
@@ -753,6 +985,7 @@ static int c_store(cli_state *st, int argc, char **argv, int models) {
     if (!strcmp(sub, "list")) {
         char cursor[80] = "";
         int first = 1;
+        cli_json_begin_arr(models ? "models" : "datasets");
         do {
             const nmzp_val *it;
             size_t i;
@@ -767,6 +1000,7 @@ static int c_store(cli_state *st, int argc, char **argv, int models) {
             for (i = 0; it && i < it->n; i++) {
                 const nmzp_val *x = it->items[i];
                 char size[32], when[32], exp[48] = "";
+                remote_json_val(NULL, x);
                 fmt_bytes(int_or(x, "size", 0), size, sizeof size);
                 fmt_time(int_or(x, models ? "updated" : "created", 0), when, sizeof when);
                 if (int_or(x, "expires", 0)) {
@@ -774,9 +1008,12 @@ static int c_store(cli_state *st, int argc, char **argv, int models) {
                     fmt_time(int_or(x, "expires", 0), t, sizeof t);
                     snprintf(exp, sizeof exp, "  expires %s", t);
                 }
-                if (models)
-                    printf("  %-28s %-7s v%-4lld %-10s %-14s %s%s\n", str_or(x, "name", "?"), str_or(x, "storage", "?"),
-                           int_or(x, "version", 0), size, str_or(x, "owner", "?"), when, exp);
+                if (models) { /* the job that made the current version, when one did */
+                    char by[40] = "";
+                    if (nmzp_get_str(x, "job")) snprintf(by, sizeof by, "  made by %.24s", nmzp_get_str(x, "job"));
+                    printf("  %-28s %-7s v%-4lld %-10s %-14s %s%s%s\n", str_or(x, "name", "?"), str_or(x, "storage", "?"),
+                           int_or(x, "version", 0), size, str_or(x, "owner", "?"), when, exp, by);
+                }
                 else
                     printf("  %-28s %-10s %-10s %-14s %s%s\n", str_or(x, "name", "?"), str_or(x, "format", "?"), size,
                            str_or(x, "owner", "?"), when, exp);
@@ -784,24 +1021,113 @@ static int c_store(cli_state *st, int argc, char **argv, int models) {
             snprintf(cursor, sizeof cursor, "%s", str_or(rp.v, "next", ""));
             reply_free(&rp);
         } while (cursor[0]);
+        cli_json_end_arr();
         return 0;
     }
     if (!strcmp(sub, "delete") && argc > 2) {
-        int i, rc = 0;
+        /* NAME deletes the model and its saved versions, NAME@LABEL one version, --latest only the current
+         * model, which continues from its newest version */
+        int i, rc = 0, latest = models && take(&argc, argv, "--latest", 0) != NULL;
+        char restored[8][2][80];
+        int nrestored = 0;
+        if (argc < 3) return cli_fail("usage: models delete [--latest] NAME...%s", "");
+        if (latest && !has_cap(st, "model-delete", "models delete --latest")) return 1;
+        cli_json_begin_arr("deleted");
         for (i = 2; i < argc; i++) {
+            const nmzp_val *d;
+            const char *from;
             begin(&r, models ? "models.delete" : "datasets.delete");
             nmzp_mw_kstr(&r.w, "name", argv[i]);
+            if (latest) nmzp_mw_kbool(&r.w, "latest", 1);
             if (remote_call(st, &r, &rp)) {
                 rc = fail_reply(st, &rp);
                 continue;
             }
-            printf("Deleted %s %s in %s on %s.\n", models ? "model" : "dataset", argv[i], remote_project(st), cli_remote_where(st));
-            if (models && !strcmp(argv[i], st->remote.model)) st->remote.model[0] = '\0';
+            d = models ? nmzp_get(rp.v, "deleted") : NULL;
+            from = models ? nmzp_get_str(rp.v, "restored_from") : NULL;
+            if (from) {
+                printf("Model %s now continues from %s (the version stays).\n", argv[i], from);
+                if (nrestored < 8) {
+                    snprintf(restored[nrestored][0], 80, "%s", argv[i]);
+                    snprintf(restored[nrestored][1], 80, "%s", from);
+                    nrestored++;
+                }
+            } else if (d && d->n > 1) {
+                size_t k;
+                printf("Deleted model %s and its %u saved version%s in %s.\n", argv[i], (unsigned)(d->n - 1),
+                       d->n == 2 ? "" : "s", remote_project(st));
+                for (k = 0; k < d->n && cli_verbose(); k++)
+                    if (nmzp_str(d->items[k]) && strcmp(nmzp_str(d->items[k]), argv[i]))
+                        printf("  %s\n", nmzp_str(d->items[k]));
+            } else {
+                printf("Deleted %s %s in %s.\n", models ? "model" : "dataset", argv[i], remote_project(st));
+            }
+            if (d) {
+                size_t k;
+                for (k = 0; k < d->n; k++)
+                    if (nmzp_str(d->items[k])) cli_json_str(NULL, nmzp_str(d->items[k]));
+            } else if (!from) {
+                cli_json_str(NULL, argv[i]);
+            }
+            if (models && !from && !strcmp(argv[i], st->remote.model)) st->remote.model[0] = '\0';
             reply_free(&rp);
+        }
+        cli_json_end_arr();
+        if (nrestored) {
+            int k;
+            cli_json_begin_arr("restored");
+            for (k = 0; k < nrestored; k++) {
+                cli_json_begin_obj(NULL);
+                cli_json_str("model", restored[k][0]);
+                cli_json_str("from", restored[k][1]);
+                cli_json_end_obj();
+            }
+            cli_json_end_arr();
         }
         return rc;
     }
-    if (!models && !strcmp(sub, "upload")) { /* data on the server without a job (C29) */
+    if (!models && !strcmp(sub, "derive")) { /* a new dataset from an old one and a column file */
+        const char *from = take(&argc, argv, "--from", 1), *file = take(&argc, argv, "--columns-file", 1);
+        const char *tfile = take(&argc, argv, "--targets-file", 1); /* the same, by the name of what it usually holds */
+        char *data;
+        size_t n = 0;
+        if (!file) file = tfile;
+        if (argc != 3 || !from || !file)
+            return cli_fail("usage: datasets derive NEW --from OLD --columns-file FILE.csv (--targets-file is the same)%s", "");
+        if (!has_cap(st, "datasets-derive", "datasets derive")) return 1;
+        if (!(data = cli_read_file(file, &n))) return cli_fail("cannot read %s", file);
+        begin(&r, "datasets.derive");
+        nmzp_mw_kstr(&r.w, "name", argv[2]);
+        nmzp_mw_kstr(&r.w, "from", from);
+        if (upload(st, &r, data, n, &rp)) {
+            free(data);
+            return fail_reply(st, &rp);
+        }
+        free(data);
+        {
+            const nmzp_val *ad = nmzp_get(rp.v, "added"), *rr = nmzp_get(rp.v, "replaced");
+            size_t k;
+            printf("Dataset %s: %s with %lld row(s);", argv[2], from, int_or(rp.v, "rows", 0));
+            if (rr && rr->n) {
+                printf(" replaced");
+                for (k = 0; k < rr->n; k++) printf("%s %s", k ? "," : "", nmzp_str(rr->items[k]) ? nmzp_str(rr->items[k]) : "?");
+                printf(ad && ad->n ? ";" : "");
+            }
+            if (ad && ad->n) {
+                printf(" added");
+                for (k = 0; k < ad->n; k++) printf("%s %s", k ? "," : "", nmzp_str(ad->items[k]) ? nmzp_str(ad->items[k]) : "?");
+            }
+            printf(" (%s is unchanged)\n", from);
+            cli_json_str("dataset", argv[2]);
+            cli_json_str("from", from);
+            cli_json_int("rows", int_or(rp.v, "rows", 0));
+            remote_json_val("added", ad);
+            remote_json_val("replaced", rr);
+        }
+        reply_free(&rp);
+        return 0;
+    }
+    if (!models && !strcmp(sub, "upload")) { /* data on the server without a job */
         const char *format = take(&argc, argv, "--format", 1);
         char **files = NULL;
         int nf = 0, k, rc = 0;
@@ -812,7 +1138,7 @@ static int c_store(cli_state *st, int argc, char **argv, int models) {
         cli_json_begin_arr("datasets");
         for (k = 0; k < nf; k++) {
             char name[96];
-            /* the file's object first: the upload writes its figures (upload_bytes, upload_wire_bytes; C36) in it,
+            /* the file's object first: the upload writes its figures (upload_bytes, upload_wire_bytes) in it,
              * not loose in the array */
             cli_json_begin_obj(NULL);
             cli_json_str("file", files[k]);
@@ -833,18 +1159,97 @@ static int c_store(cli_state *st, int argc, char **argv, int models) {
         cli_free_files(files, nf);
         return rc;
     }
-    return cli_fail(models ? "usage: models list | models delete NAME...%s"
-                           : "usage: datasets list | datasets upload FILE... | datasets delete NAME...%s", "");
+    return cli_fail(models ? "usage: models list | models delete [--latest] NAME...%s"
+                           : "usage: datasets list | datasets upload FILE... | datasets derive NEW --from OLD --columns-file FILE | "
+                             "datasets delete NAME...%s", "");
 }
 
+/* an uptime for people: 45 s, 12 min, 3 h 5 min, 2 d 4 h */
+static const char *fmt_uptime(long long s, char *b, size_t n) {
+    if (s < 60) snprintf(b, n, "%lld s", s);
+    else if (s < 3600) snprintf(b, n, "%lld min", s / 60);
+    else if (s < 86400) snprintf(b, n, "%lld h %lld min", s / 3600, s / 60 % 60);
+    else snprintf(b, n, "%lld d %lld h", s / 86400, s / 3600 % 24);
+    return b;
+}
+
+/* the limits that bound what this user does: those in force for them, when set */
+static int user_limit(const char *k) {
+    static const char *const keys[] = {"quota_mb", "max_concurrent_jobs", "max_queued_jobs", "max_epochs", "max_upload_mb",
+                                       "gpu_minutes_per_day", "max_keep_alive_minutes", NULL};
+    int i;
+    for (i = 0; keys[i]; i++)
+        if (!strcmp(k, keys[i])) return 1;
+    return 0;
+}
+
+/* show server for a user: version, status, their role and storage, the limits that bind them; --full, or an
+ * admin: everything (show_server_full) */
+static int show_server_full(cli_state *st);
 static int show_server(cli_state *st) {
+    req r;
+    reply rp;
+    const nmzp_val *u, *set;
+    char up[48], used[32];
+    int admin = 0;
+    size_t i;
+    long long usage = -1;
+    if (cli_full()) return show_server_full(st);
+    begin(&r, "server.info");
+    if (st->remote.project[0]) nmzp_mw_kstr(&r.w, "project", st->remote.project);
+    if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+    u = nmzp_get(rp.v, "user");
+    nmzp_get_bool(u, "admin", &admin);
+    if (admin) {
+        reply_free(&rp);
+        return show_server_full(st);
+    }
+    printf("%s %s, up %s\n", str_or(rp.v, "name", "?"), str_or(rp.v, "version", "?"),
+           fmt_uptime(int_or(rp.v, "uptime_s", 0), up, sizeof up));
+    printf("You: %s", str_or(u, "name", "?"));
+    if (nmzp_get_str(u, "role")) printf(", %s in project %s", str_or(u, "role", "?"), str_or(u, "role_project", "?"));
+    if (nmzp_get(u, "usage")) {
+        usage = int_or(u, "usage", 0);
+        fmt_bytes(usage, used, sizeof used);
+        printf(", %s stored", used);
+    }
+    printf("\n");
+    cli_json_str("server", str_or(rp.v, "name", "?"));
+    cli_json_str("version", str_or(rp.v, "version", "?"));
+    cli_json_int("uptime_s", int_or(rp.v, "uptime_s", 0));
+    cli_json_str("user", str_or(u, "name", "?"));
+    if (nmzp_get_str(u, "role")) cli_json_str("role", nmzp_get_str(u, "role"));
+    if (usage >= 0) cli_json_int("usage_bytes", usage);
+    reply_free(&rp);
+    begin(&r, "server.capabilities");
+    if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+    set = nmzp_get(nmzp_get(rp.v, "settings"), "values");
+    {
+        int shown = 0;
+        cli_json_begin_obj("limits");
+        for (i = 0; set && i < set->n; i++) {
+            const char *k = set->items[i]->key;
+            long long v;
+            if (!user_limit(k) || !nmzp_int(nmzp_get(set->items[i], "value"), &v) || v <= 0) continue; /* 0: none */
+            printf("%s %s %lld", shown++ ? "," : "Limits:", k, v);
+            cli_json_int(k, v);
+        }
+        cli_json_end_obj();
+        if (shown) printf("\n");
+    }
+    reply_free(&rp);
+    return 0;
+}
+
+static int show_server_full(cli_state *st) {
     req r;
     reply rp;
     const nmzp_val *lim, *au, *caps, *set;
     size_t i;
     begin(&r, "server.info");
+    if (st->remote.project[0]) nmzp_mw_kstr(&r.w, "project", st->remote.project);
     if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
-    { /* the builds (C32, P73): an older server names none */
+    { /* the builds: an older server names none */
         char b[96], lb[96];
         snprintf(b, sizeof b, "%s%s", nmzp_get_str(rp.v, "build") ? "build " : "build not reported: older than build ids",
                  str_or(rp.v, "build", ""));
@@ -858,8 +1263,10 @@ static int show_server(cli_state *st) {
     }
     {
         const nmzp_val *u = nmzp_get(rp.v, "user");
-        printf("You: %s (%s%s%s), default project %s\n", str_or(u, "name", "?"), str_or(u, "auth", "?"),
-               nmzp_get_str(u, "token") ? ", token " : "", str_or(u, "token", ""), str_or(u, "project", "?"));
+        printf("You: %s (%s%s%s), default project %s%s%s%s%s\n", str_or(u, "name", "?"), str_or(u, "auth", "?"),
+               nmzp_get_str(u, "token") ? ", token " : "", str_or(u, "token", ""), str_or(u, "project", "?"),
+               nmzp_get_str(u, "role") ? "; " : "", str_or(u, "role", ""), nmzp_get_str(u, "role") ? " in " : "",
+               str_or(u, "role_project", ""));
     }
     reply_free(&rp);
     begin(&r, "server.capabilities");
@@ -870,7 +1277,7 @@ static int show_server(cli_state *st) {
         long long v;
         if (nmzp_int(lim->items[i], &v)) printf("  %-24s %lld\n", lim->items[i]->key, v);
     }
-    { /* the datasets its jobs and requests hold, and the limit for one job's (its S65; C43) */
+    { /* the datasets its jobs and requests hold, and the limit for one job's */
         const nmzp_val *dm = nmzp_get(rp.v, "datasets");
         if (dm && dm->type == NMZP_MAP) {
             double mb = 0, peak = 0;
@@ -883,7 +1290,7 @@ static int show_server(cli_state *st) {
             cli_json_num("datasets_mb", mb);
         }
     }
-    { /* the models it keeps loaded for inference (its S55; C38) */
+    { /* the models it keeps loaded for inference (its model cache) */
         const nmzp_val *mc = nmzp_get(rp.v, "model_cache");
         if (mc && mc->type == NMZP_MAP) {
             long long cap = int_or(mc, "limit_mb", 0), n = int_or(mc, "models", 0), idle = int_or(mc, "idle_minutes", 0);
@@ -934,9 +1341,72 @@ static int show_server(cli_state *st) {
 
 /* ------------------------------------------------------------ dispatch */
 
+/* status [MODEL]: the model's jobs on the server, oldest first: each stage's dataset, its state, its progress
+ * and, for the one running, the time left at the pace so far */
+static int c_status(cli_state *st, int argc, char **argv) {
+    req r;
+    reply rp;
+    const char *model = argc > 1 ? argv[1] : st->remote.model;
+    const nmzp_val *it;
+    const nmzp_val *mine[256];
+    int n = 0, i, stage = 0;
+    if (!model || !model[0]) return cli_fail("usage: status [MODEL] (the current model by default)%s", NULL);
+    begin(&r, "jobs.list");
+    nmzp_mw_kint(&r.w, "limit", 1000);
+    if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+    it = nmzp_get(rp.v, "items");
+    for (i = 0; it && i < (int)it->n && n < 256; i++) /* newest first: kept, then printed oldest first */
+        if (!strcmp(str_or(it->items[i], "model", ""), model)) mine[n++] = it->items[i];
+    printf("Model %s on %s: %d job%s\n", model, cli_remote_where(st), n, n == 1 ? "" : "s");
+    if (n) printf("  %-6s %-8s %-9s %-24s %-11s %s\n", "stage", "job", "type", "dataset", "state", "progress");
+    cli_json_str("model", model);
+    cli_json_begin_arr("stages");
+    for (i = n - 1; i >= 0; i--) {
+        const nmzp_val *j = mine[i];
+        const char *state = str_or(j, "state", "?"), *type = str_or(j, "type", "train"), *unit = str_or(j, "unit", "batches");
+        long long done = int_or(j, "done", 0), total = int_or(j, "total", 0);
+        double el = 0;
+        char prog[120] = "", num[16] = "-";
+        if (!strcmp(type, "train")) snprintf(num, sizeof num, "%d", ++stage);
+        nmzp_get_num(nmzp_get(j, "progress"), "elapsed_s", &el);
+        if (!strcmp(state, "succeeded")) {
+            snprintf(prog, sizeof prog, "done in %.0f s", el);
+        } else if (!strcmp(state, "running") || !strcmp(state, "cancelling") || !strcmp(state, "preparing")) {
+            if (total > 0 && done > 0)
+                snprintf(prog, sizeof prog, "%lld/%lld %s (%.0f%%), about %.0f s left", done, total,
+                         strcmp(unit, "batches") ? unit : "mini-batches", 100.0 * (double)done / (double)total,
+                         el * (double)(total - done) / (double)done);
+            else
+                snprintf(prog, sizeof prog, "starting");
+        } else if (!strcmp(state, "queued") || !strcmp(state, "held")) {
+            snprintf(prog, sizeof prog, "waiting%s%s", nmzp_get_str(j, "waiting") ? ": " : "",
+                     nmzp_get_str(j, "waiting") ? nmzp_get_str(j, "waiting") : "");
+        } else {
+            snprintf(prog, sizeof prog, "%s", nmzp_get_str(nmzp_get(j, "error"), "message")
+                                                  ? nmzp_get_str(nmzp_get(j, "error"), "message") : "");
+        }
+        printf("  %-6s %-8s %-9s %-24.24s %-11s %s%s%s\n", num, str_or(j, "id", "?"), type, str_or(j, "dataset", "?"), state,
+               prog, nmzp_get_str(j, "version_saved") ? ", saved as " : "",
+               nmzp_get_str(j, "version_saved") ? nmzp_get_str(j, "version_saved") : ""); /* saved as MODEL@LABEL */
+        cli_json_begin_obj(NULL);
+        if (nmzp_get_str(j, "version_saved")) cli_json_str("version_saved", nmzp_get_str(j, "version_saved"));
+        cli_json_str("job", str_or(j, "id", "?"));
+        cli_json_str("type", type);
+        cli_json_str("dataset", str_or(j, "dataset", "?"));
+        cli_json_str("state", state);
+        cli_json_int("done", done);
+        cli_json_int("total", total);
+        cli_json_num("elapsed_s", el);
+        cli_json_end_obj();
+    }
+    cli_json_end_arr();
+    reply_free(&rp);
+    return 0;
+}
+
 static int is_server_word(int argc, char **argv) {
     static const char *const words[] = {"user", "grant", "revoke", "project", "quota", "retention", "settings",
-                                        "token", "jobs", "batch", "datasets", "models", NULL};
+                                        "token", "jobs", "batch", "datasets", "models", "status", NULL};
     int i;
     if (argc >= 2 && !strcmp(argv[0], "show") && (!strcmp(argv[1], "server") || !strcmp(argv[1], "progress-status"))) return 1;
     for (i = 0; words[i]; i++)
@@ -949,7 +1419,7 @@ int cmd_server_run(cli_state *st, int argc, char **argv, int *handled) {
     *handled = is_server_word(argc, argv);
     if (!*handled) return 0;
     if (!strcmp(c, "show")) return !strcmp(argv[1], "server") ? show_server(st) : progress_status(st, argc - 1, argv + 1);
-    if (!strcmp(c, "user")) return c_user(st, argc, argv);
+    if (!strcmp(c, "user") || !strcmp(c, "users")) return c_user(st, argc, argv);
     if (!strcmp(c, "grant")) return c_grant(st, argc, argv, 0);
     if (!strcmp(c, "revoke")) return c_grant(st, argc, argv, 1);
     if (!strcmp(c, "project")) return c_project(st, argc, argv);
@@ -957,6 +1427,7 @@ int cmd_server_run(cli_state *st, int argc, char **argv, int *handled) {
     if (!strcmp(c, "token")) return c_token(st, argc, argv);
     if (!strcmp(c, "jobs")) return c_jobs(st, argc, argv);
     if (!strcmp(c, "batch")) return c_batch(st, argc, argv);
+    if (!strcmp(c, "status")) return c_status(st, argc, argv);
     if (!strcmp(c, "datasets")) return c_store(st, argc, argv, 0);
     return c_store(st, argc, argv, 1);
 }
@@ -966,8 +1437,8 @@ int cmd_server_local(cli_state *st, int argc, char **argv, int *handled) {
     *handled = is_server_word(argc, argv);
     if (!*handled) return 0;
     fprintf(stderr,
-            "error: `%s%s%s` is a command of a neuromz-server: this is local mode. Use --profile NAME (a profile with a "
-            "host), or --host HOST with --token or --user.\n",
+            "error: `%s%s%s` is a neuromz-server's command; this is local mode\nhint: --profile NAME (a profile with a "
+            "host), or --host HOST with --token or --user\n",
             argv[0], argc > 1 ? " " : "", argc > 1 ? argv[1] : "");
     return 1;
 }

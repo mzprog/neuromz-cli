@@ -226,29 +226,31 @@ most; `--full` lists all of them.
 
 ### Apply it with `step`
 
-`step` takes the same arguments, prints the same tables (headed
-`STEP for one sample`, and `WEIGHT UPDATE` without "preview") and
-applies the update:
+`step` takes the same arguments and applies the update: one forward
+pass in training mode, one backward pass, one update. It prints one line:
+the step, its time, and the loss before and after it on the same input
+(`--json` also has the update's size); `--verbose` prints the same tables
+as `trace` (headed `STEP for one sample`, and `WEIGHT UPDATE` without
+"preview"), `--out FILE.json` writes them as one object:
 
 ```
 $ neuromz -m xor.nmz step 1 0 --target 1 -o xor-step.nmz
-STEP for one sample: every value of the forward and backward pass
-…
-Weights updated (training step 101). Loss before the step: 0.0203498
+step 173 done in 0.00 s, loss 0.001067 -> 0.001042
 Saved to xor-step.nmz
 
 $ neuromz -m xor-step.nmz trace 1 0 --target 1
 …
 LOSS  (mse)
   L = ½ Σ_k (y_k − t_k)²       y = network output, t = target
-  (y_1 − t_1)² = (0.8209 − 1.0000)² = 0.0321
-  L = ½ · 0.0321 = 0.0160
+  (y_1 − t_1)² = (0.9543 − 1.0000)² = 0.0021
+  L = ½ · 0.0021 = 0.0010
 …
 ```
 
-After one step on this sample the output rose from 0.7983 to 0.8209 and
-the loss fell from 0.0203 to 0.0160. (Training step 101: the model had
-made 100 steps, one per epoch, since the 4 samples fit in one batch.)
+After one step on this sample the output rose from 0.9538 to 0.9543 and
+the loss fell from 0.00106708 to 0.00104239. (Step 173: the model had
+made 172 steps in training, one per epoch, since the 4 samples fit in one
+batch.)
 
 ## 2. A convolution
 
@@ -453,10 +455,8 @@ Trained for one epoch (with a short warm-up and a higher rate, so that one
 epoch teaches it something):
 
 ```
-$ neuromz new text embed:16 pos:learned:16 block:heads=2 ln vocab:tied --data names_en.txt --seed 1 -o tf.nmz
-…
-Transformer: context 16 characters, 1 block(s) x 2 heads of 8, 4469 parameters (the output shares the embedding)
-Created a network with 4469 parameters.
+$ neuromz new text 16 embed:16 16:heads=2 53:out --vocab names_en.txt --seed 1 -o tf.nmz
+text 16 -> embed 16 -> block 16 -> out 53   (4,469 parameters)
 Saved to tf.nmz
 
 $ neuromz -m tf.nmz train names_en.txt --epochs 1 --warmup 8 --lr 0.01 -o tf.nmz
@@ -642,40 +642,40 @@ WHAT EACH HEAD ATTENDS TO   measured over the whole text
   [What the heads learned](../README.md#what-the-heads-learned) shows
   previous-character heads in a model trained on a book).
 
-## 4. The trace as data: `--json`
+## 4. The trace as data: `--out FILE.json`
 
-`--json FILE` writes the raw trace events, one JSON object per line, in
-addition to the printed trace:
+`--out FILE.json` writes the whole trace as one JSON object and prints one
+line instead of the tables (`--verbose` prints them as well):
 
 ```
-$ neuromz -m xor.nmz trace 1 0 --target 1 --json xor-trace.jsonl
-…
-(14 trace events written to xor-trace.jsonl, one JSON object per line)
+$ neuromz -m xor.nmz trace 1 0 --target 1 --out xor-trace.json
+trace -> xor-trace.json (4.4 KB)
 ```
 
-These are the events the library emits while it computes (its trace
-system, library DESIGN §4); the printed tables are made from them. The
-14 events of the XOR trace: 4 forward (one per layer), 1 loss, 5
-backward (the loss and the 4 layers, top down) and 4 update events (W
-and b of both dense layers). The loss event:
+The object says what went in, then the events the library emitted while
+it computed (its trace system, described in the library's docs/DESIGN.md; the printed tables are
+made from them), grouped by phase:
 
 ```json
-{"step":101,"phase":"loss","layer":-1,"time_step":-1,"type":"loss","detail":"mse","scalars":{"L":0.0203498438},"items":{"y":{"shape":[1,1],"data":[0.798258364]},"t":{"shape":[1,1],"data":[1]}}}
+{"model": "xor.nmz", "input": [1, 0], "target": [1],
+ "forward": [{"type": "dense", "layer": 0, "items": {"x": ..., "W": ..., "b": ..., "z": ...}}, ...],
+ "loss": {"type": "loss", "detail": "mse", "scalars": {"L": 0.0203498438},
+          "items": {"y": {"shape": [1, 1], "data": [0.798258364]}, "t": {"shape": [1, 1], "data": [1]}}},
+ "backward": [...],
+ "update": [{"type": "dense", "layer": 0, "detail": "W", "scalars": {"lr": 0.5, "momentum": 0.899999976},
+             "items": {"value": ..., "grad": ..., "velocity_prev": ..., "delta": ...}}, ...]}
 ```
 
-and an update event:
-
-```json
-{"step":101,"phase":"update","layer":0,"time_step":-1,"type":"dense","detail":"W","scalars":{"lr":0.5,"momentum":0.899999976},"items":{"value":{"shape":[2,2],"data":[0.907292604,2.59739137,1.00918245,3.1911397]},"grad":{"shape":[2,2],"data":[0.0783386827,-0.0117002968,0,0]},"velocity_prev":{"shape":[2,2],"data":[0.0560060702,0.00844648108,-0.0215612799,0.0114304647]},"delta":{"shape":[2,2],"data":[0.01123612,0.0134519814,-0.0194051508,0.010287418]}}}
-```
+The XOR trace has 4 forward events (one per layer), 1 loss, 5 backward
+(the loss and the 4 layers, top down) and 4 update events (W and b of
+both dense layers). `loss` is one object when there is one loss event,
+else an array. An event has only the fields that apply:
 
 | field | meaning |
 |---|---|
-| `step` | the pass number; all events of one forward, backward and update pass share it |
-| `phase` | `forward`, `loss`, `backward` or `update` |
-| `layer` | the layer index; -1 for the loss (and for the input normalization and gradient clipping) |
-| `time_step` | the step of a sequence for a recurrent layer's per-step events, else -1 |
 | `type` | the layer type: `dense`, `activation`, `conv2d`, `attention`, `loss`, … |
+| `layer` | the layer index (not for the loss) |
+| `time_step` | the step of a sequence, for a recurrent layer's per-step events |
 | `detail` | the activation (`tanh`), the loss (`mse`, `softmax+cross_entropy`), the parameter of an update (`W`, `b`), the part of a block (`ln1`, `attn`, `ffn`) |
 | `scalars` | named numbers: `L` for the loss, `lr` and `momentum` (or Adam's `beta1`, `beta2`, `epsilon`, `t`) for an update, `stride` and `pad` for a convolution, `heads` and `head_dim` for attention |
 | `items` | named tensors, each with its `shape` and its `data` (row-major, full float precision) |
@@ -685,7 +685,7 @@ has `x`, `W`, `b`, `z`; an activation `z`, `a` (backward: `dL/da`,
 `f'(z)`, `dL/dz`); a conv2d forward `x`, `W`, `b`, `z`; an attention
 forward `x`, `W_qkv`, `q`, `k`, `v`, `scores`, `weights`, `context`,
 `W_o`, `y`; an SGD update `value`, `grad`, `velocity_prev`, `delta`. The
-full table is in the library's DESIGN §4.2. The first dimension of the data
+full table is in the library's docs/FORMATS.md. The first dimension of the data
 tensors (`x`, `z`, `a`, `y`, `t`, the gradients of those) is the batch (1
 for a trace); weights have their own shape. Unlike the printed tables, the JSON
 holds every value in full precision, ready for a plotting script.
@@ -701,8 +701,8 @@ holds every value in full precision, ready for a plotting script.
 | `--at F,Y,X` | the focused filter and output position of conv and pool layers (from 1) |
 | `--unit J` | the hidden unit of a recurrent layer shown in full arithmetic |
 | `--layer N`, `--head H`, `--pos P` | a Transformer's layer, head and query position (`--pos` from 0); `--layer` also picks the recurrent layer of a stacked model |
-| `--json FILE` | the raw events, one JSON line each |
-| `--ascii` (before the command) | ASCII instead of Greek letters and symbols (`delta_j = dL/da_j * f'(z_j)`) |
+| `--out FILE.json` | the whole trace as one JSON object (section 4), and one line here |
+| `--ascii` | ASCII instead of Greek letters and symbols (`delta_j = dL/da_j * f'(z_j)`) |
 
 * A trace is one sample. Training averages the gradients of a whole
   mini-batch, so a training step is not the step of one sample (except
@@ -715,8 +715,9 @@ holds every value in full precision, ready for a plotting script.
   [README's text section](../README.md#trace-a-sequence-recurrence-and-bptt-step-by-step)
   shows it.
 * A trace runs locally, or on a server in remote mode: the server computes
-  and sends the library's events, and the program prints the same views
-  (`step` runs locally only).
+  and sends the library's events, and the program prints the same views.
+  `step` too: on a server it changes the model's current version in
+  place (no new version per step) and keeps its optimizer state.
 * `gradcheck` (same arguments) compares every gradient of the backward
   pass with a numerical difference quotient: a way to check the math
   rather than read it.

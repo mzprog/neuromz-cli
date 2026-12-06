@@ -13,18 +13,18 @@
 
 /* ------------------------------------------------------------ config */
 
-/* client.conf's cpu_kernels (top level, or the chosen profile's), "" = not set (C30) */
+/* client.conf's cpu_kernels (top level, or the chosen profile's), "" = not set */
 static char g_conf_kernels[16];
 const char *cli_conf_cpu_kernels(void) { return g_conf_kernels; }
-/* client.conf's gpu_driver and cudnn_path, the same way (C34) */
+/* client.conf's gpu_driver and cudnn_path, the same way */
 static char g_conf_gpu_driver[16], g_conf_cudnn_path[1024];
 const char *cli_conf_gpu_driver(void) { return g_conf_gpu_driver; }
-/* client.conf's compress and compress_level (C36): top level, or the profile's */
+/* client.conf's compress and compress_level: top level, or the profile's */
 static char g_conf_compress[8], g_conf_compress_level[8];
 const char *cli_conf_compress(void) { return g_conf_compress; }
 const char *cli_conf_compress_level(void) { return g_conf_compress_level; }
 const char *cli_conf_cudnn_path(void) { return g_conf_cudnn_path; }
-/* client.conf's cuda_module (above every profile): where the CUDA module is (the library's decision 224) */
+/* client.conf's cuda_module (above every profile): where the CUDA module is when it is not next to the program */
 static char g_conf_cuda_module[1024];
 const char *cli_conf_cuda_module(void) { return g_conf_cuda_module; }
 
@@ -44,7 +44,7 @@ static char *trim(char *s) {
 /* read the profile `want` ("" = the default one) into r; 0 = ok, 1 = no
  * such profile / no file (local), -1 = an error (printed) */
 /* top_only: the keys above every profile only (cpu_kernels, gpu_driver, cudnn_path, compress, compress_level), as with
- * --host and no --profile (C24, C36) */
+ * --host and no --profile */
 static int read_profile(const char *want, cli_remote *r, int *is_local, int top_only) {
     char path[1024], line[1024], section[64] = "", def[64] = "", chosen[64];
     FILE *f;
@@ -52,13 +52,14 @@ static int read_profile(const char *want, cli_remote *r, int *is_local, int top_
     config_path(path, sizeof path);
     *is_local = 1;
     if (!(f = cli_fopen(path, "rb"))) {
+        if (want && !strcmp(want, "local")) return 1; /* `--profile local` needs no client.conf (2.1.0) */
         if (want && *want) {
             fprintf(stderr, "error: --profile %s: no client configuration at %s\n", want, path);
             return -1;
         }
         return 1;
     }
-    { /* tokens and passwords: a client.conf others can read gives them away (C41); said once per run */
+    { /* tokens and passwords: a client.conf others can read gives them away; said once per run */
         static int warned;
         unsigned m;
         if (!warned && cli_open_to_others(path, &m)) {
@@ -114,16 +115,16 @@ static int read_profile(const char *want, cli_remote *r, int *is_local, int top_
             }
             if (strcmp(section, chosen)) continue;
             found = 1;
-            if (!strcmp(k, "cpu_kernels")) { /* this profile's (C30): wins over the top-level one */
+            if (!strcmp(k, "cpu_kernels")) { /* this profile's: wins over the top-level one */
                 snprintf(g_conf_kernels, sizeof g_conf_kernels, "%s", v);
                 continue;
             }
-            if (!strcmp(k, "gpu_driver") || !strcmp(k, "cudnn_path")) { /* the same (C34) */
+            if (!strcmp(k, "gpu_driver") || !strcmp(k, "cudnn_path")) { /* the same */
                 if (k[0] == 'g') snprintf(g_conf_gpu_driver, sizeof g_conf_gpu_driver, "%s", v);
                 else snprintf(g_conf_cudnn_path, sizeof g_conf_cudnn_path, "%s", v);
                 continue;
             }
-            if (!strcmp(k, "compress") || !strcmp(k, "compress_level")) { /* the same (C36) */
+            if (!strcmp(k, "compress") || !strcmp(k, "compress_level")) { /* the same */
                 if (!strcmp(k, "compress")) snprintf(g_conf_compress, sizeof g_conf_compress, "%s", v);
                 else snprintf(g_conf_compress_level, sizeof g_conf_compress_level, "%s", v);
                 continue;
@@ -174,8 +175,8 @@ static int read_profile(const char *want, cli_remote *r, int *is_local, int top_
                 snprintf(r->project_from, sizeof r->project_from, "profile");
             } else if (!strcmp(k, "password")) {
                 fprintf(stderr,
-                        "error: %s:%d: a password is never kept in client.conf: use password_command = (a password "
-                        "manager), password_env = VARIABLE, or let the program ask (README, \"Passwords\")\n",
+                        "error: %s:%d: a password is never kept in client.conf\nhint: password_command = (a password "
+                        "manager), password_env = VARIABLE, or let the program ask\n",
                         path, line_no);
                 fclose(f);
                 return -1;
@@ -197,7 +198,7 @@ static int read_profile(const char *want, cli_remote *r, int *is_local, int top_
         }
     }
     fclose(f);
-    if (want && *want && !found) {
+    if (want && *want && !found && strcmp(want, "local")) { /* local: built in, a [local] of its own aside */
         fprintf(stderr, "error: --profile %s: no [%s] in %s\n", want, want, path);
         return -1;
     }
@@ -266,7 +267,7 @@ int remote_remember_project(cli_state *st, const char *project) {
         }
         fclose(f);
     }
-    if (!(f = cli_fopen_private(path, "wb"))) { /* client.state: the user's only (C41) */
+    if (!(f = cli_fopen_private(path, "wb"))) { /* client.state: the user's only */
         free(text);
         fprintf(stderr, "error: cannot write %s\n", path);
         return -1;
@@ -283,9 +284,9 @@ int cli_remote_setup(cli_state *st, const char *profile, const char *host, const
     int local = 1, rc;
     memset(r, 0, sizeof *r);
     r->port = NMZP_DEFAULT_PORT;
-    /* --host without --profile: only the command line's settings, not the default profile's (C24): its
+    /* --host without --profile: only the command line's settings, not the default profile's: its
      * token is for its own server, and errors then name no profile that was not used. The keys above every
-     * profile (the CPU kernels, the GPU driver, compression) still apply (C36). */
+     * profile (the CPU kernels, the GPU driver, compression) still apply. */
     if ((rc = read_profile(host && !profile ? NULL : profile, r, &local, host && !profile)) < 0) return 1;
     if (user) {
         if (!nmzp_name_valid(user)) {
@@ -349,8 +350,31 @@ void cli_remote_free(cli_state *st) {
     st->remote.info = NULL;
 }
 
+/* "server HOST:PORT (profile P)": the one provenance line of a run */
+const char *cli_remote_server(const cli_state *st) {
+    static char b[400];
+    if (st->remote.profile[0])
+        snprintf(b, sizeof b, "server %s:%d (%s)", st->remote.host, st->remote.port, st->remote.profile);
+    else
+        snprintf(b, sizeof b, "server %s:%d", st->remote.host, st->remote.port);
+    return b;
+}
+
+/* " (on server ..., EXTRA)" after a result with --verbose, "" without (the run's => line says it) */
+const char *cli_remote_on(const cli_state *st, const char *extra) {
+    static char b[1200];
+    if (!cli_verbose()) return "";
+    snprintf(b, sizeof b, " (on %s%s%s)", cli_remote_where(st), extra && *extra ? ", " : "", extra ? extra : "");
+    return b;
+}
+
+/* in messages: "server HOST:PORT"; with --verbose also the profile, the user and the project */
 const char *cli_remote_where(const cli_state *st) {
     static char b[1000];
+    if (!cli_verbose()) {
+        snprintf(b, sizeof b, "server %s:%d", st->remote.host, st->remote.port);
+        return b;
+    }
     const nmzp_client *c = (const nmzp_client *)st->remote.client;
     char who[160] = "", proj[120] = "";
     if (c && c->connected && c->user[0]) snprintf(who, sizeof who, ", user %s", c->user);
@@ -390,8 +414,8 @@ int password_for(cli_state *st) {
         if (!cli_read_password(prompt, r->password, sizeof r->password) && r->password[0]) return 0;
     }
     fprintf(stderr,
-            "error: no password for %s: set password_command or password_env in the profile, the variable %s, or run "
-            "on a terminal to be asked\n",
+            "error: no password for %s\nhint: password_command or password_env in the profile, the variable %s, or a "
+            "terminal to be asked on\n",
             r->user, var);
     return -1;
 }

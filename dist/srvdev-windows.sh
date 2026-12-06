@@ -1,5 +1,5 @@
 #!/bin/sh
-# srvdev-windows.sh SERVERDIR CLI OUTDIR (DESIGN C46; used by dist/test-package-windows.sh, and on Linux by
+# srvdev-windows.sh SERVERDIR CLI OUTDIR (used by dist/test-package-windows.sh, and on Linux by
 # tests/package_checks_test.sh): start the package's SERVERDIR/neuromz-server(.exe) on a random port (--port 0:
 # never 6769) with isolated state and an empty server.conf of its own, ask it `show device` through an isolated
 # client.conf in OUTDIR (127.0.0.1 and that port only), stop it. CLI may be the isolation guard's wrapper
@@ -30,12 +30,12 @@ NEUROMZ_CLIENT_CONFIG="$(w "$D/client.conf")"
 NMZ_TEST_PORTS="$port"
 export NEUROMZ_CLIENT_CONFIG NMZ_TEST_PORTS
 echo "test server on 127.0.0.1:$port"
-"$N" show device >"$D/device.out" 2>&1
+"$N" show device --full >"$D/device.out" 2>&1
 tr -d '\r' <"$D/device.out"
 kill $pid 2>/dev/null
 wait $pid 2>/dev/null
 grep -i "cuda\|gpu" "$D/server.log" | head -5
-if tr -d '\r' <"$D/device.out" | grep -q "^Device on server 127\.0\.0\.1:$port "; then
+if tr -d '\r' <"$D/device.out" | grep -q "^Device on server 127\.0\.0\.1:$port[: ]"; then
     echo "srvdev: the program reached the test server"
 else
     echo "srvdev: FAIL: the program did not reach the test server"; exit 1

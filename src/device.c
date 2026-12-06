@@ -1,8 +1,8 @@
 /* device.c — where the program's networks compute: --device auto|cpu|cuda,
  * `set --device`, `show device` and the device line of `new` and `train`.
  *
- * The library selects one backend for the whole process (its DESIGN,
- * decision 132). The program asks for the selected one only when a command
+ * The library selects one backend for the whole process (a device is a
+ * property of the process: one CUDA context). The program asks for the selected one only when a command
  * is about to compute, so `help`, `load` or `show params` never start a GPU,
  * and an "auto" that finds none falls back to the CPU and says why. */
 #include "cli.h"
@@ -23,7 +23,7 @@ int cli_device_set(cli_state *st, const char *name, int by_user) {
 int cli_device_apply(cli_state *st) {
     if (st->device_ready) return 0;
     if (nmz_backend_select(requested(st)) != NMZ_OK) {
-        fprintf(stderr, "error: --device %s: %s\n  (--device auto takes the GPU when there is a usable one, else the CPU)\n",
+        fprintf(stderr, "error: --device %s: %s\nhint: --device auto takes the GPU when there is a usable one, else the CPU\n",
                 requested(st), nmz_last_error());
         return 1;
     }
@@ -75,11 +75,23 @@ int cli_show_device(cli_state *st) {
     char value[16], why[320];
     const char *tag;
     if (cli_device_apply(st)) {
-        printf("Requested device %s: not usable (above); the commands that compute will fail until it is changed\n",
-               requested(st));
+        printf("Device: %s, not usable (above)\n", requested(st));
+        cli_json_str("device", requested(st));
+        cli_json_bool("ready", 0);
+        if (!cli_full()) return 0;
+    } else if (!cli_full()) { /* the device and whether it is ready; the rest with --full */
+        cli_device_describe(st, value, sizeof value, &tag, why, sizeof why);
+        printf("Device: %s, ready (%s%s)\n", value, st->device_set ? "" : "auto: ", why);
+        cli_json_str("device", value);
+        cli_json_bool("ready", 1);
+        cli_json_str("requested", requested(st));
+        return 0;
     } else {
         cli_device_describe(st, value, sizeof value, &tag, why, sizeof why);
         printf("Device: %s %s %s\n", value, tag, why);
+        cli_json_str("device", value);
+        cli_json_bool("ready", 1);
+        cli_json_str("requested", requested(st));
         memset(&di, 0, sizeof di);
         nmz_backend_info(&di);
         if (di.mem_total) {
@@ -91,7 +103,7 @@ int cli_show_device(cli_state *st) {
         printf("  requested: %s%s; how it was chosen: %s\n", requested(st), st->device_set ? "" : " (the default)",
                di.note);
     }
-    { /* which CPU code runs (C30; the library's decision 208) */
+    { /* which CPU code runs: the fast kernels or the reference */
         int fast = nmz_cpu_kernels_get() == NMZ_CPU_FAST, t = nmz_threads();
         printf("CPU kernels: %s (%s, %d thread%s)%s\n", fast ? "fast" : "reference",
                fast ? nmz_cpu_fast_isa() : "the reference loops, bit for bit", t, t == 1 ? "" : "s",
@@ -99,7 +111,7 @@ int cli_show_device(cli_state *st) {
         cli_json_str("cpu_kernels", fast ? "fast" : "reference");
         cli_json_str("cpu_isa", fast ? nmz_cpu_fast_isa() : "reference");
     }
-    { /* the GPU driver (C34; the library's decision 210), where there is a GPU */
+    { /* the GPU driver (native or cuDNN), where there is a GPU */
         nmz_device_info gi;
         memset(&gi, 0, sizeof gi);
         if (nmz_backend_query("cuda", &gi) == NMZ_OK) {
@@ -117,7 +129,8 @@ int cli_show_device(cli_state *st) {
     printf("Devices:\n");
     backend_line("cpu");
     backend_line("cuda");
-    printf("Change it with --device auto|cpu|cuda (for one command, or when starting the shell) or `set --device D`.\n"
-           "Model files are the same on every device: train on one, load on the other.\n");
+    if (cli_explain())
+        printf("Change it with --device auto|cpu|cuda (for one command, or when starting the shell) or `set --device D`.\n"
+               "Model files are the same on every device: train on one, load on the other.\n");
     return 0;
 }

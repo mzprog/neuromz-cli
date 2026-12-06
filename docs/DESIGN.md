@@ -1,756 +1,591 @@
 # neuromz-cli — design
 
-Why the `neuromz` program is built the way it is. Its decisions so far are
-numbered with the library's, in
-[neuromz/docs/DESIGN.md](https://github.com/mzprog/neuromz/blob/2.0.0-dev/docs/DESIGN.md):
-§8 describes the program, and among the decisions 111–126 cover its first
-public form and the split into repositories, 154–157 devices, 161–168 the
-remote mode (over the NeuroMZ protocol since 166, whose records call it
-"protocol 2"; it is protocol 1). The protocol's are in
-[neuromz-protocol/docs/DESIGN.md](https://github.com/mzprog/neuromz-protocol/blob/1.0.0-dev/docs/DESIGN.md),
-the server's in
-[neuromz-server/docs/DESIGN.md](https://github.com/mzprog/neuromz-server/blob/2.0.0-dev/docs/DESIGN.md).
-Decisions here are numbered C1, C2, …; C1–C4, C6 and C8 are shared by
-every NeuroMZ repository; C9–C11 are users, projects and the server's own
-commands.
+The principles of the `neuromz` program: how it behaves, and why. See also the library's
+[docs/DESIGN.md](https://github.com/mzprog/neuromz), the protocol's [PROTOCOL.md and
+docs/DESIGN.md](https://github.com/mzprog/neuromz-protocol), the server's
+[docs/DESIGN.md](https://github.com/mzprog/neuromz-server), and docs/JSON.md for the JSON output.
 
-## Versions, branches, pins and platforms
+Contents: Repositories, versions and builds · The command line · Output and JSON · Local and remote
+mode · client.conf and the program's files · Transfers · Devices · The shell · Data · Models ·
+Training output · Trace, step and the views · Importance · Text models and generation · Server
+commands · Packages · Testing
 
-The owner's decisions of 2026-11-28, in the same words in the DESIGN.md of
-every NeuroMZ repository (neuromz, neuromz-cli, neuromz-protocol,
-neuromz-server).
+## Repositories, versions and builds
 
-C1. **No releases and no version tags until the owner says the project is
-    ready.** NeuroMZ is in active development. The version tags and GitHub
-    releases published before 2026-11-28 (library 2.0.0 to 2.2.0, program
-    2.0.0 to 2.3.0, protocol 1.0.0 and 2.0.0, server 0.1.0 and 0.2.0) were
-    development snapshots and are withdrawn; where older decisions and
-    changelog entries name those numbers, they name the snapshots. The
-    NeuroMZ 1 code keeps its tags (`v1-legacy`, and `v1.0` in the library).
-    No tag and no release is made in any repository until the owner says the
-    project is ready.
+The first six rules are the same in every NeuroMZ repository.
 
-C2. **Versions move in lockstep by MAJOR; neuromz-protocol versions the
-    protocol.** neuromz, neuromz-cli and neuromz-server share the same MAJOR
-    version: their first release will be 2.0.0, and so will the first
-    release of every repository created later, even one that never had a
-    1.x. MINOR and PATCH are each repository's own: several repositories may
-    move together while others stay on older numbers. Any 2.x repository
-    works with any other 2.x repository: newer features are negotiated
-    through the capabilities of the protocol's handshake, and a missing
-    feature gives a clear error, never a crash. A breaking change, a new
-    protocol among them, means 3.0.0 for all three. neuromz-protocol is the
-    exception, because it versions the protocol itself: its first release
-    will be 1.0.0, for protocol 1, and its MAJOR is the protocol's number in
-    the handshake (1; the minor there stays 0), which changes only when the
-    bytes on the wire change incompatibly. The HTTP stage of early
-    development never counts as a protocol version. Until their first
-    release the version strings are `2.0.0-dev`, and `1.0.0-dev` for
-    neuromz-protocol: CMake's `project(VERSION)` holds numbers only, so it
-    says 2.0.0 (1.0.0), and the full string is carried in a variable next to
-    it and in a macro in the code. `neuromz --version` names the program,
-    the library and the protocol, each with its build since C32 (the git
-    short SHA, `-dirty` for a modified tree, and the build date):
-    `neuromz-cli 2.0.0-dev (build 76af9b8 2026-12-01; library 2.0.0-dev,
-    build 7f5ab9e 2026-12-01; protocol 1.0.0-dev, build 3293fdf
-    2026-12-01)`; `neuromz-server --version` the same way.
+- **No release or version tag until the project is declared ready.** Earlier tags (library
+  2.0.0–2.2.0, program 2.0.0–2.3.0, protocol 1.0.0 and 2.0.0, server 0.1.0 and 0.2.0) were
+  development snapshots, now withdrawn; the changelog's numbers name those snapshots. NeuroMZ 1
+  keeps `v1-legacy` (and the library's `v1.0`).
+- **Lockstep MAJOR:** neuromz, neuromz-cli and neuromz-server share it (2.0.0 first, also for later
+  repositories); MINOR and PATCH are each one's own. Any 2.x works with any 2.x through the
+  handshake's capabilities (a missing feature is a clear error, never a crash); a breaking change,
+  such as a new protocol, is 3.0.0 for all. neuromz-protocol's MAJOR is the handshake's protocol
+  number (1.0.0 first, minor 0), changed only by incompatible wire bytes; the early HTTP stage never
+  counts. Between releases the version is `X.Y.Z-dev` (here `2.1.0-dev`, protocol `1.0.0-dev`), in
+  `NMZ_CLI_VERSION_STRING` beside CMake's numeric `project(VERSION)` (checked to match), and
+  `NMZ_CLI_VERSION` in the code.
+- **Work happens on the `-dev` branch** (named after the next release, GitHub's default); `master`
+  moves only at a release (until then the program's and server's pin withdrawn tags and do not build
+  from a fresh clone). Nothing reaches GitHub (pushes, branches, tags, releases, settings) without
+  the maintainer's approval.
+- **Testing is local; `linux-check.sh` passes before any push.** Windows: MSVC plain, OpenMP, CUDA.
+  Linux: the library's `scripts/linux-check.sh` builds all four repositories side by side at the
+  commits to push (GCC and Clang, Release and ASan + UBSan, warnings as errors everywhere, since
+  dependencies are lenient only inside another project's build) and runs every suite, the program's
+  smoke test against the server just built. Dependents build on local checkouts, so pins move only
+  to commits that passed with them; a GPU test skipped without a GPU is no failure; the script uses
+  its own `NEUROMZ_CLIENT_CONFIG`. CI stays for the badge: work is done when local checks pass.
+- **Pins are full 40-digit commit SHAs** on the dependency's development branch, never tags or
+  branches, so builds reproduce: every FetchContent between repositories and every default CI ref
+  (the program's and protocol's CI build the server; the program's library pin is
+  `NMZ_LIBRARY_REF`). `-DNMZ_LOCAL_PATH`, `-DNMZP_LOCAL_PATH` and the CI inputs `protocol_ref`,
+  `server_ref` serve multi-repository work; one program CI job builds against the library's branch
+  head to show breakage early. A dependency change moves the dependents' pins in the same work,
+  tested against them; a CI- or docs-only change needs no pin (breaking the protocol CI → server →
+  protocol cycle).
+- **OS code stays in the portability layers; nothing needs Python.** Only the library's
+  `src/platform/platform.c` (file names, process lock, loading shared libraries), the program's
+  `src/platform.c` (terminal detection and width; on Windows UTF-8 output and `argv` by
+  `SetConsoleOutputCP(CP_UTF8)`, `CommandLineToArgvW`, and `_wfopen`; absolute paths,
+  `realpath`/`_wfullpath`; a monotonic clock, `clock_gettime`/`QueryPerformanceCounter`), the
+  protocol's `src/sock.c` (sockets, randomness, sleep, clocks), the server's `src/plat.c` and
+  `src/service.c`, and one helper per test suite differ by OS; elsewhere plain C11, whose only
+  conditionals are compiler attributes (`__attribute__((format))`), strict-C11 feature macros and
+  device backends behind the library's ops table. Python is only in local experiments, in their own
+  virtual environment.
+- **An installed library is checked for features, not versions:** `-DNMZ_USE_INSTALLED=ON` takes any
+  2.x (`find_package(neuromz 2.0)`); `src/cli.h` stops the build naming a missing
+  `NMZ_HAVE_BACKENDS`, `NMZ_HAVE_THREADS` or `NMZ_HAVE_MODEL_WORDS`.
+- **Build ids:** `neuromz --version` / `version` prints `neuromz 2.1.0-dev`; `version --full` adds
+  builds, `neuromz-cli 2.1.0-dev (build 76af9b8 2026-12-01; library 2.1.0-dev, build 7f5ab9e
+  2026-12-01; protocol 1.0.0-dev, build 3293fdf 2026-12-01)` (JSON `build`, `library`,
+  `library_build`, `protocol`, `protocol_build`): the git short SHA (`-dirty` if modified) and date,
+  stamped by `cmake/build_id.cmake` at every build, `unknown` outside the top of its own checkout.
+  `neuromz-server --version` works alike.
+- **Source layout:** a flat `src/`, split by command (`commands.c` shared helpers and small
+  commands, `cmd_*.c` larger ones, `options.c`, `edit.c`, `json.c`; remote mode in `remote.c`,
+  `remote_config.c`, `remote_data.c`, `remote_run.c`); private headers (`commands.h`,
+  `remote_internal.h`) hold only what a group's other files call.
+- **The `data`, `data-text` and `data-cifar10` targets run the library's download scripts,** so the
+  checksums exist in one copy.
 
-C3. **Development happens on the `-dev` branches; `master` waits for the
-    release; testing is local.** Every repository has a development branch
-    named after its next release, created from `master` on 2026-11-28:
-    `2.0.0-dev`, and `1.0.0-dev` for neuromz-protocol. It is the default
-    branch on GitHub, and all development continues there. `master` stays
-    where it was and is updated only at release time (until then the
-    program's and the server's `master` pin the withdrawn tags, so they no
-    longer build from a fresh clone). All testing is local: Windows with
-    MSVC (plain, OpenMP, CUDA), and GCC, Clang and the sanitizers on Linux
-    through `linux-check.sh`, which builds the four repositories side by
-    side. The CI files stay in the repositories for the public badge; a
-    change is done when the local checks pass, not when CI does. Nothing
-    reaches GitHub (pushes, branches, tags, releases, settings) without the
-    owner's approval.
+## The command line
 
-C4. **The repositories pin each other by full commit SHA.** Every
-    FetchContent declaration between the repositories (the program and the
-    server fetch the library and the protocol) and every ref that CI checks
-    out by default (the program's and the protocol's CI build the server)
-    names the full 40-digit SHA of a commit on the dependency's development
-    branch, never a tag or a branch, so a build is reproducible. The
-    local-path options (`-DNMZ_LOCAL_PATH`, `-DNMZP_LOCAL_PATH`) and the
-    manual CI inputs (`protocol_ref`, `server_ref`) stay, for working on
-    several repositories at once or trying another commit; one job of the
-    program's CI also builds against the library's `2.0.0-dev` as it is, to
-    show breakage before a pin moves. **When a dependency changes, the
-    pinned SHAs in the dependent repositories are updated in the same piece
-    of work**, and the dependents are built and tested against those commits
-    (through the local-path options while the commits are not on GitHub yet)
-    before the work is done. A pin is a commit on the development branch,
-    not necessarily the newest: a commit that changes only a dependency's CI
-    or documentation needs no new pins, which also ends the one cycle (the
-    protocol's CI builds the server, which pins the protocol).
+- **Two ways to run:** `neuromz` alone starts the interactive shell; `neuromz CMD ARGS...` runs one
+  command, scriptable and testable, with `-m FILE` loading a model before it and `-o FILE` saving it
+  after, so one-shot calls compose in shell scripts.
+- **Global options go anywhere** before `--`, as with git or docker: `options.c` lists them
+  (`--json`, `--jsonl`, `--verbose`, `--full`, `--explain`, `--profile`, `--project`, `--host`,
+  `--token`, `--user`, `-m`, `-o`, `--device`, `--cpu-kernels`, `--gpu-driver`, `--marker`,
+  `--echo`, `--quiet`, `--no-compress`, ...), except names a command owns with another meaning
+  (`quota`/`retention`/`settings` `--user`, `--project`; `token --user`; `grant`/`revoke --project`;
+  `train --quiet`; `set --device`).
+- **`--json` is global only**, so files are written with `--out FILE`, format by extension (`trace
+  --out t.json`, `show weights --out w.csv`, `pack --out`; `-o` saves a model).
+- **Three detail flags on every command**, shell lines too (`cli_take_flags`): `--verbose` adds
+  inputs, settings and where it ran; `--full` every row of a view; `--explain` the reasons where the
+  program teaches (new's choices, the views' legends).
+- **Help:** `help` is a grouped one-line-per-command list; `help COMMAND` or `COMMAND --help` the
+  details, for every command including the server's (`help jobs`, `batch`, `datasets`); `help exit`
+  is `help quit`.
+- **`--detach` and `--queue-batch B` belong to the program**, removed before the command sees them
+  (else `--detach` would reach the server as a training option; `--batch` is the mini-batch size);
+  locally an error, as a command runs to its end here.
+- **Samples and per-run options:** `--sample N` picks one sample for `predict`, `trace`, `step`,
+  `gradcheck` and `show sample`, counted from 1 (the protocol counts from 0; the program converts).
+  Options given to `train`, `--val-file` among them, apply to that run only and override the stored
+  settings.
 
-C6. **Platform code stays in the portability layers; nothing depends on
-    Python.** Code that differs between operating systems lives only in each
-    repository's portability layer: the library's `src/platform/platform.c` (file
-    names, the process-wide lock, loading shared libraries such as cuBLAS),
-    the program's `src/platform.c`, the protocol's `src/sock.c` (sockets,
-    randomness, sleeping, clocks) and the server's `src/plat.c` (with
-    `src/service.c` for the Windows service); the tests keep theirs in one
-    helper each. Everything else is plain C11 on top of these layers, with
-    no `#if` on the operating system: the only other conditionals are
-    compiler attributes (`__attribute__((format))`), the feature macros a
-    layer needs for strict C11, and device backends such as CUDA behind the
-    library's table of ops. A new platform need is added to the layer, not
-    to the code that uses it. No repository needs Python to build, test or
-    run: Python is used only in the local experiments, inside their own
-    virtual environment.
+## Output and JSON
 
-C8. **Before any push, `linux-check.sh` passes on Linux.** Nothing is
-    pushed to any NeuroMZ repository until `scripts/linux-check.sh` (in the
-    library's repository; it builds the four repositories side by side)
-    has passed on Linux at the commits to be pushed: GCC and Clang, each in
-    Release and with ASan + UBSan, warnings as errors in every repository
-    (the library and the protocol included, which are lenient only as
-    another project's dependency), and every suite — the protocol's unit
-    tests, vectors and fuzzer, the library's tests plain and with OpenMP,
-    the server's unit, integration and conformance tests, and the
-    program's smoke test with its remote section against the server just
-    built. The server and the program are built on the local checkouts,
-    so a pin only ever moves to commits that passed with their dependents.
-    A GPU test that skips without a GPU is not a failure; the Windows
-    checks (MSVC plain, OpenMP and CUDA) are still run as the decision on
-    local testing says. The script never reads the user's `client.conf`,
-    so no check can reach a real server.
+- **Short by default:** `new` prints layers and parameter count in two lines; training one progress
+  line redrawn in place on a terminal (`\r` and spaces, never wider than it, erased exactly as its
+  drawn width is remembered, Windows console too), nothing elsewhere, then a one-line summary
+  (`--verbose`: header, epoch lines, long summary); a file result prints `trace -> t.json (4.4 KB)`.
+- **Errors carry their remedy:** an `error:` line, then `hint:`; "no such file" gives the absolute
+  path; a misused command names the right one (`test 1 1`: test takes a data file, one sample is
+  `predict 1 1`).
+- **One provenance line,** `=> server HOST:PORT (profile)`, at the first connection (the shell at
+  start), never with `--json` or `neuromz --quiet` (`train --quiet` keeps its meaning); the rest is
+  `--verbose`. Messages name the server by host and port, a job error the job and how to query it; a
+  lost connection is reported as lost (the heartbeat), not as slowness.
+- **Numbers:** 6 significant digits on screen, 9 in files (a float32 reads back the same), each
+  printed by one function for local and remote, like `predict`'s `output:` line
+  (`cli_print_outputs`).
+- **`--json` is one object per run,** `{"ok", "server", "model", "steps", "error"}` at the end, each
+  command (a piped shell's lines too) a step with its own fields (stable names, full precision; the
+  server's lists as its objects), never printed text; warnings are `notes`, an error is `{message,
+  hint}`. Scripts never parse text for failures, and remote fills the fields local does. `--jsonl`
+  streams one step per line. Commands run unchanged with stdout and stderr captured (temporary
+  files, `dup`/`_dup` in the portability layer).
+- **`NEUROMZ_TIMING=1`** prints a stderr line per step (time since `main` and since the last step):
+  configuration, connection (opened at once to time it apart), each request's round trip, hash-cache
+  hits, reading and hashing, transfers, job events, local parsing and training. As an environment
+  variable it reaches every command and script and leaves stdout alone. With `--json` the lines
+  bypass the capture (`cli_stderr_line`) and fill `"timings": [{"at", "step", "what"}]`; with
+  `--jsonl` stderr only. The server's own split is its `message=timing` log line. A one-shot `-m
+  NAME CMD` reuses the model's description, saving a round trip.
 
-For the program itself:
+## Local and remote mode
 
-C5. **With an installed library, the program checks features, not
-    versions.** `-DNMZ_USE_INSTALLED=ON` accepts any 2.x library
-    (`find_package(neuromz 2.0)`), as C2 says any 2.x works with any 2.x;
-    `src/cli.h` stops the build with a message naming what is missing when
-    the library lacks a feature the program uses (`NMZ_HAVE_BACKENDS`,
-    `NMZ_HAVE_THREADS`, `NMZ_HAVE_MODEL_WORDS`), instead of compile errors
-    deep in the code. Against a server, the remote mode passes on the
-    server's errors as they come (`unknown_operation`, `invalid_argument`,
-    …): a feature the server lacks is a clear error, never a crash.
+- **Remote mode** keeps the current model on a neuromz-server, by name: `new` builds it there
+  (explained with the library's lines), `load FILE` uploads, `load NAME` picks a server model, `save
+  FILE` downloads (`-m`/`-o` likewise). `train`, `test`, `predict`, `generate` and `trace` compute
+  there; views print the model's structure, and traces the server's events, with the program's own
+  printers, so remote output reads like local. The shell's prompt names the server and the model.
+  Without client.conf, or with a local profile, the program is exactly the local one (same output,
+  byte-identical model files).
+- **Same commands, same words:** remote prints what local prints, through the same function where
+  possible; server errors pass through (`unknown_operation`, `invalid_argument`, ...).
+- **Capabilities first,** so an older server fails clearly instead of ignoring an argument; the
+  error or note names its build (asked once, `server.capabilities`) and everything it lacks.
+- **A remote `train` is a job with the program's own option arguments,** parsed by the server with
+  the library's parser, so an option means the same and a bad one gets the same message; its epoch
+  events print as local epoch lines. With `save = client` the result is a new client model
+  (`NAME.jID`) that becomes the current one.
+- **One connection per run** carries MessagePack requests, files in DATA frames with their SHA-256
+  and job subscriptions; the shell reconnects when the server closed it as idle. The token is proved
+  in the handshake, never sent; the server's proof is checked, and a program holding a token refuses
+  a server offering no authentication, which could be anyone on the path. Connections are plain: TLS
+  is a reverse proxy's job.
+- **`-m FILE` uploads only a changed file:** hashed (see the hash cache), checked with
+  `models.describe`, uploaded only when `upload_sha256` differs, else each command adds a version.
+- **`chat` and `import` are local only,** refused remotely before any upload with the command to
+  run, built from the user's arguments (`neuromz --profile local -m FILE ...`; `save FILE` first
+  only when the model is not local). A server keeps no conversation cache, so remote chat would
+  re-encode the history every turn; the protocol has no import (import, then `load FILE`).
+- **`--profile local`** needs no `[local]` profile, so a hint can always name it.
+- **Server messages name the user's files**, not the datasets they became.
 
-C7. **`chat` is generation in a dialogue format, nothing more.** A chat
-    model here is a text model with a BPE tokenizer fine-tuned on
-    dialogues written as `User: …` / `Assistant: …` lines, conversations
-    separated by `<|endoftext|>` (the experiments' OASST1 format). `chat`
-    writes the history in that format, ends the prompt with `Assistant:`,
-    and generates with the library's stop text `"\nUser:"` and
-    `stop_at_end`, so an answer ends where the model starts the next turn
-    or the conversation. The history is cut from the oldest turn, whole
-    turns only, so that the prompt plus room for the answer
-    (min(--length, a third of the context)) fits the context window: the
-    model never sees half a turn. There is no system prompt and no special
-    chat tokens, because a model fine-tuned here has none; a model trained
-    on another format can still be used with `generate --stop`. `chat` and
-    `import-gpt2` are local only. (Updated 2026-12-01: generation streams
-    from a server since P78/C37, and a remote `generate` uses it, but a
-    remote `chat` is not written: a server keeps no conversation cache, so
-    every turn would encode the whole history again, while the local shell
-    keeps GPT-2's attention cache between turns. `import-gpt2` reads a
-    checkpoint directory here and the protocol has no import operation:
-    import here, then `load FILE` uploads the model.)
+## client.conf and the program's files
 
-For users, projects and the server's own commands (2026-11-29; server
-decisions S28–S35, protocol decisions P48–P54):
+- **Profiles** live in `client.conf` (Linux `~/.config/neuromz/`, Windows `%APPDATA%\NeuroMZ\`, or
+  `NEUROMZ_CLIENT_CONFIG`): `mode = local|remote`, `host` (`HOST[:PORT]`; a URL is refused, as the
+  server speaks no HTTP), `port`, `token`, `user`, `password_env`, `password_command`, `project`,
+  `save = server|client`; a top-level `default = NAME` picks one without `--profile`; `--host` and
+  `--token` override.
+- **`--host H` without `--profile`** uses only the command line and client.conf's top-level keys
+  (the program's preferences `cpu_kernels`, `gpu_driver`, `cudnn_path`, `cuda_module`, `compress`,
+  `compress_level`), never a profile, whose token would go to another server. All but `cuda_module`
+  may also sit in a profile; a command-line flag wins.
+- **No password is written down.** With `user = NAME` it comes from `password_command` (its first
+  output line, e.g. `pass show neuromz/alice`), else the variable `password_env` names (default
+  `NEUROMZ_PASSWORD`), else a prompt without echo; a `password =` key is refused with the reason. A
+  manager is best; a variable avoids files but is readable by the same user and in shell history if
+  typed inline (fine for CI); a prompt needs a person. It stays in memory for reconnects; PBKDF2
+  runs once per session.
+- **client.conf is the user's:** never written, with a warning once per run when others can read it
+  (POSIX group/other bits): `warning: PATH can be read by other users of this computer (mode 0644);
+  it may hold tokens or passwords: chmod 600 PATH`.
+- **The program's own files are private:** `client.state`, `client.hashes` (each file's SHA-256 with
+  size and modification time, so a known file is not read again) and a downloaded model's temporary
+  copy go through `cli_fopen_private`: 0600 on POSIX even over a wider old file (the atomic replace
+  keeps the new mode), the user's `%APPDATA%` and `%TEMP%` on Windows.
+- **The project:** `--project`, else `NEUROMZ_PROJECT`, else `project use` (per profile in
+  `client.state`; `project use -` forgets), else the profile's `project =`, else the server's
+  default. Every model, dataset and job request carries it, so one-shot and shell act alike.
+- **New passwords** (`user create`, `user passwd`) are asked twice or read from one stdin line
+  (`--password-stdin`); only their verifier is sent. The program draws API tokens and sends only
+  their hash (`token create`).
 
-C9. **A password is never written down by the program.** A profile says
-    `user = NAME`; the password comes, in that order, from
-    `password_command` (the first line a command prints: a password
-    manager such as `pass show neuromz/alice` or `secret-tool lookup ...`),
-    the variable `password_env` names (`NEUROMZ_PASSWORD` by default), or a
-    prompt without echo on the terminal. A `password =` key is refused with
-    the reason. The trade-offs, as the guide states them: the command keeps
-    it in the manager (best); the variable keeps it out of files but in the
-    process's environment, readable by the same user and in shell history
-    if typed inline (fine for CI secrets); the prompt is safe but needs a
-    person. The password stays in the program's memory for the session (to
-    reconnect) and PBKDF2 runs once per session, not per request. New
-    passwords (`user create`, `user passwd`) are asked twice, or read from
-    one line of standard input with `--password-stdin`; the program sends
-    their verifier, never them, and draws API tokens itself, sending only
-    their hash (`token create`).
+## Transfers
 
-C10. **The project is chosen, in order: `--project`, `NEUROMZ_PROJECT`,
-    `project use`, the profile's `project =`, the server's default for the
-    user.** `project use NAME` remembers the project per profile in
-    `client.state` beside `client.conf` (the configuration file is the
-    user's, and stays untouched); `project use -` forgets it. Each request
-    on models, datasets and jobs carries the project, so a one-shot command
-    and the shell act alike.
+- **Uploads resume** (`upload-resume`): the program asks the server's byte count
+  (`datasets.upload_offset`) and sends the rest; after a drop (noticed within 10 s) it retries after
+  2, 5 and 10 s and says the same command resumes later. Older servers get whole uploads.
+- **Dataset uploads are zstd** (`upload-zstd`): one frame, level `compress_level` (default 9,
+  1..19), window 128 MiB, compressed while sent, with the file's SHA-256 for the server to verify; a
+  resume compresses from the file offset. `--no-compress` or `compress = no` sends plain, as does a
+  fallback (with a note) when the server's window limit refuses. The line gives the wire size ("N
+  KiB sent zstd-compressed, P%"); JSON `upload_bytes`, `upload_wire_bytes` (per file with `ok` in
+  `datasets upload`; absent when not sent). Models go plain: float32 compresses poorly.
+- **Nothing is uploaded twice:** a data file a command needs (CSV, text, MNIST's IDX pair) becomes a
+  dataset named from its file name and SHA-256 (`xor.csv` → `xor-csv-` and ten hex digits), skipped
+  when present; failing that, a dataset with the same SHA-256 (from `datasets.list`), format and
+  labels is reused (`--verbose` says so).
+- **Downloads resume:** a broken `save` asks for the rest up to three times, seconds apart, then
+  checks SHA-256 and version against the first answer; a model changed meanwhile is refused.
+- **A server's model is described, not downloaded** (`model-structure`), since a whole GPT-2 small
+  (476 MiB) took minutes to print a table: `fetch` asks `models.download` with `"parameters": false`
+  (layers, shapes, vocabulary, tokenizer, classes, settings), and each view fetches what it prints
+  (`show weights` 12 columns per row, all with `--full` or `--out`; `show filters` the convolution
+  layers; `show sample` predicts remotely, `remote_predict_one`). `show gates` and `show attention`
+  need every weight and are refused with the way (`save`, then `--profile local`). Only `save`
+  downloads; an older server gets whole downloads, with a note.
+- **`predict --rows FILE|-`** reads a sample per line; remote `models.predict` requests are sized by
+  `max_frame` and `max_frame_out`, with local output.
 
-C11. **The server's own commands, each naming the server, the user and the
-    project.** `show server` (the limits, the authentication, the
-    settings in force and the capabilities: the field report's invisible
-    limits), `show progress-status` (one line per batch and job: id,
-    state, done/total), `jobs list|show|cancel|retry` (read page after page
-    through the protocol's paging), `datasets list|delete`, `models
-    list|delete`, `new --overwrite`, and for users mode `user`, `grant`,
-    `revoke`, `project`, `token`, and `quota`, `retention`, `settings`. In
-    local mode they say that they need a server. Every message names
-    where it acted — `server HOST:PORT (profile P), user U, project X` —
-    as every remote message has named the server since 161; an error about
-    a job names the job and how to ask about it, and a lost connection is
-    reported as lost (the protocol's heartbeat), not as a slow server.
+## Devices
 
-C12. **Data comes through tables when it can say more than the old split.**
-    `--inputs`, `--targets`, `--window` and `.nmzd` files go through the
-    library's tables (columns by name, windows cut from a series); every
-    other call reads CSV as before, so local results are byte for byte
-    what they were. `pack` writes `.nmzd` (`--out`: the program's `-o`
-    saves a model). Several files, globs (the portability layer's
-    `cli_glob`: POSIX `glob`, Windows `FindFirstFileW`, sorted bytewise on
-    both) and `@LIST` files make one `train` run.
+- **CPU kernels:** training and prediction use the library's fast path (`--cpu-kernels
+  fast|reference`, `cpu_kernels =`); `trace`, `step`, `gradcheck`, `compare` always use the
+  reference, whose arithmetic they show. OpenMP is on when available (`NMZ_OPENMP`);
+  `OMP_NUM_THREADS` sets threads (physical cores are usually fastest).
+- **GPU driver:** `--gpu-driver native|cudnn` or `gpu_driver =`, with `cudnn_path = DIR`;
+  process-wide locally (`nmz_gpu_driver_set`), sent as `gpu_driver` with every computing request and
+  job to a server with `gpu-driver`, else a note once naming its build.
+- **The GPU when usable, else the CPU:** the program links no CUDA and uses the GPU through the CUDA
+  module (beside the program, or at `cuda_module`). Without a usable GPU the note is `auto: no
+  usable GPU, using the CPU`; an old driver or GPU falls back with the remedy (driver older than
+  CUDA 13: update; GPU below compute 7.5: CPU).
+- **`--device auto` is the program's default** (the library's is the CPU), as a program chooses for
+  its user; a plain build has no CUDA, so auto is the CPU, and `-DNMZ_CUDA=ON` asks for the GPU.
+  Auto never switches by network size, a threshold being harder to predict than a note: a GPU run
+  under 5000 weights notes that the CPU is usually faster, and a GPU run reports the memory used.
+- **The choice is always shown,** tagged `[auto]` with its reason or `[yours]` (`device cuda [auto]
+  <GPU>, 6144 MiB: a usable GPU was found (--device cpu for the CPU)`), among new's choices and in
+  train's header; a fallback prints the library's reason; an unusable explicit `--device cuda` is an
+  error with the reason, never a silent fallback.
+- **The device is the session's,** not the model's (files record none): `set --device D` changes it
+  without a network and checks it at once, keeping the old one if unusable; `new --device D` sets
+  it; `train --device D` or a one-shot `--device D` (not after `set`) applies to one command. A GPU
+  is initialised only by commands that compute (`new`, `train`, `test`, `predict`, `trace`, `step`,
+  `gradcheck`, `generate`, `compare`, views running the network), never by `help`, `load`, `save`,
+  `show params`.
+- **`show device`:** the device and whether it is ready; `--full` adds backends, GPU memory and
+  state, CPU kernels (instruction set, threads), driver and cuDNN (version, or where sought), what
+  the CUDA module lacks (the folder searched), and the server's kernels, driver, cuDNN and
+  cuDNN-computed convolutions. JSON `gpu_driver`, `cudnn`, `server_gpu_driver`, `server_cudnn`.
 
-C13. **`--json`: one object per command, every command.** The command runs
-    as always with its standard output and error captured (temporary
-    files, `dup`/`_dup` in the portability layer); then one line of JSON
-    holds `command`, `ok`, the command's own fields (train, test, predict,
-    importance, pack, release: stable names, full precision), its
-    `output` lines, its `messages` and `error`. Commands without fields
-    still answer in JSON, so a script never parses text to learn that one
-    failed; remote commands fill the same fields as local ones.
+## The shell
 
-C14. **The normalisation is fitted where you say, and you are told where.**
-    `--normalize-from FILE` fits it before the run; `--normalize-groups`
-    chooses per value or per channel; a run that fitted it on fewer than
-    1,000 rows says so (the field report's first shard was one symbol's
-    few dozen rows).
+- **A piped shell prints results only** (no prompt, no echo of lines, which would double what a
+  script reads; `--echo` restores it). `--marker TEXT` prints TEXT after each command, so a driving
+  program knows where a streamed reply ends.
+- **A shell line is a command, not a command line:** command-line options are refused with the
+  shell's way (`load FILE` for `-m`); a leading `~/` is HOME (USERPROFILE).
+- **Colour** (ANSI prompt) only on a terminal with `NO_COLOR` unset and `TERM` not `dumb`; on
+  Windows only if `cli_console_init` enabled `ENABLE_VIRTUAL_TERMINAL_PROCESSING`.
+- **Its own line editor** (`edit.c`; readline or linenoise would be a dependency): Tab completes
+  file names (folders get a slash, files a space outside quotes; several: the common start, a second
+  Tab lists them); Left/Right/Home/End, Ctrl-A/E/B/F, Backspace over UTF-8, Delete, Ctrl-U/K,
+  Up/Down over the session's last 200 lines, Ctrl-D on an empty line ends. POSIX uses raw mode
+  (termios) per line, keeping ISIG for Ctrl-C; Windows reads key events (`ReadConsoleInputW`),
+  converting UTF-16 to UTF-8. Non-terminals read plain lines, so scripts are unaffected.
 
-C15. **Every row, in full precision, locally and as a server job.**
-    `predict --data FILE [--out FILE]` and `test --out FILE` write a line
-    per row with 9 significant digits (a float32 reads back the same); a
-    header names the columns. Remotely they are `jobs.predict` and the
-    rows are downloaded with `jobs.output`: the same numbers as local (the
-    smoke test compares them byte for byte). Interactive output keeps 6
-    digits, formatted by one function in both modes.
+## Data
 
-C16. **Importance is permutation importance, with intervals.** Weight norms
-    alone mislead when inputs are not on one scale (the program says so);
-    shuffling a group's columns measures what the model uses. The ranked
-    table marks groups whose interval reaches 0 as "no measurable effect"
-    (C31: and the other verdicts, each with a reason that holds).
-    Remotely it is `jobs.importance`.
+- **Tables when they say more:** `--inputs`, `--targets`, `--window` and `.nmzd` use the library's
+  tables (columns by name, windows from a series); other calls read CSV directly, same results.
+  Several files, globs (`cli_glob`: POSIX `glob`, Windows `FindFirstFileW`, sorted bytewise) and
+  `@LIST` files make one `train` run; a dataset may also be `mnist`, `mnist:train` or `mnist:test`.
+  An empty or `nan` cell is missing.
+- **Normalisation is fitted where you say** (`--normalize-from FILE`; `--normalize-groups` per value
+  or channel); a fit on fewer than 1,000 rows is reported, as a first shard may be tiny.
+- **Windows:** `--window-scale minmax:LO,HI`, `--scale-only COLS`, `--scale-targets M,M,...` (mode
+  per target), `--window-rows COL` (remotely `data-windows-2`), each window cut lazily from one copy
+  of the series. `--val-window-rows COL` names the `--val-file`'s window-end column (default
+  `--window-rows`'s), so one file holds both splits; it needs `--val-file` and `--window` (remotely
+  `window.val_rows`, `val-window-rows`).
+- **Several validation files:** `--val-file` repeats up to 16 times; the files, read alike, are
+  joined (remotely separate datasets in the job's `validations`, joined by the server; needs
+  `train-validations`).
+- **A curriculum in one call:** `--shuffle-files-from N` keeps the listed file order before epoch N,
+  then shuffles (`train-curriculum`); the run's line names the ordered epochs.
+- **`pack`** writes `.nmzd`; `--f64-columns SPEC|auto|digits` stores columns as float64 (version 2,
+  else 1) so prices stay exact: SPEC as for `--inputs`; `auto` every column float32 cannot hold
+  exactly, keeping the CSV's numbers; `digits` (looser opt-in) columns written with over 7
+  significant digits. The output names them (JSON `f64_columns`, `version`; `--verbose` why).
+  Windows scale from the exact values (remotely `nmzd-f64`; a version-2 upload to a server without
+  it stops before sending, naming the build and `need_cap`).
+- **A text model reads a CSV as rows** (`train`, `test`): columns `input` and `output` (`--inputs
+  NAME --targets NAME`), each row a sequence from position 0, only the output counted, cut to the
+  context, uploaded as a csv dataset; plain text is a sequence per line. Validation rows are random,
+  so `train` reports both counts.
+- **Every row, full precision:** `predict --data FILE [--out FILE]` and `test --out FILE` write a
+  line per row (9 digits) under a header of column names, `--out P.nmzd` float32 (remotely
+  `jobs.predict`, `jobs.output`). `predict --data --inputs ...` without `--targets` reads inputs
+  only; `test` needs targets. `show sample N --data FILE.nmzd` needs no model (the CSV's last-column
+  rule).
 
-C17. **Remote calls on known files cost nothing on the client either.** A
-    file's SHA-256 is kept with its size and modification time in
-    `client.hashes` beside `client.state`: a 60 MB file is not read again
-    (0.34 s). Every new kind of request first checks the server's
-    capability, so an older server fails with a clear message instead of
-    ignoring an argument; server messages name the user's own files, not
-    the dataset names they became.
+## Models
 
-C18. **A piped shell prints results only.** The guide always said the
-    prompt is shown only on a terminal; the echo of every script line
-    (`> predict -.886 ...`, 2,000 numbers) doubled what a script read
-    back. `--echo` brings it back for sessions that read like a log.
+- **A text model is written layer by layer:** `new text 320 embed:64 64 64 96:out` prints `text 320
+  -> embed 64 -> block 64 -> block 64 -> out 96   (126,816 parameters)` (`nmz_net_text_line`, or the
+  server's `line`). The older grammar (`embed:64 pos:learned:1024 block:heads=4 ln vocab:tied`,
+  `vocab:tied[:nobias]`) is refused with the new form. `--vocab ascii` (default, no file) or
+  `--vocab FILE` (its characters; remotely a dataset name, uploaded first); no `--data`; `--length`,
+  `--temperature`, `--end` store how it generates.
+- **`--loss bce` after a sigmoid is refused** (`new ... 1:sigmoid --loss bce`), hinting a linear
+  output. `new --overwrite` replaces a server model.
+- **`new --explain` gives every defaulted choice with the library's one-line reason** (quick and
+  advanced use are one command): the LSTM forget-gate bias as the resulting σ(F), a flatten inserted
+  before a dense layer after conv/pool, every part of `res(...)` and the inits used inside it, each
+  forecasting head on a line (outputs, weight, formula, target columns the data needs), a text
+  model's seed (`[random]` when none was given), and the device.
+- **User presets:** `preset save NAME ARGS...` writes `new`'s arguments, one per line, to
+  `presets/NAME.preset` beside client.conf (so tests stay isolated); `preset list|show|delete`. `new
+  --preset NAME [more]` prefers the user's preset to a built-in one and appends the rest.
+- **`import FILE|DIR` names no architecture:** the library detects the format (safetensors, GGUF,
+  PyTorch `.bin`, ONNX) and reads the architecture from the files. The help lists formats and GGUF
+  types, refuses Keras and other quantised types with the reason, and notes a `.bin` runs no code. A
+  quantised GGUF always prints "Weights dequantised to float32 from Q8_0, Q6_K, Q5_0, Q4_K." (JSON
+  `dequantised`, `format`). `--verbose` shows the structure from the tensors (never a model's name)
+  and the digit rule's source. GPT-2's files import byte-identical to earlier versions.
+- **The digit rule** shows on `show`'s line when not the default ("digits one by one"); `new text
+  --bpe N` keeps the default until a model needs another.
 
-C19. **Where a call's time goes is measured, not guessed.** The changelog
-    gave 0.10–0.15 s for a call on a known dataset; a Windows client
-    measured 0.46–0.52 s, and nothing could split the difference.
-    `NEUROMZ_TIMING=1` prints one line per step on stderr (the time since
-    `main` and since the step before): the configuration, the connection
-    (made at once to time it apart), every request's round trip by its
-    operation, the hash cache's hit or miss, reading and hashing a file,
-    uploads and downloads, the job's events, and locally the reading,
-    parsing and training. An environment variable rather than an option:
-    it reaches every command and script unchanged, and stdout (and
-    `--json`'s object) stay as they are. Measuring it found a needless
-    round trip: `-m NAME CMD` described the model for `-m` and again for
-    the command; the first answer is kept for the command (one use, only
-    in a one-shot call, only for the same model name). The figures are in
-    the changelog; the server's own split is its `message=timing` line
-    (S40).
+## Training output
 
-### The remaining gaps of a study (2026-11-29, evening)
+- **One summary head** (`cli_print_train_head`): "Early stop" only when patience ended the run
+  before `--epochs` (`early_stopped`; for an older server, an early end); "Finished N epoch(s) (the
+  epoch limit): kept the weights of epoch B" when an earlier epoch was kept, the verbose final line
+  "... on the training set" then adding "(re-evaluated with the kept weights)".
+- **The verbose header** shows only the active optimizer's settings and notes that epoch lines
+  re-evaluate the whole set after the epoch's updates while the live bar shows the last batch's
+  loss; each epoch line labels its accuracy `train` or `val`, so the two are not confused.
+- **bce:** accuracy is right decisions over every output, in history and summary, then per output
+  (`accuracy per output (p >= 0.5): 1 76.0% 2 82.2% 3 81.2%`, JSON `output_accuracy`) and the last
+  epoch's validation AUC (`AUC per output (validation): 1 0.93 2 0.71`, JSON `output_auc`, `val_auc`
+  per history entry), locally and from job events.
+- **Collapse warnings:** `train` checks after epoch 1 and every tenth of the run on one batch of the
+  first rows: dead relu units (at least 2, and half), the same output for every sample (from epoch
+  2), a pre-activation above 1000. Each is one stderr line per run with the remedy; a server job's
+  warnings print once in the same words (`cli_warn_collapse`), and `jobs show --json` has
+  `warnings`.
+- `--checkpoint-every N` and `--as LABEL` are server options, refused locally with `save FILE`.
 
-C20. **Jobs without waiting, batches from the program.** `--detach` on the
-    commands that run as jobs (train, test, predict --data, show
-    importance) submits the job, prints its id (`--json`: `"job"`,
-    `"detached": true`) and returns; `--queue-batch B` puts it into batch B.
-    Both are the program's options, taken out of the arguments before a
-    command sees them: `--detach` used to reach the server as an unknown
-    training option, and `--batch` is the mini-batch size (hence the
-    longer name). Locally they are an error that says why (a command runs
-    to its end here). `jobs wait ID...` follows each job on one connection
-    and prints its outcome as the command that made it would (the training
-    summary, a predict job's row count, an importance ranking); the exit
-    status is 0 only when all succeeded. `jobs output ID [--out FILE]`
-    fetches a predict job's rows; `jobs delete ID...` and `batch delete B`
-    forget finished ones (the server's S42); `batch create|list|show|
-    cancel`. `help jobs` and `help batch` describe the server's commands,
-    which had no help.
+## Trace, step and the views
 
-C21. **Lists say what they count, in units that cannot be confused.** `jobs
-    list --state S` printed "102 in all": the server's count was of the
-    filtered jobs, but the header did not say so; it says "N with state S
-    in batch B" now. Each job's progress names its unit — mini-batches,
-    rows or passes (the server's P64) — and a batch's line says
-    "mini-batches", so "batch" means the queue's batch only. A preparing
-    job shows its setup time so far.
+- **`trace` runs in evaluation mode and changes nothing; `step` is a real training step** (dropout,
+  clipping, the update), for every model type.
+- **Tables print formulas with the numbers** (`z_j = Σ_i x_i·W_ij + b_j`) and write Δ (an update)
+  apart from δ (a backpropagated error); a weight update is a line per matrix (count, mean |Δ|, max
+  |Δ| and where) and the 8 largest |Δ| (`--full`: every weight, in index order).
+- **Feature maps** show one output position per spatial layer, by default where channel 1's output
+  is largest (a centred default showed blank background), the same in the backward pass; `--at
+  F,Y,X` (1-based) overrides. The RNN trace shows one hidden unit in full arithmetic (by default the
+  one that changes most) and a heatmap of all.
+- **`step` is one line**, being repeated often: `step 173 done in 0.00 s, loss 0.001067 ->
+  0.001042`, the second loss from an evaluation-mode pass on the same input; the update's L2 norm
+  and largest change are JSON `update_norm`, `update_max`; the trace is `--verbose`/`--full` or
+  `--out`. A sequence model's extra pass (only the last position's loss) isolates the gradient
+  travelling through time, so its per-step factor (vanishing < 1 < exploding) reads directly; it
+  runs only for a printed trace, as a view (`nmz_net_backward_view`): a step is one forward,
+  backward and update.
+- **A trace file** is one JSON object: `model`, `input` (or the text), `target`, then the events by
+  phase (`forward`, `loss`, `backward`, `update`), only applicable fields; `--no-weights` drops each
+  layer's parameters (`W`, `b`, ...) and gradients, keeping each update's `delta`.
+- **A heads loss is traced per head on raw outputs:** bce as `max(z,0) − z·t + log(1 + e^−|z|)`, p =
+  σ(z), gradient σ(z) − t; mse, huber, ce and gauss likewise; heads come from the loss event.
+- **Text traces:** `trace --text TEXT [--layer N]` unrolls a recurrent layer with every gate; `trace
+  --text T [--pos P] [--layer N] [--head H]` shows attention at one position (default the last, and
+  the head with the largest single weight there): q, every k, raw scores, mask, the weights as bars
+  labelled with characters, the three largest q·k terms for the winner, the weighted sum and its
+  three largest contributions. The residual-stream table gives the vector's length before and after
+  each block and what attention and the feed-forward net added; the gradient-path view measures
+  |∂L/∂x_t| at the embedding output with the last-position pass, as for recurrent models.
+- **Views over a text:** `show gates` summarises the gates with the state carried (256-character
+  chunks of one stream, one forward pass), its half-life ln 0.5 / ln f̄ an intuition, not a
+  measurement; `show attention` gives a heatmap and the head patterns; without a text both use a
+  2000-character excerpt of the model's stored training file, and CRLF reads as LF. `show params`
+  lists parameters per component. `compare A.nmz B.nmz ...` (up to six models, Transformers
+  included) encodes one text with each model's vocabulary and normalisation and shows a table,
+  log-scale sparklines and a summary (per-step factor over all steps and from 16 back, what is left
+  after 10 and after all steps, steps until below 1 %).
+- **Arabic in a terminal** prints in logical order as UTF-8, shaping and direction left to the
+  terminal; one character per column shows isolated forms, which is what a character model sees. On
+  heatmap axes each Arabic letter is followed by ZWNJ and LRM, each line starts with LRM and
+  combining marks get a dotted circle, all zero-width, so columns stay aligned with or without bidi
+  support (which would reverse, join and scramble the axis). `--ascii` prints `.` for non-ASCII and
+  `_`/`~` for space/newline; row labels keep their positions.
+- **`show weights`** prints 12 columns per row; `--full` all, in blocks of 12; `--out FILE.csv`
+  writes `layer,tensor,shape,index,value` with `%.9g`.
 
-C22. **The provenance line, once.** "(computed on SERVER ...)" after every
-    remote `predict` doubled a piped shell's output for 2,000 rows. It is
-    printed once a session (the first prediction), never with `neuromz
-    --quiet` (before the command; `train --quiet` keeps its meaning).
-    `predict`'s `output:` line is one function for local and remote
-    (`cli_print_outputs`).
+## Importance
 
-C23. **Every parameter and many rows.** `show weights` printed 12 of 240
-    columns while its help said "every parameter". `--full` prints every
-    column in blocks of 12, `--csv FILE` writes `layer,tensor,shape,index,
-    value` with `%.9g` (a float32 reads back exactly); the help says what
-    each does. `predict --rows FILE|-` reads one sample per line; remotely
-    the rows go in `models.predict` requests split by the server's
-    `max_frame` and the answers' `max_frame_out` (P65): 700 rows of 4,000
-    inputs went in 3 requests of at most 261 and printed what the local
-    program prints, byte for byte.
+- **Permutation importance with intervals,** as weight norms mislead across input scales (the
+  program says so); remotely `jobs.importance`, bit for bit the same.
+- **Verdicts state what holds.** With 2+ repeats: interval above 0, no label; reaching 0, "no
+  measurable effect (the interval reaches 0)"; wholly below 0, "below zero (shuffling it lowered the
+  loss: the whole interval is under 0)". With one repeat: 0 is "no effect (one repeat: shuffling did
+  not change the loss)", negative "lowered the loss in its one repeat", positive no label; a
+  non-number "not measured". Short form in the table, reasons in the footer. JSON `verdict`
+  (`raises_loss`, `no_effect`, `below_zero`, `unchanged`, `raised_once`, `lowered_once`,
+  `not_a_number`); `no_effect` is true only for `no_effect` and `unchanged`.
+- **Groups:** `--groups @FILE` (`NAME=COLUMNS` per line, sent joined by `;`); groups may overlap,
+  each permuted separately; an empty one is an error. Seeds are printed (JSON `seeds`, each group's
+  `repeats`). Several targets add a per-target table with 95% half-widths (`targets_ci95`). On an
+  older server a note says inputs belong to one group and `--seed` drives one generator for all
+  (same ranking, no per-repeat seeds or shared draws, no per-target terms).
+- **Long runs:** after the base pass, passes expected to take 2 s or more announce their duration;
+  `--sample N` uses N random rows. Ctrl-C stops a local run between passes and ranks the finished
+  repeats after "Stopped (Ctrl-C) after R of N" (`sigaction`, as `signal()` resets on delivery and a
+  second Ctrl-C would kill the program); a cancelled job keeps its repeats for `jobs wait`. A pass
+  costs about a predict, so it is not specially optimised.
 
-C24. **The same summary everywhere; timing past `--json`; `--host` alone.**
-    The training summary's first words are one function
-    (`cli_print_train_head`) for local and remote runs: "Early stop" only
-    when patience ended the run before `--epochs` (the library's
-    `early_stopped`, the server's result; for an older server, a run that
-    ended before its epochs), "Finished N epoch(s) (the epoch limit): kept
-    the weights of epoch B" when it ran its epochs and kept an earlier one;
-    the remote line also says "(re-evaluated with the kept weights)". With
-    `--json`, stderr is captured into the object's `messages`, so the
-    `NEUROMZ_TIMING` trace vanished there: it is written to the terminal's
-    stderr past the capture (`cli_stderr_line`). `--host H` without
-    `--profile` read the default profile anyway — its token went to
-    another server, and errors named "(profile gpu)": it now takes only the
-    command line's settings.
+## Text models and generation
 
-C25. **Uploads that survive a dropped link.** Against a server with
-    `upload-resume` (P67) every upload is resumable: the program asks how
-    many bytes the server holds (`datasets.upload_offset`) and sends the
-    rest; when the connection is lost during the upload (the protocol
-    library notices within 10 s that nothing can be sent, P66) it waits 2,
-    5 and 10 s and resumes from the server's byte, and says that the same
-    command later resumes too. An older server gets a whole upload, as
-    before.
+- **`generate "TEXT"`** continues one text argument, or `--file FILE` (for newlines). The model
+  stores length, temperature and end (`new ... --length --temperature --end`; `set length N`, `set
+  temperature X`, `set end TEXT`, `none` or `""` removes; `show` prints them); `generate --length`,
+  `--temperature`, `--end` override one run. No length is refused: `no output length: set length N,
+  or generate ... --length N`. Temperature defaults to 0.7. The end is a text (`--end
+  "<|endoftext|>"`), never printed.
+- **Options:** `--top-p P`, `--repetition-penalty R`, `--stop TEXT` (up to 16; the first ends the
+  output; never printed), `--continuation` (new text only), `--context N`, `--no-cache`; `--count N`
+  collects N distinct items, asking the library for exactly the missing number each round, and
+  `--new-only` skips items in the training data.
+- **Escapes:** only `\n` and `\\`, decoded once in `run_command` for generate's text, `--text`,
+  `--stop`, `--say`, `--end`, so local and remote see the same text (`\\n` is backslash, n); `\t` or
+  `\x41` would alter Windows paths (`C:\temp`). `generate --escape` prints one line with `\n` and
+  `\\`, so a reply feeds the next `generate` as is.
+- **Streaming:** text prints as generated (`on_text`, flushed per piece), the prime with the first
+  piece, so an unreadable prime gives only the error. Remotely `models.generate_stream`
+  (`generate-stream`; items models use `models.generate`); sampling and stop options need
+  `generate-2`, stored settings (`generate`, `set length|temperature|end`) `generate-settings`, else
+  an error naming the build, since an older server would ignore them. The last line says whether the
+  model "was in the server's memory" or "was read from its file in N s" (a slow first answer is the
+  file), also as a timing line.
+- **The shell's generation session** (`st->gen`): a `generate` extending the previous text and
+  output encodes only the new part; any other command or a new net drops it (they may touch its
+  state; the cost is one full encoding). JSON `cached_tokens`; a timing line.
+- **`chat` is generation in a dialogue format, nothing more:** a BPE text model fine-tuned on `User:
+  …` / `Assistant: …` lines, conversations split by `<|endoftext|>` (OASST1). The prompt ends with
+  `Assistant:`, generation stops at `"\nUser:"` or with `stop_at_end`, and the history is cut from
+  the oldest turn, whole turns only, so it plus min(length, a third of the context) fits. No system
+  prompt or special tokens (fine-tuning here adds none; other formats use `generate --stop`). It
+  uses the model's stored settings; `--say TEXT` (repeatable) scripts a turn.
 
-C26. **Importance for studies.** `--groups @FILE` (one `NAME=COLUMNS` per
-    line; the program joins them with `;`, which every server takes);
-    overlapping groups, each permuted on its own pass, and an error for an
-    empty one (the library's decision 206); the seeds of the repeats
-    printed and in `--json` (`seeds`, each group's `repeats`); with several
-    targets a table of each target's term. Locally and remotely the numbers
-    are the same, bit for bit (both read the same table and run the same
-    library). Against an older server a note says that there an input
-    belongs to one group.
+## Server commands
 
-C27. **Window options for a study's own rule** (the library's decision
-    207): `--window-scale minmax:LO,HI`, `--scale-only COLS`,
-    `--scale-targets M,M,...` (a mode per target) and `--window-rows COL`,
-    the same locally and on a server with `data-windows-2`; an older server
-    is told clearly that it cannot.
+In local mode they say they need a server.
 
-C28. **A curriculum in one call**: `--shuffle-files-from N` (the listed
-    order before epoch N, then shuffled), locally and with
-    `train-curriculum` remotely; the run's line says which epochs keep the
-    order.
+- **`show server`** for a user: version, uptime, role in the project, own storage and limits. For an
+  admin or with `--full`: every limit (otherwise invisible), authentication, settings, caches,
+  capabilities, builds ("build not reported: older than build ids"; "Older than this program (...):
+  it lacks N capabilities it uses: ..." from a fixed list, ignoring configuration-dependent ones),
+  datasets held by jobs and the per-job limit, and the `model_cache` line (models held and in use,
+  MiB of the bound, idle release, hits, misses, or off: `model_cache_mb = 0`; `model-cache`).
+- **Jobs:** `--detach` (train, test, predict --data, show importance) prints the id and returns
+  (JSON `"job"`, `"detached": true`); `--queue-batch B` joins batch B; `--tag T` (repeatable) tags.
+  `jobs list` (`--state S`, `--tag T`; paged) says what it counts ("N with state S in batch B");
+  progress names its unit (mini-batches, rows, passes), keeping "batch" for queue batches; an
+  unstarted job shows `-`, a preparing one its setup time. `jobs show ID` (`--json` with `history`;
+  text with the checkpoint), `jobs cancel|retry|delete`, `jobs output ID [--out FILE]` (predict
+  rows).
+- **Following:** `jobs wait ID...` follows jobs on one connection to their end however long they
+  queue (subscription and heartbeat), printing each outcome as its command would (`Job j7 (train of
+  m on d): ` and the summary, a row count, a ranking); exit 0 only if all succeeded. `jobs show ID
+  --follow` shows progress, then that summary. Ctrl-C detaches (`(detached: job j7 goes on on server
+  ...; jobs wait j7 follows it again, ...)`, status 130).
+- **Held jobs:** a batch job beyond the queue's limits is `held`, with its `waiting` reason in `jobs
+  list|show`; batch lines (`batch list|show`, `show progress-status`) add ", N held for room in the
+  queue"; `--detach` says "is held on SERVER ... (for room in the queue ...)" (JSON `state`); a
+  followed job prints "held ..." then "queued: it has its place in the queue now".
+- **The queue:** `jobs queue` lists queued and held jobs by `order` (after the model's earlier jobs,
+  within limits). `jobs pause|resume ID` and `jobs move ID --first | --before ID2` are one request
+  each; a paused job's line says how to resume.
+- **Batches:** `batch create LABEL [--jobs N]|list|show|cancel|delete`; with `--jobs N` the server
+  refuses a batch it cannot hold whole, saying how many fit, so a sweep is never half submitted.
+  `show progress-status`: a line per batch and job (id, state, done/total).
+- **Plans:** `train A B C --stages` submits a job per file, each queued behind the previous on the
+  same model, so they run back to back (followed in turn without `--detach`; each a full job with
+  the command's options; `jobs cancel` cancels a waiting one). `status [MODEL]` lists the model's
+  jobs oldest first (stage, job, type, dataset, state, "saved as MODEL@LABEL", the running one as
+  `300/1000 mini-batches (30%), about 70 s left`, what others wait for) from `jobs.list` (newest
+  1000).
+- **Versions** (`model-versions`): `train --as LABEL` also keeps read-only `MODEL@LABEL`; `--stages`
+  labels each stage (`stage1`, ... or `--as a,b,c`), and an older server gets no labels rather than
+  a refusal, so a plan still runs. `NAME@LABEL` serves test, predict, show, save, generate; train,
+  step, set and reinit on it are refused with the command that changes the model.
+- **Models:** `models list` names each model's job. `models delete NAME` removes it and every
+  `NAME@LABEL`; `NAME@LABEL` one version; `--latest NAME` only the current model, which reverts to
+  its newest version's weights (writable; with none left the model goes). Refused while a job uses
+  the target. The line counts versions (`--verbose` names them); JSON `deleted`, `restored`. An
+  older server deletes the name only; `--latest` needs `model-delete`.
+- **Model operations:** `step` sends `models.step` with `trace`'s sample and training options as
+  `args` (events only with `--verbose`, `--full`, `--out`) and updates the current version in place,
+  as a version per step would make `models list` a log. `set` sends training options, `--normalize`
+  and generation settings to `models.set`, in place; `set --device` stays the session's and is
+  refused alongside a model setting, so neither is dropped silently. `reinit SEED` is
+  `models.reinit` (new version), `gradcheck` `models.gradcheck`; `compare A B ...` takes each
+  model's structure and last-position pass (`models.trace`, `last_only`) and computes the gradient's
+  survival locally, matching a local compare.
+- **Datasets:** `datasets upload FILE...` (globs, @LIST) uploads as job data does (see Transfers),
+  printing each name (JSON `datasets: [{file, name}]`); any data argument may be such a name (a spec
+  that is no local file is looked up with `datasets.describe`; a local file wins). `datasets
+  list|delete`. `datasets derive NEW --from OLD --columns-file FILE` (or `--targets-file`) sends a
+  CSV with a header; NEW is OLD with those columns replacing same-named ones or appended, OLD
+  unchanged (JSON `dataset`, `from`, `rows`, `added`, `replaced`).
+- **Storage:** `show storage` gives the total against the quota and a line of models, datasets and
+  jobs (`--detail` or `--full`: every item, largest first). `user quota NAME MB|unlimited|inherit`
+  sets the user's `quota_mb`; without a value it shows their storage. Users mode also has `user`,
+  `grant`, `revoke`, `project`, `token`, `retention`, `settings`.
 
-C29. **Data on the server without a job.** `datasets upload FILE...` sends
-    files (globs, @LIST) by the same path as a job's data — the name from
-    the file and its SHA-256, the hash cache, the skip when the server has
-    it, resumed uploads — and prints each dataset's name (`--json`:
-    `datasets: [{file, name}]`). Wherever a command takes a data file it
-    also takes such a name: a spec that is no local file and is a valid name
-    is looked up with `datasets.describe` (a local file of the same name
-    wins). `help datasets`. With the server's model queue (S44, P71) a
-    study submits its curriculum call and its shuffled call at once, into
-    one batch.
+## Packages
 
-C30. **The CPU kernels: fast by default, the reference on request.** The
-    library's decision 208 gives two CPU paths. The program uses the fast
-    one for everything that trains or predicts (`--cpu-kernels fast|
-    reference`, or `cpu_kernels = ...` in client.conf, at the top or in a
-    profile; the flag wins), and always the reference for `trace`, `step`,
-    `gradcheck` and `compare`: those commands show the arithmetic, and it
-    is the reference's. `show device` says which kernels run, with their
-    instruction set and threads (and, remotely, the server's). The program
-    is built with OpenMP when the compiler has it (`NMZ_OPENMP` ON):
-    `OMP_NUM_THREADS` sets the threads; on a CPU with hyper-threads the
-    physical cores are usually the fastest choice.
+- **One package per system with everything:** a Linux archive and a Windows zip with the programs,
+  docs, examples, configurations, CUDA module, cuBLAS and NVIDIA's EULA (about 425 MiB, mostly
+  cuBLAS), so nobody chooses before knowing the machine and every install prints the same; without a
+  GPU the module's `init` fails and the Devices fallback applies.
+- **Rebuildable from the repository:** `dist/package-linux.sh` builds the program and server once
+  (Release, OpenMP, the server at CI's pin, both library pins one commit; CUDA required,
+  `NMZ_PKG_NO_CUDA=1` for local tests only) into `neuromz-VERSION-linux-x64.tar.gz` and
+  `SHA256SUMS`; `packages.yml` runs it on `pre-release`, tags and by hand (artifacts kept 90 days).
+  `dist/package-windows.sh BUILD OUT` (Git Bash, checkouts side by side, `CUDA_PATH`, Visual
+  Studio's redistributable DLLs) refuses a package importing DLLs other than Windows' and its own,
+  or whose programs import CUDA.
+- **Linux needs glibc 2.35+** (Ubuntu 22.04+, Debian 12+): the build runs on Ubuntu 22.04 and a
+  program needs its build's glibc or newer; INSTALL.md says so.
+- **Nothing to install:** GCC's `libgomp.so.1`, absent from base images, ships in `lib/` (allowed by
+  the GCC Runtime Library Exception), found through a RUNPATH of exactly `$ORIGIN/lib`, as CMake's
+  build RUNPATH ends with an empty entry, read as the current folder (the script refuses any other).
+  A symlink to a program works; a copy of the program alone does not.
+- **GPU parts:** `libneuromz_cuda.so` beside the programs (where the loader looks first), with
+  `libcublas.so.13` and `libcublasLt.so.13` (the module loads cuBLAS from its folder; cuBLAS finds
+  cuBLASLt by its own `$ORIGIN` RUNPATH) and `LICENSE-NVIDIA-CUDA.txt`; one module serves both
+  programs (the server is built without CUDA); machine code for 7.5 (Turing) to 12.0, PTX of the
+  newest.
+- **Contents:** programs, `lib/`, `docs/` (QUICKSTART, USING-NEUROMZ, SERVER, TRACE, the library's
+  BENCHMARKS), `examples/` (data only), `scripts/` (`get_mnist`, `get_cifar10`, `get_text`: sh, and
+  ps1 on Windows; "MNIST not found" names them), `config/` (server.conf and client.conf examples, a
+  systemd unit for `/opt/neuromz`), README, CHANGELOG, LICENSE, INSTALL (`dist/INSTALL-LINUX.md`,
+  `-WINDOWS.md`) and THIRD-PARTY-NOTICES (`dist/THIRD-PARTY-NOTICES.md`, `-WINDOWS.md`: zstd, the
+  GCC runtime, the Unicode Character Database 15.1.0 behind the tokenizer's tables under Unicode
+  License v3, cuBLAS and the CUDA runtime under NVIDIA's EULA).
 
-### A field report's fixes; the Windows check (2026-11-30)
+## Testing
 
-C31. **Every importance verdict says what holds.** C16's rule called a
-    group "no measurable effect (the interval reaches 0)" whenever the
-    interval's lower end was at or below 0 — also when the whole interval
-    lay below it (-0.00059 to -0.00026 in the field report), where
-    shuffling the group measurably *lowered* the loss. The verdicts now,
-    each with its reason: with an interval (2 or more repeats) above 0, no
-    label (shuffling raises the loss); reaching 0, "no measurable effect
-    (the interval reaches 0)"; wholly below 0, "below zero (shuffling it
-    lowered the loss: the whole interval is under 0)". With one repeat
-    there is no interval: an increase of exactly 0 is "no effect (one
-    repeat: shuffling did not change the loss)", a negative one "lowered
-    the loss in its one repeat", a positive one no label; a loss that is
-    not a number is "not measured". The table shows the short form, the
-    footer each verdict's groups with the reason. `--json` has `verdict`
-    per group (`raises_loss`, `no_effect`, `below_zero`, `unchanged`,
-    `raised_once`, `lowered_once`, `not_a_number`) and `no_effect` true for
-    `no_effect` and `unchanged` only — a below-zero group was `no_effect:
-    true` before. One function prints local and remote results, so both
-    say the same. Tested by the smoke test: a model of y = x judged on rows
-    where y = -x, locally and on the server.
-
-C32. **A build id in every version line; an older server is named and
-    what it lacks is listed.** `neuromz --version` prints the program's,
-    the library's and the protocol library's builds ("SHA DATE": the git
-    short SHA, `-dirty` for a modified tree, the build date; stamped at
-    every build by `cmake/build_id.cmake`; `unknown` for a tree that is not
-    the top of its own checkout). `show server` gives the
-    server's and its library's build (PROTOCOL P73; "build not reported:
-    older than build ids" for an older server) and, when the server lacks
-    capabilities this program uses (a fixed list, leaving out the ones a
-    server's configuration decides), "Older than this program (...): it
-    lacks N capabilities it uses: ...". Every error and note about a
-    missing capability names the server's build and lists everything it
-    lacks. The importance note for an older server says exactly what
-    `--seed` does there: it still decides the permutations (the same seed
-    gives the same ranking), but as one generator for every group and
-    repeat, so there is no seed per repeat and the groups are not compared
-    on the same draws; and there are no per-target terms. The build is
-    asked once (`server.capabilities`), only when a note needs it.
-
-C33. **Held jobs are shown as such** (the server's S46, PROTOCOL P74). A
-    batch's job past the queue's limits is `held`: `jobs list` and `jobs
-    show` print the state and its `waiting` reason, batch lines (`batch
-    list|show`, `show progress-status`) say ", N held for room in the
-    queue", `--detach` says "is held on SERVER ... (for room in the queue
-    ...)" (and `--json` `state`), and a followed job prints "held ..." and
-    then "queued: it has its place in the queue now".
-
-C34. **The GPU driver, like the CPU kernels** (the library's decision 210;
-    the server's S48). `--gpu-driver native|cudnn` (before the command) or
-    `gpu_driver = ...` in client.conf (top level or a profile; the flag
-    wins), with `cudnn_path = DIR` naming cuDNN's directory. Locally it is
-    process-wide (`nmz_gpu_driver_set`); remotely it goes with every request
-    that computes and every job (`gpu_driver`, PROTOCOL P75) when the server
-    has `gpu-driver` — an older server gets a note once, naming its build.
-    `show device` prints the driver and whether cuDNN is installed (its
-    version, or the reason: where it was looked for), and for a server its
-    default driver, cuDNN and the convolution calls cuDNN computed there; in
-    `--json` `gpu_driver`, `cudnn`, `server_gpu_driver`, `server_cudnn`.
-
-C35. **`pack --f64-columns SPEC|auto`: prices kept exact** (the library's
-    decision 215; PROTOCOL P76). A column spec (names, indices, ranges, as
-    `--inputs`) or `auto` (every column float32 cannot hold exactly) is
-    written as float64, in `.nmzd` version 2; without the option, or when
-    `auto` finds no such column, the file is version 1 as before. The
-    output names the float64 columns (`--json`: `f64_columns`, `version`).
-    Windows from such a file are scaled from the exact values and equal the
-    CSV's (locally and on a server with `nmzd-f64`). Uploading a version-2
-    file to a server without `nmzd-f64` stops before sending it, naming the
-    server's build and what it lacks (`need_cap`): the server would only
-    say "version 2 (this library reads 1)" after the upload.
-
-C36. **Dataset uploads compressed** (PROTOCOL P77, the server's S52).
-    When the server announces `upload-zstd`, a dataset file is sent as
-    one zstd frame (level `compress_level`, 9 by default, 1..19; window
-    128 MiB), read and compressed as it is sent, with its SHA-256 in the
-    request so the server checks what it decoded. A resumable upload asks
-    the server's offset (in the file's bytes) and compresses the rest from
-    there. `--no-compress` (before the command) or `compress = no` in
-    client.conf (above every profile, or in one) sends files as they are;
-    a server whose window limit refuses the stream gets the same file
-    uncompressed, with a note. The upload line says what went over the
-    wire ("N KiB sent zstd-compressed, P%"), and `--json` has
-    `upload_bytes` and `upload_wire_bytes` (for `datasets upload`, in each
-    file's object, with `ok`; a file the server has already is not sent
-    and has neither). Model uploads stay plain (an
-    `.nmz` is float32 weights: little to gain). Also: `--host` without
-    `--profile` now reads client.conf's keys above every profile
-    (`cpu_kernels`, `gpu_driver`, `cudnn_path`, `compress`,
-    `compress_level`), still no profile's (C24): those are the program's
-    preferences, not a server's settings.
-
-C37. **Generation for a demo** (the library's decision 216; PROTOCOL P78).
-    `generate` takes `--top-p P`, `--repetition-penalty R`, `--stop TEXT`
-    any number of times (up to 16, `\n` escapes; the first ends the
-    output and none is printed), `--prime-file FILE` (a prime with
-    newlines, which a shell line cannot hold) and `--continuation` (the
-    generated text only). One running text is printed as it is generated
-    (`on_text`, flushed per piece); several (`--count`) as before.
-    Remotely it streams through `models.generate_stream` when the server
-    has `generate-stream` (an items model falls back to `models.generate`),
-    and the new options need `generate-2` (else an error naming the
-    server's build: an older server would ignore them). **The shell's
-    session**: the shell keeps a generation session for its model
-    (`st->gen`), so a `generate` whose prime extends the text of the
-    previous one (its prime and output) encodes only the new part; any
-    other command drops the session first (it may change or use the
-    net's state; the cost is one full encoding), and so does replacing
-    the net. `--json` says `cached_tokens`; `NEUROMZ_TIMING=1` too.
-    **`--marker TEXT`**: a piped shell prints TEXT on its own line after
-    each command, so a program driving it (the GPT-2 chat demo) knows where
-    a streamed reply ends. Tested in the smoke test (reproducible with a
-    seed, stop texts never printed, bad values, `--prime-file`, a piped
-    shell with a marker after each command and `cached_tokens` > 0 on the
-    second generate, the server's streamed text equal to the program's),
-    and with `NEUROMZ_GPT2=gpt2.nmz` five greedy continuations of GPT-2
-    against PyTorch's (`tests/gpt2_greedy.tsv`).
-
-C38. **The server's model cache, shown** (PROTOCOL P79, the server's S55).
-    `show server` prints the server's `model_cache` map on one line after
-    its limits: the models held (and in use), their MiB of the bound, the
-    idle release, hits and misses — or that it is off (`model_cache_mb =
-    0`). A remote `generate` adds to its last line where the server's
-    model came from: "the model was in the server's memory", or "the model
-    was read from its file in N s" (a slow first answer is the file, not
-    the model); `NEUROMZ_TIMING=1` prints it as a timing line too. Nothing
-    is sent: the cache is the server's, and an older server's answers have
-    no such fields, so the lines stay as they were. `model-cache` joins the
-    capabilities the program knows (an older server is said to lack it).
-
-### The source layout (2026-12-01)
-
-C39. **The two largest files split by command.** `commands.c` (2,673
-    lines) keeps the commands' shared helpers, `predict`, `trace`, `step`,
-    `gradcheck`, `save`/`load` and `help`; `show` and `pack` moved to
-    `cmd_show.c`, `generate` and its session to `cmd_generate.c`, `train`
-    and `test` to `cmd_train.c`, as they were. `remote.c` (2,901 lines)
-    keeps the remote commands (`new`, `load`, `save`, `train`, `trace`,
-    `show`, the dispatcher); its client.conf handling moved to
-    `remote_config.c`, the requests, uploads and downloads to
-    `remote_data.c`, and the remote `test`, `predict` and `generate` to
-    `remote_run.c`. Each
-    group has a private header (`commands.h`, `remote_internal.h`) with
-    the functions another of its files calls, which lost their `static`
-    and nothing else. No logic changed; the flat `src/` stays (the
-    library's layout is its decision 219). Tested: GCC and Clang with
-    warnings as errors, the smoke test with its remote section.
-
-### Tests that cannot reach a real server (2026-12-01)
-
-C40. **Every script that runs the program is isolated, and proves it.**
-    The default profile of a user's `client.conf` may be a real server
-    (on the development laptop it is the production server). Setting
-    `NEUROMZ_CLIENT_CONFIG` at the top of a script was not enough: on
-    2026-12-01 a golden-probe run from a new wrapper that did not set it
-    sent its 43 commands four times to production (172 sessions). Now:
-    - `tests/isolate.sh` is sourced by every script that runs `neuromz`:
-      `tests/cli_smoke.sh`, `tests/golden_probe.sh` (the golden probe, now
-      in the repository) and the example benchmarks. `nmz_isolate DIR
-      PROGRAM` sets `NEUROMZ_CLIENT_CONFIG` to `DIR/no-client.conf` and
-      replaces the program by a guard that runs it only when
-      `NEUROMZ_CLIENT_CONFIG` is a file inside DIR, every host in that file
-      (and any `--host`) is this machine (127.0.0.1, localhost, ::1), and
-      its port is one of the script's own test servers (`NMZ_TEST_PORTS`);
-      a profile without a port (the default, 6769) is refused. A refusal
-      marks DIR, and the script stops with status 2: the smoke test before
-      its first check when the start is wrong, otherwise at the next check.
-    - The smoke test stops (status 1) before any remote check when its test
-      server did not write its port, rather than writing a profile without
-      one.
-    - `tests/isolation_test.sh` (ctest `isolation`) runs the smoke test and
-      the probe with the mistakes switched on (`NMZ_SMOKE_SELFTEST`,
-      `NMZ_PROBE_SELFTEST`: no `NEUROMZ_CLIENT_CONFIG`, or the user's file)
-      and the guard against eleven bad and good configurations, all around a
-      fake program that only leaves a mark: nothing is refused late, and the
-      program never starts when it must not.
-    The guard is a shell script (POSIX `sh`, `awk`): it adds a few
-    milliseconds per run. The library's `scripts/linux-check.sh` keeps its
-    own `NEUROMZ_CLIENT_CONFIG` in its build directory, as before.
-
-C41. **The program's files are the user's.** `client.conf` holds tokens
-    (and `password_env`/`password_command` profiles); the program never
-    writes it, but it now warns once per run on standard error when others
-    can read it (POSIX group or other bits: `warning: PATH can be read by
-    other users of this computer (mode 0644); it may hold tokens or
-    passwords: chmod 600 PATH`). What it writes itself — `client.state`
-    (the project per profile), `client.hashes` (file hashes, so a known
-    file is not read again) and a downloaded model's temporary copy — goes
-    through `cli_fopen_private`: 0600 on POSIX, also when the old file was
-    wider (an atomic replace keeps the new file's mode); on Windows these
-    live in the user's own `%APPDATA%` and `%TEMP%`. The smoke test runs
-    with umask 077 (its client.conf files hold tokens) and checks the
-    warning, its absence at 0600, and that client.state and client.hashes
-    left at 0644 are 0600 after the program rewrote them (POSIX only).
-
-C42. **A server's model is described, not downloaded** (PROTOCOL P80,
-    the server's S61, the library's decision 221). The program's views of
-    a model (`show`, `show params`, `vocab`, `weights`, `filters`,
-    `sample`, a trace's printing) read a net, so a remote `show` downloaded
-    the whole file: 476 MiB and 228 s for GPT-2 small on the LAN, to print
-    a table of layers. Now `fetch` asks for the model's structure
-    (`models.download` `"parameters": false`: layers, shapes, vocabulary,
-    tokenizer, classes, settings; 1.1 MiB for GPT-2, 5.1 s against a
-    server on the laptop, 4.6 of them its reading the file), which loads
-    as a structure-only net, and each view fetches only the values it
-    prints: `show weights` the first 12 columns of every row (`--full`,
-    `--csv`: every value), `show filters` the convolution layers;
-    `show sample` predicts on the server (`remote_predict_one`). `show
-    gates` and `show attention` run every weight over a text here: they
-    are refused with the way to do it (`save`, then `--profile local`).
-    `save` is the only command that downloads a model. An older server
-    (no `model-structure`) gets the old whole download, with a note on
-    standard error. Tested by the smoke test: on a server's model, `show`,
-    `show params`, `show weights` (and `--full`, `--csv`), `show sample`
-    and a conv model's `show filters` print what they print for the same
-    model saved here, and gates and attention are refused.
-
-C43. **Windows from the series, and a validation mask.** Local windows
-    are lazy too (the library's decision 223): `train`, `test`, `test
-    --out`, `predict --data`, `show importance` and a sample's `trace` or
-    `show sample` cut each window from one copy of the series when it is
-    needed, with the numbers of windows made at once. `--val-window-rows
-    COL` gives the `--val-file`'s column of window ends (default the
-    `--window-rows` column), so one bar file is both splits; remotely it is
-    `window.val_rows` (P82, capability `val-window-rows`). It needs
-    `--val-file` and `--window`. `show server` prints the datasets the
-    server's jobs hold and the limit for one job's (its S65). Tested: the
-    smoke test's split file validates on its 30 marked windows, and the
-    same run here and on the server gives the same validation loss.
-
-C44. **The guard never lets 6769 through; the CUDA module's place.**
-    - On the Windows GPU server the production server listens on
-      0.0.0.0:6769, so on that machine `127.0.0.1:6769` *is* production. The
-      guard (C40) let a profile or `--host` on this machine through whenever
-      its port was in `NMZ_TEST_PORTS`, so a script that put 6769 there by
-      mistake reached production. 6769 is the protocol's port, a real
-      server's; a test server always takes a random one (`--port 0`, an
-      ephemeral port, never 6769). `nmz_port_ok` now refuses 6769 whatever
-      `NMZ_TEST_PORTS` says. Tested in `tests/isolation_test.sh` (a profile
-      and a `--host` on 127.0.0.1:6769 with 6769 in `NMZ_TEST_PORTS`: both
-      refused, the program never ran); the guard was also checked under Git
-      Bash through `env` (the test's own file, `[::1]`, local mode: run; a
-      LAN server, an empty or unset variable, a file outside the folder or
-      climbing out with `..`, the same file named in another path form: all
-      refused).
-    - `cuda_module` in `client.conf` (above every profile, like
-      `cudnn_path`): where the CUDA module is when it is not next to the
-      program (the library's decision 224: the program links nothing of
-      CUDA and computes on the GPU only where the module is). Without it,
-      local `show device` says what is missing and how to add it.
-
-### The Linux packages (2026-12-02)
-
-C45. **Two Linux archives that unpack into one folder, built and tested by
-    CI.** `dist/package-linux.sh` builds the program and the server once
-    (Release, OpenMP, the server at CI's pin; both programs' library pins
-    must be the same commit) and writes `neuromz-VERSION-linux-x64.tar.gz`,
-    `neuromz-VERSION-linux-x64-cuda.tar.gz` and `SHA256SUMS`; the
-    workflow `packages.yml` runs it on `pre-release`, tags and by hand and
-    keeps the archives 90 days as the run's artifacts.
-    - **The oldest glibc:** a program needs the glibc it was linked
-      against or a newer one, so the packages are built on Ubuntu 22.04
-      (glibc 2.35): they run on Ubuntu 22.04+, Debian 12+ (2.36) and other
-      x86-64 distributions with glibc 2.35 or newer (INSTALL.md says so).
-    - **OpenMP ships in `lib/`:** the programs need GCC's `libgomp.so.1`,
-      which no base image (`ubuntu:22.04`, `debian:12`) has. Rather than
-      ask for `libgomp1`, the package carries it in `lib/` and the
-      programs find it through their RUNPATH `$ORIGIN/lib`
-      (exactly that: CMake's build RUNPATH ended with an empty entry,
-      `$ORIGIN/lib:`, which the loader reads as the current folder, so a
-      `libm.so.6` there would have been loaded; the package uses the
-      install RUNPATH at build time, and the script refuses anything else):
-      unpacked anywhere, a program runs with
-      nothing installed, like the Windows zip. The GCC Runtime Library
-      Exception allows shipping it with a program under another licence;
-      its terms are in `THIRD-PARTY-NOTICES.md` with zstd's. A symbolic
-      link to a program keeps working (`$ORIGIN` is the real file's
-      folder); a copy of the program alone does not, as INSTALL.md says.
-    - **The CUDA archive has the same top folder**, so `tar -xzf … -C DIR
-      --strip-components=1` over the core one puts `libneuromz_cuda.so`
-      next to the programs (where the loader looks first: the library's
-      decision 224) and `libcublas.so.13`, `libcublasLt.so.13` next to it
-      (the module loads cuBLAS from its own folder first; cuBLAS finds
-      cuBLASLt through NVIDIA's own `$ORIGIN` RUNPATH), with NVIDIA's EULA
-      as `LICENSE-NVIDIA-CUDA.txt`. One module serves both programs: the
-      server is built without CUDA, as the programs are the same file
-      either way. Architectures: machine code for 7.5 (Turing) to 12.0,
-      PTX of the newest.
-    - **Contents:** the programs, `lib/`, `docs/` (QUICKSTART,
-      USING-NEUROMZ, SERVER, TRACE, the library's BENCHMARKS), `examples/`
-      (the data, not the scripts that need a build tree), `config/`
-      (server.conf and client.conf examples, the systemd unit with
-      `/opt/neuromz`), README, CHANGELOG, LICENSE, THIRD-PARTY-NOTICES,
-      INSTALL.
-    - **The test** (`dist/test-package.sh`, POSIX sh and the base image's
-      tools only) runs in clean `ubuntu:22.04` and `debian:12` containers:
-      every program and library resolves its dependencies (`ldd`), the
-      program's `libgomp` is the package's; `show device` says there is no
-      CUDA module; and QUICKSTART's steps, read from the package's own
-      `docs/QUICKSTART.md` (every `$ ` command of its plain blocks, run in
-      a copy of the package), print the guide's lines, timings aside. Then
-      the CUDA archive is unpacked over it: the module loads and its
-      `init` says `no NVIDIA driver is installed` (no GPU in CI).
-
-### One package per system (2026-12-02)
-
-C46. **One archive for Linux and one zip for Windows, each with
-    everything; the program uses the GPU when it can.** C45's two archives
-    per system (the programs; the CUDA module and cuBLAS to unpack over
-    them) made people choose before they knew what their machine has, and
-    a CPU install printed one thing, a GPU install another. Like Ollama's,
-    each package now holds the programs, the docs, the examples, the
-    configurations, the CUDA module, cuBLAS and NVIDIA's EULA: about
-    425 MiB, nearly all cuBLAS. The same program computes on an NVIDIA GPU
-    when there is a usable one and on the CPU otherwise, as `--device` and
-    the settings say; nothing to choose at install.
-    - **On a machine without a GPU** the module now loads and its `init`
-      fails (no driver, no device), where before the module was absent.
-      The library gives all of these one short note (`auto: no usable
-      GPU, using the CPU`; its decision 226), so a training prints the same
-      device line there, in a build from source without the module, and in
-      the guides; `show device` gives the reason.
-    - **An old GPU or driver** ends on the CPU with what to do (decision
-      226's texts: a driver older than CUDA 13: update it; a GPU older
-      than 7.5: the CPU). The library tests these with a fake module whose
-      `init` fails as the real one does (`cuda_fallback_*`); what only a
-      real machine can confirm is listed there.
-    - **Scripts in the repository, so anyone rebuilds the packages:**
-      `dist/package-linux.sh` (CUDA required; `NMZ_PKG_NO_CUDA=1` builds
-      one without the GPU parts, for a local test only) and
-      `dist/test-package.sh PKGDIR`, run by `packages.yml` in clean
-      `ubuntu:22.04` and `debian:12` containers (no GPU, no driver): every
-      library resolves, the module loads and `show device` says there is
-      no NVIDIA driver, `auto` notes the CPU, `--device cuda` fails cleanly
-      (exit 1, nothing written), a training on the CPU has no error, and
-      QUICKSTART's commands give the guide's output. Windows:
-      `dist/package-windows.sh BUILD OUT` (Git Bash; the four checkouts
-      side by side, `CUDA_PATH`, Visual Studio's redistributable DLLs; it
-      refuses a package whose imports are not all Windows' own or in it,
-      or whose programs import CUDA) and `dist/test-package-windows.sh ZIP
-      DIR` (the PATH without CUDA; QUICKSTART with the GPU hidden by
-      `CUDA_VISIBLE_DEVICES=-1`, `dist/quickstart_check.py`; the package's
-      server on a random port, `dist/srvdev-windows.sh`; an MLP and GPT-2
-      on the CPU and the GPU).
-    - **Notices:** `dist/THIRD-PARTY-NOTICES.md` (Linux) and
-      `dist/THIRD-PARTY-NOTICES-WINDOWS.md` add the Unicode Character
-      Database 15.1.0, from which the tokenizer's tables are derived, with
-      the Unicode License v3 text, and list cuBLAS and the CUDA runtime in
-      the module under NVIDIA's EULA. `dist/INSTALL-LINUX.md` and
-      `dist/INSTALL-WINDOWS.md` become each package's `INSTALL.md`.
-    - **Every check, both ways (2026-12-02).** The Windows check found
-      two checks that could not pass on a correct build: the CUDA-import
-      check of `package-windows.sh` (no `pipefail`: `deps | grep | sed`
-      took sed's status) and QUICKSTART's `--version` line in
-      `quickstart_check.py` (its build ids differ on every build). Each
-      check of the packaging and its tests was then asked both questions
-      (can it pass on a correct build, can it fail on a broken one) and is
-      now run both ways: on real Linux builds and packages, and on broken
-      ones or fake tool outputs (`tests/package_checks_test.sh`,
-      `tests/linux_package_checks_test.sh`,
-      `tests/quickstart_check_test.sh`). What changed: the `--version` line
-      is compared with its build ids and dates normalized, by both
-      QUICKSTART checkers (Linux's skipped it); a guide with fewer than 8
-      commands fails; the Linux test needs the GPU parts unless the
-      package was built without CUDA, checks the RUNPATH string itself,
-      the server's version against the program's, and no longer takes the
-      word "error" in a default's explanation for an error; the Packages
-      workflow's checks are `dist/check-linux-package.sh` (no CUDA import,
-      the module's symbols and exports, the newest glibc symbol at most
-      2.35, the GPU code list, the documents and notices) instead of
-      greps that could not fail; `srvdev-windows.sh` fails when the
-      program does not reach the server; `test-package-windows.sh` fails
-      on any of its checks, not on QUICKSTART alone. Every package test
-      runs the program through the isolation guard (C40).
+- **No test can reach a real server,** as a user's default profile may be one. Every script that
+  runs `neuromz` (smoke test, golden probe, benchmarks, package tests) sources `tests/isolate.sh`:
+  `nmz_isolate DIR PROGRAM` points `NEUROMZ_CLIENT_CONFIG` at `DIR/no-client.conf` and wraps the
+  program in a guard (POSIX `sh`, `awk`) that runs it only if that file is inside DIR, every host
+  (and `--host`) is this machine (127.0.0.1, localhost, ::1) and every port a test server's
+  (`NMZ_TEST_PORTS`). Port 6769 is always refused, also as a profile's default: it is a real
+  server's (one on 0.0.0.0 answers on 127.0.0.1 too), and test servers use ephemeral ports (`--port
+  0`). A refusal marks DIR and stops the script with status 2; the smoke test stops with 1 before
+  remote checks if its server wrote no port.
+- **The guard is tested both ways:** `tests/isolation_test.sh` (ctest `isolation`) switches the
+  mistakes on (`NMZ_SMOKE_SELFTEST`, `NMZ_PROBE_SELFTEST`) around a fake program that only leaves a
+  mark, proving nothing is refused late and the program never starts when it must not.
+- **The golden probe** (`tests/golden_probe.sh NEUROMZ OUTDIR [reference|fast]`) runs fixed seeded
+  trainings, inferences and traces on the CPU, locally, and writes every output (timings removed)
+  with its SHA-256 to `OUTDIR/SUMS`: two builds compute the same when their SUMS match (same OUTDIR
+  path). It defaults to the reference kernels, which must stay bit-identical.
+- **The smoke test** (`tests/cli_smoke.sh`) checks remote results equal local ones byte for byte and
+  the file-permission rules, under umask 077 since its configs hold tokens; `NEUROMZ_GPT2=gpt2.nmz`
+  adds greedy GPT-2 continuations against PyTorch's (`tests/gpt2_greedy.tsv`).
+  `tests/json_contract_test.sh` checks every command prints exactly one JSON object;
+  `tests/line_edit_test.py` drives the editor on a pseudo-terminal (not on Windows); the library
+  tests the GPU fallback with a fake module.
+- **Devices in every build:** without a usable GPU the smoke test checks the fallback and the clean
+  failure of `--device cuda`; with one it trains on the GPU, loads the file on the CPU, runs
+  gradient checks and traces on the GPU and exhausts a small memory cap; in a CUDA build with a GPU
+  the whole script runs there.
+- **Package tests** (`dist/test-package.sh PKGDIR`, POSIX sh) run in clean `ubuntu:22.04` and
+  `debian:12` containers without GPU: libraries resolve with the package's `libgomp`, the module
+  loads and reports no driver, `--device cuda` fails cleanly, RUNPATH and server version are right,
+  and QUICKSTART's commands (at least 8, from the package's guide) print its lines with timings and
+  build ids normalised. `dist/check-linux-package.sh` refuses a CUDA import, wrong module symbols or
+  exports, a glibc symbol above 2.35, a wrong GPU code list or missing documents.
+  `dist/test-package-windows.sh ZIP DIR` runs QUICKSTART with the GPU hidden
+  (`dist/quickstart_check.py`), the package's server (`dist/srvdev-windows.sh`) and models on CPU
+  and GPU, failing on any check.
+- **Every check runs both ways,** passing on a correct build and failing on a broken one: the
+  packaging checks also run on broken packages and fake tool outputs
+  (`tests/package_checks_test.sh`, `tests/linux_package_checks_test.sh`,
+  `tests/quickstart_check_test.sh`), and pipelines use `pipefail`, else a pipe returns its last
+  command's status.

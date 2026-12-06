@@ -629,7 +629,10 @@ static void vanishing(const seq_ctx *s, const seq_survival *sv) {
     if (lstm) printf(", %.2g of the c-gradient", left_c);
     printf(".\n");
     if (!strcmp(sv->kind, "rnn")) {
-        if (per_h < 0.95)
+        if (!cli_explain()) /* the verdict; why, with --explain */
+            printf("  %s\n", per_h < 0.95 ? "A vanishing gradient." : per_h > 1.05 ? "A growing (exploding) gradient."
+                                                                             : "Neither vanishing nor exploding.");
+        else if (per_h < 0.95)
             printf("  That is a VANISHING gradient: a vanilla RNN learns short-range patterns easily and long-range\n"
                    "  ones hardly at all - the problem the LSTM's additive cell state fixes (try `compare`).\n");
         else if (per_h > 1.05)
@@ -637,8 +640,11 @@ static void vanishing(const seq_ctx *s, const seq_survival *sv) {
                    "  clipping (the --clip norm) protects training from.\n");
         else
             printf("  It stays roughly the same size here (neither vanishing nor exploding).\n");
-        printf("  (each step multiplies by W_hh%s and by tanh' = 1 - h%s <= 1, which is why it usually shrinks)\n",
-               sym("ᵀ", "^T"), sym("²", "^2"));
+        if (cli_explain())
+            printf("  (each step multiplies by W_hh%s and by tanh' = 1 - h%s <= 1, which is why it usually shrinks)\n",
+                   sym("ᵀ", "^T"), sym("²", "^2"));
+    } else if (!cli_explain()) {
+        /* the paths' explanations below: --explain */
     } else if (lstm) {
         printf("  Along c, each step back multiplies only by the forget gate f (no weight matrix, no tanh').\n"
                "  The last column, the product of f over the later steps (mean over the cells), is what that path\n"

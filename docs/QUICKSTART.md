@@ -25,16 +25,17 @@ git clone -b v2.0.0 https://github.com/mzprog/neuromz-cli.git
 cd neuromz-cli
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release      # fetches the library and the protocol at pinned commits
 cmake --build build -j
-./build/neuromz --version
+./build/neuromz --version --full
 ```
 
 The first `cmake` downloads the NeuroMZ library and the protocol library
 (at commits pinned in `CMakeLists.txt`), so it needs the network once.
-`--version` names the program, the library and the protocol, each with
-its build (git commit and date; yours will differ):
+`--version --full` names the program, the library and the protocol, each
+with its build (git commit and date; yours will differ); `--version` alone
+prints `neuromz 2.1.0`:
 
 ```
-$ ./build/neuromz --version
+$ ./build/neuromz --version --full
 neuromz-cli 2.0.0 (build 0a5828b 2026-12-01; library 2.0.0, build 5788ea6 2026-12-01; protocol 1.0.0, build 585e4e5 2026-12-01)
 ```
 
@@ -53,7 +54,7 @@ git clone -b v2.0.0 https://github.com/mzprog/neuromz-cli.git
 cd neuromz-cli
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
-.\build\Release\neuromz.exe --version
+.\build\Release\neuromz.exe --version --full
 ```
 
 Visual Studio builds several configurations from one build directory, so
@@ -95,58 +96,46 @@ a Linux build; a Windows build prints the same numbers. Timings (`0.0s`,
 ### Create a model
 
 Give the layer sizes: 4 inputs, 8 hidden units, 3 outputs (one per
-species). NeuroMZ chooses everything else and says why:
+species). NeuroMZ chooses everything else:
 
 ```
 $ ./build/neuromz new 4 8 3 -o iris.nmz
-Input 4   4 value(s) per sample
-  dense 4->8               tanh            [default] zero-centred and smooth; in small nets it trains more reliably than relu, whose units can die
-  output 8->3              softmax         [default] several outputs -> class probabilities that sum to 1 (assumes one class per sample; for multi-label use N:sigmoid --loss mse)
-    init layer 0 (dense)   xavier          [auto]    Glorot/Xavier: Var(W) = 2/(fan_in+fan_out), keeps tanh/sigmoid layers in their useful range
-    init layer 2 (dense)   xavier          [auto]    Glorot/Xavier: Var(W) = 2/(fan_in+fan_out), keeps tanh/sigmoid layers in their useful range
-  loss                     cross_entropy   [default] cross-entropy fused with softmax has the simple, stable gradient p - t
-  normalize                none            [default] inputs are used as they are
-  optimizer                sgd             [default] gradient descent with momentum: the textbook method
-  learning rate            0.02            [default] 0.02 (x10 effective with momentum 0.9): stable for softmax+cross-entropy; 0.05 sometimes stalls
-  momentum                 0.9             [default] 0.9 averages recent gradients: smoother steps and faster progress across plateaus
-  schedule                 constant        [default] the same learning rate in every epoch
-  batch size               32              [default] mini-batches of 32 (full batch when the dataset is smaller): stable gradients, several updates per epoch
-  max epochs               5000            [default] at most 5000 passes over the data, so training always ends
-  target loss              0.07            [default] stop when the average cross-entropy <= 0.07 (~93% probability on the right class); lower mostly memorises the data
-  shuffle                  on              [default] visit samples in a new random order every epoch
-  seed                     42              [default] same seed => same initial weights and same shuffling, every run
-  device                   cpu             [auto]    no usable GPU, using the CPU
-Created a network with 67 parameters.
+Network: dense 4->8 tanh, dense 8->3 softmax
+67 parameters, loss cross_entropy, sgd lr 0.02
 Saved to iris.nmz
 ```
 
 67 parameters: 4×8 weights + 8 biases in the hidden layer, 8×3 + 3 in the
-output layer. `[default]` means NeuroMZ chose the value, `[auto]` that it
-followed from another choice, `[yours]` (not seen here) that you set it.
-Every value can be set: `neuromz help new`.
+output layer. `--explain` says why each choice was made, one line each:
+
+```
+$ ./build/neuromz new 4 8 3 --explain
+Input 4   4 value(s) per sample
+  dense 4->8               tanh            [default] zero-centred and smooth; in small nets it trains more reliably than relu, whose units can die
+  output 8->3              softmax         [default] several outputs -> class probabilities that sum to 1 (assumes one class per sample; for multi-label use N:sigmoid --loss mse)
+…
+```
+
+`[default]` means NeuroMZ chose the value, `[auto]` that it followed from
+another choice, `[yours]` that you set it. Every value can be set:
+`neuromz help new`.
 
 ### Train
 
 ```
 $ ./build/neuromz -m iris.nmz train examples/iris_train.csv -o iris.nmz
-Training on examples/iris_train.csv: 120 samples, 4 input(s), 3 output(s)
-  device: cpu [auto] no usable GPU, using the CPU
-  sgd lr 0.02, momentum 0.9, batch 32, max epochs 5000, target loss 0.07, shuffle on
-  (each epoch line: the whole training set re-evaluated after the epoch's updates; the live bar shows the last batch)
-  epoch      1   loss 1.5431     (ppl   4.68)  train accuracy  33.3%   lr 0.02        0.0s
-  epoch    250   loss 0.34155    (ppl   1.41)  train accuracy  84.2%   lr 0.02        0.0s
-  epoch    500   loss 0.23601    (ppl   1.27)  train accuracy  90.0%   lr 0.02        0.1s
-Converged after 593 epoch(s): loss 0.0699966 <= target 0.07, accuracy  97.5% on the training set, 0.1s
+Converged after 593 epochs: loss 0.0699966 <= 0.07, accuracy 97.5%, 0.1s
 Saved to iris.nmz
 ```
 
 `-m FILE` loads a model before the command, `-o FILE` saves it after.
 Training stopped when the loss over the whole training set reached the
-target loss (0.07). At epoch 1 the network guesses (33.3% for three
-classes); after 593 passes it is right on 97.5% of the training flowers.
-On a terminal you also see a live progress line; it is left out when the
-output goes to a file or a pipe. The seed is fixed (42), so the same
-command gives the same numbers every time on the same build.
+target loss (0.07): after 593 passes the network is right on 97.5% of the
+training flowers. On a terminal one line shows the progress while it runs.
+`--verbose` shows what went in, the settings and the run epoch by epoch
+(at epoch 1 the network guesses: 33.3% for three classes). The seed is
+fixed (42), so the same command gives the same numbers every time on the
+same build.
 
 ### Test
 
@@ -233,7 +222,7 @@ test examples/iris_test.csv
 
 $ ./build/neuromz --echo < lesson.txt
 > load my-iris.nmz
-Loaded my-iris.nmz: 4 input(s) → 3 output(s), 67 parameters
+Loaded my-iris.nmz: 4 inputs → 3 outputs, 67 parameters
 > predict 6.3 2.9 5.6 1.8
 output:  setosa 0.0001  versicolor 0.0310  virginica 0.9690
 predicted class: virginica (96.9%)
