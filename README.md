@@ -1330,11 +1330,11 @@ is marked `[yours]`; the rest is still explained.
 
 | | choices |
 |---|---|
-| input | a size (`784`), an image shape (`1x28x28`, `28x28`), `STEPSxFEATURES` (`500x4`: a numeric sequence when the net has a sequence layer and no conv/pool), or `text` |
+| input | a size (`784`), an image shape (`1x28x28`, `28x28`), `STEPSxFEATURES` (`500x4`: a time series when the net has a series layer: `N:proj`, `N:rnn\|lstm\|gru`, `N:last`, `N:mean`), or `text` |
 | dense | `N[:ACT][:INIT]` (or `dense:N:...`) |
 | conv | `conv:FILTERS:K[:ACT][:INIT][:stride=S][:pad=P\|same]`, `K` = `3` or `3x5` |
 | pooling, other | `pool:K[:stride=S]` (max), `pool:KxL`, `avgpool:K[xL]` (or `pool:K:avg`), `:stride=SxT`; `bn` (`batchnorm[:momentum=M][:eps=E]`); `flatten` (automatic before dense), `dropout:RATE` |
-| sequences, residual | `proj:D[:ACT][:INIT]` (a dense layer on every step), `last` / `tmean` (the last step / the mean over steps), `'res(SPEC,SPEC,...)'` (y = x + f(x); quote it in a shell) — the library's [DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md) |
+| time series, residual | `D:proj[:pos=learned\|sin\|none][:ACT][:INIT]` (first: each step's features to the width, and the positions), `W` (a block, as in text models), `W:rnn\|lstm\|gru`, `W:last` / `W:mean` (the last step / the mean over steps; W = the width it receives), then the dense head; `'res(SPEC,SPEC,...)' (y = x + f(x); quote it in a shell) — the library's [DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md) |
 | activations | `linear`, `sigmoid`, `tanh`, `relu`, `leaky_relu[=ALPHA]`, `softmax`, `gelu`, `gelu_tanh` |
 | init | `auto` (He before relu and for conv, Xavier otherwise; orthogonal for recurrent layers), `xavier`, `he`, `orthogonal` (recurrent layers only) |
 | loss | `--loss mse` (½·squared error), `cross_entropy`/`ce` (fused with a softmax output), `huber[:delta=D]`, `gaussian_nll`/`gauss` (a mean and a log-variance per target), `bce`, or heads over output ranges (`mse:0-1,bce:2`, `:w=W` weights); all but mse and ce train without a loss target |
@@ -1345,7 +1345,7 @@ is marked `[yours]`; the rest is still explained.
 | training | `--batch`, `--epochs`, `--target-loss`, `--no-shuffle`, `--seed` |
 | validation, stopping | `--val FRACTION` (the last part of the data is held out) or, for `train`, `--val-file FILE` (a separate set), `--patience N` (early stopping, keeps the best weights) |
 | recurrent | `--seq-len N` (BPTT window), `--carry`/`--no-carry` (hidden state carried between batches), `--clip NORM` |
-| sequences of numbers | `pos:learned:CTX`, `pos:sin:CTX` (position encoding; CTX = context window), `block[:heads=H][:head_dim=K][:ff=F][:gelu\|relu][:dropout=R]` (pre-LN block), the parts `attn[:heads=H][:head_dim=K]`, `ffn[:F][:gelu\|relu]`, `ln` (e.g. `new 64x4 proj:32 pos:learned:64 block last 1`); text presets `names-gpt`, `char-gpt`, `arabic-gpt` |
+| time-series blocks | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|relu][:dropout=R]` (pre-LN block, one head by default; needs `N:proj` first), e.g. `new 64x4 32:proj 32:heads=4 32:last 1`; text presets `names-gpt`, `char-gpt`, `arabic-gpt` |
 
 * `train DATA [options]` overrides the stored settings for one run;
   `set --optimizer adam --lr 0.001 ...` changes the settings saved with the model.
@@ -1512,7 +1512,7 @@ not vectorise the inner loops, so `-O3` is the default.
 
 **Recurrent text models: RNN vs LSTM vs GRU** (`sh examples/benchmark_gated.sh`,
 part of `--target bench`): the same parameter budget for the three
-architectures (`rnn:128`, `lstm:64`, `gru:75`: ±3 %), seed 42, the same
+architectures (`128:rnn`, `64:lstm`, `75:gru`: ±3 %), seed 42, the same
 machine, one thread. The validation split is the last 10 % of each text;
 early stopping with patience 3. Learning rates are the best of a small sweep
 per architecture: RNN 0.003 (names; 0.006 gave 2.108) and 0.004 (books;
@@ -1520,7 +1520,7 @@ per architecture: RNN 0.003 (names; 0.006 gave 2.108) and 0.004 (books;
 0.004/0.006 on Alice). Validation loss is in nats per character; lower is
 better.
 
-| data | RNN (rnn:128) | LSTM (lstm:64) | GRU (gru:75) |
+| data | RNN (128:rnn) | LSTM (64:lstm) | GRU (75:gru) |
 |---|---|---|---|
 | English names (5163, 36 k chars) | 2.118 · ppl 8.31 · 26 s | **2.028** · ppl 7.60 · 38 s | 2.056 · ppl 7.81 · 19 s |
 | Arabic names (504, 2.7 k chars) | 2.660 · ppl 14.30 · 2 s | **2.460** · ppl 11.70 · 3 s | 2.464 · ppl 11.75 · 2 s |
@@ -1601,7 +1601,7 @@ the same number of weights (char-gpt: 2 blocks of 32, 4 heads, context
 GRU numbers reproduce the gated benchmark's exactly (training is deterministic; the
 times are this run's). Validation loss in nats per character:
 
-| data | LSTM (lstm:64) | GRU (gru:75) | Transformer (char-gpt / names-gpt) |
+| data | LSTM (64:lstm) | GRU (75:gru) | Transformer (char-gpt / names-gpt) |
 |---|---|---|---|
 | English names | **2.028** · ppl 7.60 · 28 s | 2.056 · ppl 7.81 · 19 s | 2.097 · ppl 8.14 · 33 s |
 | Arabic names | **2.460** · ppl 11.70 · 3 s | 2.464 · ppl 11.75 · 2 s | 2.770 · ppl 15.96 · 1 s |

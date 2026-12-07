@@ -1,6 +1,6 @@
 #!/bin/sh
 # benchmark_gated.sh — RNN vs LSTM vs GRU with about the same number of
-# weights (rnn:128, lstm:64, gru:75: within ±3% of each other) on the four
+# weights (128:rnn, 64:lstm, 75:gru: within ±3% of each other) on the four
 # example texts: validation loss, perplexity, training time, samples, and the
 # gradient-survival comparison of the trained models. Learning rates are the
 # best of a small sweep per architecture (README: gated layers take a larger step). The

@@ -1,7 +1,7 @@
 #!/bin/sh
 # benchmark_transformer.sh — a small decoder-only Transformer against
 # the LSTM and the GRU of benchmark_gated.sh with about the same number of weights
-# (char-gpt 32 043 / lstm:64 32 107 / gru:75 32 400 on Alice), on Alice and on
+# (char-gpt 32 043 / 64:lstm 32 107 / 75:gru 32 400 on Alice), on Alice and on
 # Kalila wa-Dimna; then the best Transformer that trains in about 20 minutes
 # on one laptop core; the KV cache; the
 # attention patterns of the trained models; the gradient-survival comparison.

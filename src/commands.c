@@ -1049,7 +1049,7 @@ static int cmd_quit(cli_state *st, int argc, char **argv) {
 }
 
 static const cmd k_cmds[] = {
-    {"new", cmd_new, "new INPUT LAYER... [options]  |  new text LENGTH embed:WIDTH LAYER... SIZE:out [options]  |  new --preset NAME",
+    {"new", cmd_new, "new INPUT LAYER... [options]  |  new STEPSxFEATURES [W:proj] LAYER... W:last HEAD... [options]  |  new text LENGTH embed:WIDTH LAYER... SIZE:out [options]  |  new --preset NAME",
      "Create a network. INPUT is a size (784) or an image shape (1x28x28, or 28x28).\n"
      "  Layers (each one argument):\n"
      "    N[:ACT][:INIT]                     dense layer, e.g. 64:relu, 10:softmax, 4:tanh:xavier\n"
@@ -1059,8 +1059,15 @@ static const cmd k_cmds[] = {
      "  activations: linear sigmoid tanh relu leaky_relu[=ALPHA] softmax gelu gelu_tanh\n"
      "  inits: auto xavier he (orthogonal: recurrent layers)\n"
      "  More layers: pool:KxL | avgpool:K[xL] [:stride=SxT]   bn[:momentum=M][:eps=E]   'res(SPEC,...)' (y = x + f(x))\n"
-     "    numeric sequences: INPUT STEPSxFEATURES (e.g. 500x4) with rnn/lstm/gru:H or proj:D [pos, block],\n"
-     "    then last | tmean (one vector per sequence) before a dense head\n"
+     "  Time series, every layer written:\n"
+     "    new 64x4 32:proj 32 32:heads=4 32:last 1:linear\n"
+     "    64x4         64 steps of 4 features each\n"
+     "    32:proj      optional, first: each step's features become 32 numbers, the model's width, with\n"
+     "                 their position [:pos=learned (the default with blocks) | :pos=sin | :pos=none] [:ACT]\n"
+     "    32           a Transformer block, as in text models (needs N:proj before it)\n"
+     "    32:lstm      a recurrent layer (32:rnn, 32:lstm, 32:gru): reads the features directly, no proj needed\n"
+     "    32:last      the last step (32:mean: the mean over the steps); the number = the width it receives\n"
+     "    1:linear     then the dense head, e.g. 16:relu 1:linear\n"
      "  Text models, every layer written:\n"
      "    new text 320 embed:64 64 64 96:out --length 120 --end \"_agent_done_\"\n"
      "    320          the model's maximum text length (a Transformer's context; a recurrent model's\n"

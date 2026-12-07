@@ -21,6 +21,11 @@ and `--explain`.
 - **Docs: `.nmzd` for large series,** with read times: 863,951 rows of six
   price columns, 1.00 s from CSV, 0.09 s from `.nmzd` (`pack --f64-columns
   auto`, the same windows); `docs/USING-NEUROMZ.md`, section 3.
+- **Time-series models are written like text models:** `new 64x4 32:proj 32
+  32:heads=4 32:last 1:linear` (the steps and features, an optional `N:proj`
+  with the positions, a block per number, `W:rnn|lstm|gru`, `W:last` or
+  `W:mean`, then the dense head) replaces `proj:32 pos:learned:64 block last`;
+  an old command is refused with its new form.
 - **Text models are written layer by layer:** `new text 320 embed:64 64 64
   96:out --length 120 --end "_agent_done_"` (the length, embed, a block per
   number, `W:rnn|lstm|gru`, and the output whose number is the vocabulary's

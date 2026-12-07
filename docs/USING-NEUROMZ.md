@@ -403,9 +403,9 @@ neuromz new --preset mnist-cnn -o m.nmz           # a preset
 | pooling | `pool:K[:stride=S]` (max), `pool:KxL`, `avgpool:K[xL]` or `pool:K:avg`, `:stride=SxT` |
 | `bn`, `flatten`, `dropout:RATE` | batch normalisation (`batchnorm[:momentum=M][:eps=E]`); a flatten is inserted automatically before dense layers |
 | residual | `'res(SPEC,SPEC,...)'`: y = x + f(x), f the specs in order (quote it in a shell) |
-| numeric sequences | input `STEPSxFEATURES` (`32x4`) with a sequence layer: `rnn`/`lstm`/`gru`, `proj:D[:ACT]` (dense on every step, before a `pos`/`block`), then `last` or `tmean` ([T, H] → [H]) |
+| time series | input `STEPSxFEATURES` (`32x4`): `D:proj[:pos=learned\|sin\|none][:ACT]` (first, optional: each step's features to the width D, with positions), `W` blocks, `W:rnn`/`W:lstm`/`W:gru`, then `W:last` or `W:mean` ([T, W] → [W]) and the dense head |
 | text models | `new text LENGTH embed:WIDTH[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`, e.g. `new text 320 embed:64 64 64 96:out --length 120 --end "_agent_done_"`: the length (the context), embed (the width, with positions), a plain number a Transformer block of that width (`:heads=H`, `:ff=F`, `:head_dim=K`, `:gelu\|gelu_tanh\|relu`, `:dropout=R`), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `dropout:R`, and the output, whose number is the vocabulary's size; `--vocab ascii\|FILE`, `--bpe N` (learn a tokenizer from `--vocab FILE`) or `--tokenizer DIR\|FILE.nmz`; `--length`, `--temperature`, `--end` stored for `generate` |
-| Transformer parts (numeric sequences) | `pos:learned:CTX` / `pos:sin:CTX`, `block[:heads=H][:head_dim=K][:ff=F][:gelu\|gelu_tanh\|relu][:dropout=R]`, `attn`, `ffn`, `ln` |
+| Transformer blocks (time series) | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|gelu_tanh\|relu][:dropout=R]`, one head by default, after `D:proj` (e.g. `new 64x4 32:proj 32:heads=4 32:last 1`) |
 
 Activations: `linear sigmoid tanh relu leaky_relu[=ALPHA] softmax` (and
 `gelu`, `gelu_tanh` in Transformer blocks). Inits: `auto xavier he`
@@ -835,7 +835,7 @@ Four months of 30-minute price bars of two symbols (`time,symbol,open,high,low,c
 ```sh
 for m in 01 02 03 04; do neuromz pack 2024-$m.csv; done      # 2024-MM.nmzd: half the bytes, read 10x faster
 printf '2024-01.nmzd\n2024-02.nmzd\n2024-03.nmzd\n' > months.txt
-neuromz new 32x4 lstm:16 last 1 --name bars                   # numbers in sequence: [32 steps, 4 features]
+neuromz new 32x4 16:lstm 16:last 1 --name bars               # a time series: [32 steps, 4 features]
 DATA="--window 32 --stride 4 --inputs open..close --targets next_move --series symbol --window-scale last --scale-ref close"
 neuromz -m bars train @months.txt --shuffle-files --seed 1 --val-file 2024-04.nmzd \
         --patience 3 --lr-steps 3e-3x6,1e-3 --epochs 30 --target-loss 0 $DATA
@@ -912,10 +912,10 @@ beside regression outputs with heads, e.g. `--loss "mse:0-1,bce:2"`
 
 Stated as they are in 2.0.0:
 
-* **Numbers in sequence** (`new 32x4 lstm:16 last 1`) feed recurrent and
-  Transformer layers (with `proj:D` before a `pos`/`block`); text models
+* **Numbers in sequence** (`new 32x4 16:lstm 16:last 1`) feed recurrent and
+  Transformer layers (with `D:proj` before the blocks); text models
   still take token ids. On a GPU the new layers (`pool2d`, `bn`,
-  `res(...)`, `last`, `tmean`) have device kernels; the losses (`huber`,
+  `res(...)`, `W:last`, `W:mean`) have device kernels; the losses (`huber`,
   `gauss`, heads) compute on the host (measured: the transfer is small
   beside the step).
 * **`--val F` takes the last fraction of the file, unshuffled.** Shuffle the

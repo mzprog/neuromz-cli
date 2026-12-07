@@ -394,7 +394,10 @@ check 0 "^Trained 1 epoch" "$B" -m "$T/nz3.nmz" train "$T/m1.csv" --normalize-gr
 # windows cut from a series, and numbers in sequence for a recurrent net
 awk 'function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647 } BEGIN { seed = 7 + 7; p = 100; print "sym,open,close,next"; for (i = 0; i < 120; i++) { s = i < 60 ? "A" : "B";
     o = p; p = p + rnd() - 0.5; printf "%s,%.4f,%.4f,%.4f\n", s, o, p, p + 0.1 } }' >"$T/ser.csv"
-check 0 "Saved" "$B" new 6x2 lstm:6 last 1 -o "$T/w.nmz"
+check 0 "Saved" "$B" new 6x2 6:lstm 6:last 1 -o "$T/w.nmz"
+check 0 "block 6x8->6x8 *2 heads x 4" "$B" new 6x2 8:proj 8:heads=2 8:mean 4:relu 1:linear --explain
+check 1 "^       new 64x4 32:proj 32:heads=4 32:last 1$" "$B" new 64x4 proj:32 pos:learned:64 block last 1
+check 1 "Transformer blocks need N:proj first" "$B" new 64x4 8 8:last 1
 check 0 "windows of 6 rows x 2 features" "$B" --verbose -m "$T/w.nmz" train "$T/ser.csv" --window 6 --stride 2 --inputs open,close \
     --targets next --series sym --window-scale last --scale-ref close --scale-targets same --epochs 2
 check 0 "Tested on" "$B" -m "$T/w.nmz" test "$T/ser.csv" --window 6 --inputs open,close --targets next --series sym \
@@ -479,7 +482,7 @@ check 1 "not in the model's vocabulary" "$B" -m "$T/ar.nmz" train examples/names
 check 1 "at least 2 characters" "$B" -m "$T/n.nmz" trace --text "A"
 check 1 "^error: 53:out: the vocabulary has 96 characters (printable ASCII and newline, --vocab ascii); write 96:out$" "$B" new text 16 embed:8 8:rnn 53:out
 check 1 "^error: a text model needs embed:N after its length, e.g. new text 320 embed:64 64 64 96:out$" "$B" new text 16 8:rnn 96:out
-check 1 "need a sequence: numbers as STEPSxFEATURES" "$B" new 4 rnn:8 3
+check 1 "'rnn:8' is the old form of a sequence layer" "$B" new 4 rnn:8 3
 check 1 "text model" "$B" -m "$T/xor.nmz" generate
 # a text model written layer by layer: one line; every refusal says what to write
 check 0 "^text 320 -> embed 64 -> block 64 -> block 64 -> out 96   (126,816 parameters)$" "$B" new text 320 embed:64 64 64 96:out --length 120 --end "_agent_done_" --seed 42 -o "$T/agent.nmz"
@@ -656,7 +659,7 @@ check 0 "ATTENTION HEATMAP" "$B" -m "$T/ga.nmz" trace --text "سارة"
 check 0 "WHAT EACH HEAD" "$B" -m "$T/ga.nmz" show attention --data examples/names_ar.txt --chars 100 --ascii
 check 0 "^text 32 -> embed 32 -> block 32 -> block 32 -> out 53 " "$B" new --preset names-gpt --epochs 1 --seed 42 -o "$T/ngp.nmz"
 check 1 "carry does not apply" "$B" new text 8 embed:8 8 53:out --vocab examples/names_en.txt --carry
-check 1 "need a sequence: numbers as STEPSxFEATURES" "$B" new 4 block 2
+check 1 "'block' is the old form of a sequence layer" "$B" new 4 block 2
 check 1 "heads needs a positive" "$B" new text 8 embed:8 8:heads=x 53:out --vocab examples/names_en.txt
 check 1 "4 heads do not split the width 10" "$B" new text 8 embed:10 10:heads=4 53:out --vocab examples/names_en.txt
 check 1 "pos=learned (a learned vector per position, the default) or pos=sin" "$B" new text 8 embed:8:pos=foo 8 53:out --vocab examples/names_en.txt
@@ -1141,7 +1144,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "client.hashes hit" sh -c "NEUROMZ_TIMING=1 '$B' --json --profile srv -m sm-st train '$T/m1.csv' --epochs 1 2>&1 >/dev/null"
     check_not 0 "timing:" sh -c "NEUROMZ_TIMING=1 '$B' --json --profile srv -m sm-st train '$T/m1.csv' --epochs 1 2>/dev/null"
     check 0 '"timings": \[{"at": [0-9.]*, "step": [0-9.]*, "what": ' sh -c "NEUROMZ_TIMING=1 '$B' --json --profile srv -m sm-st train '$T/m1.csv' --epochs 1 2>/dev/null"   # NEUROMZ_TIMING=1 with --json
-    check 0 "^Network: " "$B" --profile srv new 6x2 lstm:6 last 1 --name sm-w --overwrite
+    check 0 "^Network: " "$B" --profile srv new 6x2 6:lstm 6:last 1 --name sm-w --overwrite
     check 0 "Training model sm-w" "$B" --verbose --profile srv -m sm-w train "$T/ser.csv" --window 6 --stride 2 --inputs open,close \
         --targets next --series sym --window-scale last --scale-ref close --scale-targets same --epochs 1
     # a job of lazy windows says its real counts
@@ -1150,7 +1153,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 '"train_samples": [1-9]' "$B" --json --profile srv -m sm-w train "$T/ser.csv" --window 6 --inputs open,close --targets next --epochs 1
     check 0 "/[0-9]* mini-batches (100%)" "$B" --profile srv jobs list --state succeeded   # real progress
     # one bar file, both splits, on the server too: the same validation loss as here
-    check 0 "Saved" "$B" new 6x2 lstm:6 last 1 --seed 5 -o "$T/vw.nmz"
+    check 0 "Saved" "$B" new 6x2 6:lstm 6:last 1 --seed 5 -o "$T/vw.nmz"
     check 0 "Uploaded" "$B" --verbose --profile srv load "$T/vw.nmz"
     VW="--window 6 --inputs open,close --targets next --window-rows tr --val-file $T/split.csv --val-window-rows va --epochs 2"
     # shellcheck disable=SC2086
