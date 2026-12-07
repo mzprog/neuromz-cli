@@ -1111,7 +1111,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
         tr.loss = s.loss;
         tr.accuracy = s.acc;
         tr.val_loss = s.vloss;
-        tr.val_accuracy = NAN;
+        tr.val_accuracy = s.vacc;
         tr.best_epoch = (int)s.best;
         tr.converged = s.converged;
         tr.n_train = (int)s.n_train;

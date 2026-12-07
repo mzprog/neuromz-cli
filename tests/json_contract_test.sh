@@ -186,6 +186,23 @@ if [ -n "$SRV" ] && [ -f "$SRV" ]; then
     export NEUROMZ_CLIENT_CONFIG
     run ok --profile srv new 2 4 1 --name jx
     run ok --profile srv -m jx train xor.csv --epochs 3
+    # a training on the server with a validation split: the step's val_accuracy is the server's (it was null)
+    count=$((count + 1))
+    "$B" --json --profile srv -m jx train xor.csv --epochs 3 --val 0.5 >"$T/out" 2>"$T/err"
+    if why=$("$PY" - "$T/out" 2>&1 <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+st = [s for s in d["steps"] if s.get("step") == "train"][0]
+v = st.get("val_accuracy")
+if not isinstance(v, (int, float)) or not 0 <= v <= 1:
+    sys.exit("val_accuracy %r (val_loss %r)" % (v, st.get("val_loss")))
+EOF
+    ); then
+        echo "ok   --profile srv train --val: val_accuracy"
+    else
+        echo "FAIL --profile srv train --val: $why"
+        fails=$((fails + 1))
+    fi
     run ok --profile srv -m xor.nmz predict 1 1
     run ok --profile srv -m xor.nmz predict 1 1          # the same file: not uploaded again
     run ok --profile srv -m jx test xor.csv

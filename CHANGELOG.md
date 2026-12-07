@@ -148,6 +148,7 @@ and `--explain`.
 - **Tab completion lists no `.` and `..`,** and a folder is completed with the separator the
   word already uses.
 - **The GPU memory line after training is printed once** (twice with `--verbose`).
+- **`--json` of a training on a server has its `val_accuracy`** (it was always null).
 
 ## 2.0.0 — 2026-12-02
 
