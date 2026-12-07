@@ -875,13 +875,16 @@ static int set_device(cli_state *st, const char *d) {
     return 0;
 }
 
-/* generation settings: length N, temperature X, end TEXT ("none" clears a number, "" the end). Returns 1 when
+/* generation settings: length N, temperature X, end TEXT, chat-user TEXT, chat-agent TEXT ("none" clears a number,
+ * "" a text). Returns 1 when
  * argv[*i] is one (*i at its value), 0 when not, -1 on a bad value (printed). */
 int cli_gen_setting(int argc, char **argv, int *i, cli_gen_set *gs) {
     const char *a = argv[*i], *v;
     long n;
     double d;
-    if (strcmp(a, "length") && strcmp(a, "temperature") && strcmp(a, "end")) return 0;
+    if (strcmp(a, "length") && strcmp(a, "temperature") && strcmp(a, "end") && strcmp(a, "chat-user") &&
+        strcmp(a, "chat-agent"))
+        return 0;
     if (*i + 1 >= argc) return cli_fail("set %s needs a value%s", a), -1;
     v = argv[++*i];
     if (!strcmp(a, "length")) {
@@ -898,10 +901,48 @@ int cli_gen_setting(int argc, char **argv, int *i, cli_gen_set *gs) {
         gs->has_temperature = 1;
     } else {
         cli_unescape((char *)v); /* \n and \\, as in every text option */
-        gs->end = v;
-        gs->has_end = 1;
+        if (!strcmp(a, "end")) {
+            gs->end = v;
+            gs->has_end = 1;
+        } else if (!strcmp(a, "chat-user")) {
+            gs->chat_user = v;
+            gs->has_chat_user = 1;
+        } else {
+            gs->chat_agent = v;
+            gs->has_chat_agent = 1;
+        }
     }
     return 1;
+}
+
+/* a stored text in quotes, a newline as \n */
+static void put_quoted(const char *s) {
+    putchar('"');
+    for (; *s; s++) {
+        if (*s == '\n') fputs("\\n", stdout);
+        else if (*s == '\\') fputs("\\\\", stdout);
+        else putchar(*s);
+    }
+    putchar('"');
+}
+
+void cli_print_chat_format(const nmz_net *net) {
+    const char *u = nmz_net_chat_user(net), *a = nmz_net_chat_agent(net);
+    if (!u && !a) {
+        printf("none (set chat-user TEXT and chat-agent TEXT)\n");
+    } else {
+        printf("user ");
+        if (u) put_quoted(u);
+        else printf("none");
+        printf(", agent ");
+        if (a) put_quoted(a);
+        else printf("none");
+        printf("\n");
+    }
+    cli_json_begin_obj("chat");
+    cli_json_str("user", u ? u : "");
+    cli_json_str("agent", a ? a : "");
+    cli_json_end_obj();
 }
 
 /* --json: "generate": {"length" (0: none), "temperature" (the one used), "end" ("": none)} */
@@ -976,15 +1017,23 @@ static int cmd_set(cli_state *st, int argc, char **argv) {
     }
     if (gen) { /* stored with the model */
         if (!nmz_net_vocab(st->net) && !nmz_net_tokenizer(st->net))
-            return fail("length, temperature and end are a text model's generation settings%s", NULL);
+            return fail("length, temperature, end, chat-user and chat-agent are a text model's generation settings%s", NULL);
         if ((gs.has_length && nmz_net_set_gen_length(st->net, gs.length) != NMZ_OK) ||
             (gs.has_temperature && nmz_net_set_gen_temperature(st->net, (float)gs.temperature) != NMZ_OK) ||
-            (gs.has_end && nmz_net_set_gen_end(st->net, gs.end) != NMZ_OK))
+            (gs.has_end && nmz_net_set_gen_end(st->net, gs.end) != NMZ_OK) ||
+            (gs.has_chat_user && nmz_net_set_chat_user(st->net, gs.chat_user) != NMZ_OK) ||
+            (gs.has_chat_agent && nmz_net_set_chat_agent(st->net, gs.chat_agent) != NMZ_OK))
             return lib_fail("set");
         st->dirty = 1;
-        printf("Generation: ");
-        cli_print_gen_settings(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net), nmz_net_gen_end(st->net));
-        cli_json_gen(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net), nmz_net_gen_end(st->net));
+        if (gs.has_length || gs.has_temperature || gs.has_end) {
+            printf("Generation: ");
+            cli_print_gen_settings(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net), nmz_net_gen_end(st->net));
+            cli_json_gen(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net), nmz_net_gen_end(st->net));
+        }
+        if (gs.has_chat_user || gs.has_chat_agent) {
+            printf("Chat: ");
+            cli_print_chat_format(st->net);
+        }
         if (!mask) return 0;
     }
     *nmz_net_train_config(st->net) = o;
@@ -1082,6 +1131,7 @@ static const cmd k_cmds[] = {
      "    --vocab ascii (printable ASCII and newline, the default) | --vocab FILE (the characters of FILE)\n"
      "    --bpe N (a byte-level BPE of N tokens learned from --vocab FILE) | --tokenizer DIR|FILE.nmz\n"
      "    --length N, --temperature X (0.7), --end TEXT: stored with the model for generate (`set` changes them)\n"
+     "    --chat-user TEXT, --chat-agent TEXT: chat's turn format, stored with the model (e.g. \"User said:\\n\")\n"
      "    --seed N (without it, new random weights each time), --items/--no-items, --strip-diacritics\n"
      "    (Arabic tashkeel + tatweel), --unify-alef (أ إ آ -> ا)\n"
      "    Transformer defaults: AdamW (weight decay 0.1 on weight matrices), warm-up + cosine per batch, clip 1\n"
@@ -1219,13 +1269,14 @@ static const cmd k_cmds[] = {
      "  that extends the previous one (text and output) encodes only its new part (a chat's history).\n"
      "  A program driving the shell: `neuromz --marker TEXT` prints TEXT after each command."},
     {"chat", cmd_chat, "chat [--say TEXT ...] [--length N] [--temperature X] [--top-k K] [--seed S]",
-     "A conversation with a text model that has a BPE tokenizer (a dialogue fine-tune, or an imported model):\n"
-     "  each line you type is a turn; the model answers in the format it was trained on\n"
-     "  (\"User: ...\" / \"Assistant: ...\", conversations separated by <|endoftext|>) and stops at the end of\n"
-     "  its turn (the next \"User:\", <|endoftext|>, the model's end text, or its length in tokens: the\n"
-     "  model's, or --length N; without one, chat says so). The history keeps the newest turns that fit the\n"
-     "  context window. --say TEXT (repeatable) plays scripted turns instead of reading them; /reset starts\n"
-     "  over, /quit ends. Defaults: the model's temperature (0.7 when it has none), top-k 40."},
+     "A conversation with a text model (characters or BPE tokens) in the format it was trained on, stored with\n"
+     "  the model: set chat-user \"User said:\\n\" chat-agent \"Agent said:\\n\" (or new ... --chat-user TEXT\n"
+     "  --chat-agent TEXT); without both, chat says how to set them. Each line you type is a turn: chat writes\n"
+     "  the history as user prefix + line + newline + agent prefix, and the model answers with its length and\n"
+     "  temperature until its end text, the next user prefix, or the length (--length N; without one, chat\n"
+     "  says so). The turns are printed as the model reads them. The history keeps the newest turns that fit\n"
+     "  the context window. --say TEXT (repeatable) plays scripted turns instead of reading them; /reset\n"
+     "  starts over, /quit ends. Defaults: the model's temperature (0.7 when it has none), top-k 40."},
     {"compare", cmd_compare, "compare MODEL.nmz [MODEL.nmz ...] (--text TEXT | --data FILE [--from K] [--chars N]) [--layer N] [--full]",
      "Gradient survival side by side: for each trained text model (e.g. an rnn, an lstm and a gru\n"
      "  trained on the same data), how much of the LAST character's loss gradient reaches the step k\n"
@@ -1257,9 +1308,10 @@ static const cmd k_cmds[] = {
      "  the architecture is read from config.json beside the weights, or from the GGUF file; the model\n"
      "  gets the same arithmetic and its tokenizer. A .bin is read without running any of its code.\n"
      "  Then generate, chat, train, save. --verbose shows the format, the settings and each step."},
-    {"set", cmd_set, "set OPTION VALUE ...  |  set length N|none  temperature X|none  end TEXT",
+    {"set", cmd_set, "set OPTION VALUE ...  |  set length N|none  temperature X|none  end TEXT  chat-user TEXT  chat-agent TEXT",
      "A text model's generation settings: set length 150, set temperature 0.5, set end \"_done_\"\n"
-     "  (several at once; none, or end \"\", removes one); generate and chat use them.\n"
+     "  (several at once; none, or end \"\", removes one); generate and chat use them. chat's turn format:\n"
+     "  set chat-user \"User said:\\n\" chat-agent \"Agent said:\\n\" (\\n is a newline; \"\" removes one).\n"
      "  Change the stored training configuration (--lr, --optimizer, --schedule, --batch, --epochs, ...)\n"
      "  or the input normalization (--normalize none|minmax|zscore; refitted at the next train).\n"
      "  set --device auto|cpu|cuda: where this session's networks compute from now on (no network needed;\n"
@@ -1394,7 +1446,7 @@ static const struct {
     {"Inside a model", "gradcheck", "backpropagation against numerical gradients"},
     {"Inside a model", "compare", "how far the gradient reaches back, model by model"},
     {"Text", "generate", "sample text from a text model"},
-    {"Text", "chat", "a conversation with a BPE text model"},
+    {"Text", "chat", "a conversation with a text model, in its own turn format"},
     {"Server", "status", "a model's training stages: done, running (time left), waiting"},
     {"Server", "jobs", "the server's jobs: list, show, wait, output, cancel, retry, delete"},
     {"Server", "datasets", "datasets on the server: list, upload, delete"},

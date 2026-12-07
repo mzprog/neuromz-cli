@@ -165,7 +165,8 @@ event with `type`, `layer`, and only what applies (`time_step`, `detail`,
 
 `generate`: one running text: `text` (and `cached_tokens` in a shell
 session); several (`--count`): `texts` (`seed`, `text`); a line-per-item
-model: `items` (`text`, `known`). `chat --say`: the turns.
+model: `items` (`text`, `known`). `chat --say`: the turns (`user`, `agent`).
+`set` and `show` of a text model: `chat` (`user`, `agent`: the turn format, `""` = none).
 
 ```json
 {"step": "generate", "ok": true, "items": [{"text": "ubJRisYxAMNPRRaKYKtFugNhJstgkqBzHzWaDOHHhrvR", "known": false}, "..."]}

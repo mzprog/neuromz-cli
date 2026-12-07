@@ -371,16 +371,23 @@ Agent said:
   all of them train)`.
 
 Models with a byte-level BPE tokenizer (`--bpe N` or `--tokenizer`) read
-running text in tokens; separate documents with `<|endoftext|>`. The
-dialogue format `chat` expects:
+running text in tokens; separate documents with `<|endoftext|>`.
+
+`chat` writes a conversation in the turn format stored with the model:
+a user prefix before each of your lines and an agent prefix before each
+answer (`set chat-user "User: " chat-agent "Assistant: "`, or `new ...
+--chat-user TEXT --chat-agent TEXT`; `\n` is a newline). Train on text in
+the same format, for example:
 
 ```text
 User: What is a black hole?
 Assistant: A region of space where gravity ...
 User: How big is it?
 Assistant: ...
-<|endoftext|>User: next conversation ...
 ```
+
+Character models and BPE models chat the same way; a model without the two
+prefixes is refused, with the `set` command to run.
 
 ## 4. Creating a model
 
@@ -538,7 +545,7 @@ neuromz -m iris.nmz test iris.csv                 # loss, accuracy, confusion ma
 neuromz -m iris.nmz predict 5.1 3.5 1.4 0.2       # one sample, raw values (the model normalises)
 neuromz -m m.nmz predict --sample 3 --data mnist:test
 neuromz -m story.nmz generate --length 200 --temperature 0.8 --top-k 40 --seed 1
-neuromz -m dialog.nmz chat --say "Hello"          # BPE dialogue models
+neuromz -m dialog.nmz chat --say "Hello"          # in the model's turn format (set chat-user, chat-agent)
 neuromz import gpt2/ -o gpt2.nmz                  # a checkpoint made elsewhere (safetensors + config.json)
 neuromz import model.f16.gguf -o m.nmz            # a GGUF file (F32/F16/BF16); .bin and ONNX weights too
 neuromz -m F show                                 # layers, normalisation, parameters, stored config

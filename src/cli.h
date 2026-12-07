@@ -168,13 +168,14 @@ void cli_unescape_text_options(int argc, char **argv); /* --text, --stop, --say,
 int cli_generate_text(int argc, char **argv, const char **text, char **owned);
 /* generation settings stored with a text model: set length N | temperature X | end TEXT */
 typedef struct cli_gen_set {
-    int has_length, length, has_temperature, has_end;
+    int has_length, length, has_temperature, has_end, has_chat_user, has_chat_agent;
     double temperature;
-    const char *end;
+    const char *end, *chat_user, *chat_agent;
 } cli_gen_set;
 int cli_gen_setting(int argc, char **argv, int *i, cli_gen_set *gs);
 void cli_print_gen_settings(int length, double temperature, const char *end); /* one line, with its newline */
 void cli_json_gen(int length, double temperature, const char *end);
+void cli_print_chat_format(const nmz_net *net); /* `chat user "..." agent "..."`, or how to set them; --json "chat" */
 void cli_print_text_line(const char *line, long long params); /* after `new text` */           /* --json: "generate": {...} */
 void cli_text_escape(int on);                         /* generate --escape */
 void cli_put_text(const char *p, size_t n);           /* generated text, escaped with --escape */

@@ -451,12 +451,17 @@ The first six rules are the same in every NeuroMZ repository.
 - **The shell's generation session** (`st->gen`): a `generate` extending the previous text and
   output encodes only the new part; any other command or a new net drops it (they may touch its
   state; the cost is one full encoding). JSON `cached_tokens`; a timing line.
-- **`chat` is generation in a dialogue format, nothing more:** a BPE text model fine-tuned on `User:
-  …` / `Assistant: …` lines, conversations split by `<|endoftext|>` (OASST1). The prompt ends with
-  `Assistant:`, generation stops at `"\nUser:"` or with `stop_at_end`, and the history is cut from
-  the oldest turn, whole turns only, so it plus min(length, a third of the context) fits. No system
-  prompt or special tokens (fine-tuning here adds none; other formats use `generate --stop`). It
-  uses the model's stored settings; `--say TEXT` (repeatable) scripts a turn.
+- **`chat` is generation in the model's own turn format, nothing more:** the format is data stored
+  with the model (a user prefix and an agent prefix: `set chat-user`, `set chat-agent`, `new
+  --chat-user/--chat-agent`), never built into the program, so any text model (characters or BPE,
+  made here or imported) chats in the format it was trained on; without both prefixes chat refuses,
+  naming the `set` command. Each turn is user prefix + line + newline + agent prefix; an answer is
+  followed by a newline in the history unless it ends with one or the user prefix starts with one.
+  Generation stops at the model's end text, at the next user prefix or with `stop_at_end`; the
+  history is cut from the oldest turn, whole turns only, so it plus min(length, a third of the
+  context) fits (characters or tokens; a recurrent model has no window). Turns are printed as the
+  model reads them. It uses the model's stored settings; `--say TEXT` (repeatable) scripts a turn.
+  The prefixes are set on a local file: chat runs locally.
 
 ## Server commands
 

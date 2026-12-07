@@ -13,8 +13,8 @@ LSTM and GRU gates, and attention.
   advanced path (every layer and training knob is an argument)
 * presets for MNIST, CIFAR-10, names, Alice in Wonderland and Arabic prose
   (CNN, RNN, LSTM, Transformer), each with a one-line reason per choice
-* byte-level BPE text models (`new text … --bpe N`), `chat` with a dialogue
-  model, and models made elsewhere (`import FILE|DIR`: safetensors, GGUF,
+* byte-level BPE text models (`new text … --bpe N`), `chat` with any text
+  model in its own turn format, and models made elsewhere (`import FILE|DIR`: safetensors, GGUF,
   PyTorch `.bin` or ONNX weights of an architecture NeuroMZ knows)
 * `trace` / `step` (one pass, every number), `gradcheck`, `compare` (how much
   gradient survives N steps back, RNN vs LSTM vs GRU vs Transformer),
@@ -1266,24 +1266,31 @@ characters, so they stay for character models.
 ### `chat`
 
 ```sh
+neuromz -m dialog.nmz set chat-user "User: " chat-agent "Assistant: " -o dialog.nmz   # the model's turn format
 neuromz -m dialog.nmz chat                                   # type a turn, Enter; /reset, /quit
 neuromz -m dialog.nmz chat --say "What is a black hole?" --say "How big is it?" --seed 1
 ```
 
-The conversation is written in the format the model was fine-tuned on —
+The turn format is data stored with the model, the text before a user's
+line and the text before the model's answer: `set chat-user TEXT` and
+`set chat-agent TEXT` (`\n` is a newline), or `new ... --chat-user TEXT
+--chat-agent TEXT`. A model without them is refused, saying how to set
+them; nothing is built in, so a character model and a BPE model, made here
+or imported, chat the same way in their own format. The conversation is
+written as the model was trained on it —
 
 ```text
-<|endoftext|>User: What is a black hole?
+User: What is a black hole?
 Assistant: …
 User: How big is it?
-Assistant:
+Assistant: 
 ```
 
-— and each answer stops at the end of its turn: the next `User:`,
-`<|endoftext|>`, or `--length` tokens (default 200). When the history no
-longer fits the context window, the oldest turns are dropped (and you are
-told). Defaults: temperature 0.8, top-k 40 (`--temperature`, `--top-k`,
-`--seed`). `chat` runs in local mode.
+— and each answer stops at the model's end text, at the next user prefix,
+or after its length (`--length N`). When the history no longer fits the
+context window, the oldest turns are dropped (and you are told). Defaults:
+the model's temperature, top-k 40 (`--temperature`, `--top-k`, `--seed`).
+`chat` runs in local mode.
 
 ### Importing a model
 
@@ -1292,6 +1299,7 @@ told). Defaults: temperature 0.8, top-k 40 (`--temperature`, `--top-k`,
 neuromz import gpt2/ -o gpt2.nmz
 neuromz -m gpt2.nmz generate "The meaning of life is" --length 40 --temperature 0.0001
 neuromz -m gpt2.nmz train dialogs.txt --optimizer adamw --lr 5e-5 --batch 4 --seq-len 256 -o gpt2-chat.nmz
+neuromz -m gpt2-chat.nmz set chat-user "User: " chat-agent "Assistant: " -o gpt2-chat.nmz   # dialogs.txt's format
 neuromz -m gpt2-chat.nmz chat --length 200
 ```
 

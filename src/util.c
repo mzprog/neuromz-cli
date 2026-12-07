@@ -817,9 +817,10 @@ void cli_unescape(char *s) {
 }
 
 /* the values of the options that take text, before any command reads them: --text (trace, step,
- * gradcheck, show gates and attention, compare), --stop, --say, --end (generate's text: cli_generate_text) */
+ * gradcheck, show gates and attention, compare), --stop, --say, --end, --chat-user, --chat-agent (generate's text:
+ * cli_generate_text) */
 void cli_unescape_text_options(int argc, char **argv) {
-    static const char *const k[] = {"--text", "--stop", "--say", "--end", NULL};
+    static const char *const k[] = {"--text", "--stop", "--say", "--end", "--chat-user", "--chat-agent", NULL};
     int i, j;
     for (i = 1; i < argc; i++)
         for (j = 0; k[j]; j++) {

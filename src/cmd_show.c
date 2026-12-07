@@ -714,6 +714,8 @@ int cmd_show(cli_state *st, int argc, char **argv) {
                 cli_print_gen_settings(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net),
                                        nmz_net_gen_end(st->net));
                 cli_json_gen(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net), nmz_net_gen_end(st->net));
+                printf("  chat         ");
+                cli_print_chat_format(st->net);
             }
         } else {
             print_shape(nmz_net_layer(st->net, 0));

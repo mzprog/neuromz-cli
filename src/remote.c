@@ -1521,6 +1521,10 @@ static int r_set(cli_state *st, int argc, char **argv) {
         if (g2 < 0) return 1;
         if (g2 > 0) gen = 1, i = j;
     }
+    if (gs.has_chat_user || gs.has_chat_agent)
+        return cli_fail("chat-user and chat-agent are set on a model file on this computer, where chat runs (`save "
+                        "FILE` downloads this model)%s",
+                        "");
     if (gen && need_cap(st, "generate-settings", "set length, temperature or end")) return 1;
     begin(&r, "models.set");
     nmzp_mw_kstr(&r.w, "name", st->remote.model);

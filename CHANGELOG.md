@@ -21,6 +21,15 @@ and `--explain`.
 - **Docs: `.nmzd` for large series,** with read times: 863,951 rows of six
   price columns, 1.00 s from CSV, 0.09 s from `.nmzd` (`pack --f64-columns
   auto`, the same windows); `docs/USING-NEUROMZ.md`, section 3.
+- **`chat` works with any text model, in its own turn format:** a user
+  prefix and an agent prefix stored with the model (`set chat-user TEXT`,
+  `set chat-agent TEXT`, or `new ... --chat-user TEXT --chat-agent TEXT`;
+  `\n` is a newline). Each turn is user prefix + line + newline + agent
+  prefix; the answer ends at the model's end text, the next user prefix or
+  its length. Character models chat as BPE models do. The built-in
+  "User:/Assistant:" format is gone: a model without the prefixes is
+  refused, with the `set` command to run; `show` prints them; `--json`
+  turns are `user` and `agent`.
 - **Every new model starts from random weights** unless `--seed N` is given
   (numeric and image models used seed 42); `--explain` shows the seed as
   `[random]`, and `--seed` with it makes the same model again. `reinit`

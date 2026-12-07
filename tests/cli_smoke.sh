@@ -736,11 +736,24 @@ else
     echo "skip GPT-2 greedy checks (set NEUROMZ_GPT2 to gpt2.nmz, made by \`import DIR\`)"
 fi
 check 1 "reads BPE tokens" "$B" -m "$T/b.nmz" trace --text "Hi"
-check 0 "Assistant: " "$B" -m "$T/b.nmz" chat --say "Hi there" --say "What is two plus two?" --length 12 --seed 1
-check 1 "temperature must be > 0" "$B" -m "$T/b.nmz" chat --say "Hi" --temperature 0
-check 1 "unknown option" "$B" -m "$T/b.nmz" chat --frob
-check 1 "BPE tokenizer" "$B" -m "$T/g.nmz" chat --say "Hi"
-check 1 "no output length: set length N, or chat ... --length N" "$B" -m "$T/b.nmz" chat --say "Hi"
+# chat: the turn format is the model's (set chat-user / chat-agent); none: refused, saying how to set it
+check 1 "has no chat format" "$B" -m "$T/b.nmz" chat --say "Hi"
+check 1 'set chat-user "User said:\\n" chat-agent "Agent said:\\n"' "$B" -m "$T/b.nmz" chat --say "Hi"
+check 0 '^Chat: user "User: ", agent "Assistant: "$' "$B" -m "$T/b.nmz" set chat-user "User: " chat-agent "Assistant: " -o "$T/bc.nmz"
+check 0 '^  chat         user "User: ", agent "Assistant: "$' "$B" -m "$T/bc.nmz" show
+check 0 "^Assistant: " "$B" -m "$T/bc.nmz" chat --say "Hi there" --say "What is two plus two?" --length 12 --seed 1
+check 0 "^User: What is two plus two?$" "$B" -m "$T/bc.nmz" chat --say "Hi there" --say "What is two plus two?" --length 12 --seed 1
+check 0 '"agent": ' "$B" --json -m "$T/bc.nmz" chat --say "Hi" --length 4
+check 1 "temperature must be > 0" "$B" -m "$T/bc.nmz" chat --say "Hi" --temperature 0
+check 1 "unknown option" "$B" -m "$T/bc.nmz" chat --frob
+check 1 "no output length: set length N, or chat ... --length N" "$B" -m "$T/bc.nmz" chat --say "Hi"
+check 0 '^Chat: none (set chat-user TEXT and chat-agent TEXT)$' "$B" -m "$T/bc.nmz" set chat-user "" chat-agent ""
+# a character model chats the same way; the prefixes from new, with \n
+check 0 'chat user  *User said:\\n  *\[yours\]' "$B" new --explain text 64 embed:8 8 96:out --length 10 --chat-user "User said:\n" --chat-agent "Agent said:\n" --seed 1 -o "$T/cc.nmz"
+check 0 "^Agent said:$" "$B" -m "$T/cc.nmz" chat --say "hello"
+check 1 "is not in the model's vocabulary" "$B" -m "$T/cc.nmz" chat --say "héllo"
+check 1 "has no chat format" "$B" -m "$T/g.nmz" chat --say "Hi"
+check 1 "a text model's generation settings" "$B" new 2 4 1 --chat-user "U: "
 check 0 "byte-level BPE from" "$B" new --explain text 32 embed:16 16:heads=2 300:out:nobias --tokenizer "$T/b.nmz" --seed 42 -o "$T/b2.nmz"
 check 0 "byte-level BPE tokens as ids" "$B" new --explain text 32 embed:16 16:heads=2 300:out --tokenizer "$T/b.nmz"
 check 0 "a learned vector per token" "$B" new --explain text 32 embed:16 16:heads=2 300:out --tokenizer "$T/b.nmz"
@@ -1218,6 +1231,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     # generation settings on a server: the stored length, temperature and end; no length refused
     check 1 "no output length: set length N, or generate ... --length N" "$B" --profile srv -m b generate User:
     check 0 "^Generation: length 7, temperature 0.6, end \"x\"$" "$B" --profile srv -m b set length 7 temperature 0.6 end x
+    check 1 "chat-user and chat-agent are set on a model file on this computer" "$B" --profile srv -m b set chat-user "U: "
     "$B" --profile srv -m b generate User: --seed 2 --continuation 2>/dev/null | tr -d '\r' | grep -a -v "^Using model\|^(generated on\|^=> " >"$T/rgs"
     "$B" -m "$T/b.nmz" generate User: --seed 2 --continuation --length 7 --temperature 0.6 --end x 2>/dev/null | tr -d '\r' >"$T/lgs"
     check 0 "" cmp "$T/rgs" "$T/lgs"
