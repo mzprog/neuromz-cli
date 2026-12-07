@@ -1486,7 +1486,7 @@ static int r_gradcheck(cli_state *st, int argc, char **argv) {
 static int r_reinit(cli_state *st, int argc, char **argv) {
     req r;
     reply rp;
-    uint64_t seed = 42u;
+    uint64_t seed = nmz_random_seed(); /* without SEED: new weights each time (sent, so any server uses it) */
     long long v = 0;
     int rc;
     if (!need_model(st) || need_cap(st, "model-ops", "reinit")) return 1;

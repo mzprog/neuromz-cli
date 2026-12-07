@@ -21,6 +21,10 @@ and `--explain`.
 - **Docs: `.nmzd` for large series,** with read times: 863,951 rows of six
   price columns, 1.00 s from CSV, 0.09 s from `.nmzd` (`pack --f64-columns
   auto`, the same windows); `docs/USING-NEUROMZ.md`, section 3.
+- **Every new model starts from random weights** unless `--seed N` is given
+  (numeric and image models used seed 42); `--explain` shows the seed as
+  `[random]`, and `--seed` with it makes the same model again. `reinit`
+  without a seed draws one too (locally and on a server) and prints it.
 - **Time-series models are written like text models:** `new 64x4 32:proj 32
   32:heads=4 32:last 1:linear` (the steps and features, an optional `N:proj`
   with the positions, a block per number, `W:rnn|lstm|gru`, `W:last` or

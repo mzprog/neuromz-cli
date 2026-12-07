@@ -53,7 +53,7 @@ Saved to xor.nmz
 ```
 
 (With 2 hidden units, XOR depends on the start: seed 1 converges if
-trained to the end; with the default seed 42 this network stays at 50%.)
+trained to the end; with seed 42 this network stays at 50%.)
 
 Now trace the input (1, 0), whose XOR is 1:
 

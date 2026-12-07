@@ -298,7 +298,7 @@ Input 2   2 value(s) per sample
   max epochs               5000            [default] at most 5000 passes over the data, so training always ends
   target loss              0.001           [default] stop when the average 1/2*error^2 <= 0.001 (outputs within ~0.045 of their targets)
   shuffle                  on              [default] visit samples in a new random order every epoch
-  seed                     42              [default] same seed => same initial weights and same shuffling, every run
+  seed                     483920157361    [random]  new initial weights each time; --seed with this number makes the same model again
   device                   cpu             [auto]    no usable GPU, using the CPU
 Created a network with 17 parameters.
 Saved to xor.nmz

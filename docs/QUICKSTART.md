@@ -133,9 +133,9 @@ Training stopped when the loss over the whole training set reached the
 target loss (0.07): after 593 passes the network is right on 97.5% of the
 training flowers. On a terminal one line shows the progress while it runs.
 `--verbose` shows what went in, the settings and the run epoch by epoch
-(at epoch 1 the network guesses: 33.3% for three classes). The seed is
-fixed (42), so the same command gives the same numbers every time on the
-same build.
+(at epoch 1 the network guesses: 33.3% for three classes). Every new model
+starts from new random weights, so your numbers will differ a little from
+these, and from one `new` to the next.
 
 ### Test
 

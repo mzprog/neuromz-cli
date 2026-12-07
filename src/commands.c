@@ -1000,7 +1000,7 @@ static int cmd_set(cli_state *st, int argc, char **argv) {
 }
 
 static int cmd_reinit(cli_state *st, int argc, char **argv) {
-    uint64_t seed = 42u;
+    uint64_t seed = nmz_random_seed(); /* without SEED: new weights each time */
     if (!need_net(st)) return 1;
     if (argc > 2 || (argc == 2 && !cli_parse_u64(argv[1], &seed))) return fail("usage: reinit [SEED]%s", NULL);
     if (nmz_net_reinit(st->net, seed) != NMZ_OK) return lib_fail("reinit");
@@ -1264,7 +1264,7 @@ static const cmd k_cmds[] = {
      "  or the input normalization (--normalize none|minmax|zscore; refitted at the next train).\n"
      "  set --device auto|cpu|cuda: where this session's networks compute from now on (no network needed;\n"
      "  not stored in the model: model files are the same on every device)."},
-    {"reinit", cmd_reinit, "reinit [SEED]", "Start over with new random weights (default seed 42)."},
+    {"reinit", cmd_reinit, "reinit [SEED]", "Start over with new random weights (without SEED, a random seed; printed, so the weights can be made again)."},
     {"clear", cmd_clear, "clear", "Unload the current network."},
     {"help", cmd_help, "help [COMMAND]", "Show help."},
     {"version", cmd_version, "version [--full]", "The program's version; --full: the builds of the program, library and protocol."},

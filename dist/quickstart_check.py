@@ -7,6 +7,8 @@ What is not compared, because it differs on every correct build:
   - timings (`0.0s`, `0.1s`);
   - the build ids and dates of `--version` (`build 0a5828b 2026-12-01`: the guide says "yours will differ"); the
     versions (neuromz-cli 2.0.0, library 2.0.0, protocol 1.0.0) and the line's shape are compared.
+A new model starts from random weights unless --seed is given, and the guide's commands give none (a reader's numbers
+differ): the guide's outputs are those of seed 42, which this check adds to every `new` command that has no --seed.
 A guide line `…` ends the comparison of that block; otherwise extra output is a difference. `$ cat lesson.txt` writes
 the file the guide shows; `< lesson.txt` feeds it. Commands that are not the program (`head`) are skipped.
 
@@ -79,6 +81,8 @@ for cmd, expect in cmds:
         print('skipped (not the program): %s' % cmd)
         continue
     args = cmd[len('./build/neuromz'):].split()
+    if args and args[0] == 'new' and '--seed' not in args:
+        args += ['--seed', '42']  # the seed of the guide's outputs
     stdin = None
     if '<' in args:
         i = args.index('<')
