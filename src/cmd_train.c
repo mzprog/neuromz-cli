@@ -556,7 +556,6 @@ static int train_body(cli_state *st, int argc, char **argv) {
         }
     }
     cli_print_output_auc(pr.auc, pr.n_auc);
-    if (verbose) cli_device_memory_report();
     cli_device_memory_report();
     cli_json_train(&res, n_files, total);
     rc = 0;

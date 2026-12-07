@@ -803,6 +803,7 @@ if "$B" show device --full 2>/dev/null | grep -q "^  cuda   ready"; then
     echo "     (a usable GPU: the GPU checks run)"
     check 0 "device: cuda \[auto\]" "$B" --verbose -m "$T/xor.nmz" train examples/xor.csv --epochs 3
     check 0 "GPU memory" "$B" -m "$T/xor.nmz" train examples/xor.csv --device cuda --epochs 3 -o "$T/gpu.nmz"
+    check 0 "^1$" sh -c "\"$B\" --verbose -m '$T/xor.nmz' train examples/xor.csv --device cuda --epochs 3 | grep -c 'GPU memory'"
     check 0 "accuracy" "$B" --device cpu -m "$T/gpu.nmz" test examples/xor.csv   # a GPU file on the CPU
     check 0 "PASS" "$B" --device cuda -m "$T/gpu.nmz" gradcheck 0.3 0.7 --target 1
     check 0 "WEIGHT UPDATE" "$B" --device cuda -m "$T/gpu.nmz" trace 1 1 --target 0

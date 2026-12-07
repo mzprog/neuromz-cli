@@ -143,6 +143,7 @@ and `--explain`.
   path has one kind of separator: `C:\Users\me\x.nmz`, not `C:\Users\me/x.nmz`.
 - **Tab completion lists no `.` and `..`,** and a folder is completed with the separator the
   word already uses.
+- **The GPU memory line after training is printed once** (twice with `--verbose`).
 
 ## 2.0.0 — 2026-12-02
 
