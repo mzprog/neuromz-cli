@@ -315,9 +315,17 @@ The first six rules are the same in every NeuroMZ repository.
   before a dense layer after conv/pool, every part of `res(...)` and the inits used inside it, each
   forecasting head on a line (outputs, weight, formula, target columns the data needs), a text
   model's seed (`[random]` when none was given), and the device.
-- **User presets:** `preset save NAME ARGS...` writes `new`'s arguments, one per line, to
-  `presets/NAME.preset` beside client.conf (so tests stay isolated); `preset list|show|delete`. `new
-  --preset NAME [more]` prefers the user's preset to a built-in one and appends the rest.
+- **Presets are files the user owns, not code:** `NAME.preset` in `presets/` beside client.conf (so
+  tests stay isolated): `new`'s arguments one per line, `#` lines comments (the first is the summary
+  `preset list` shows; the others give the reason for each choice, since `--explain` gives the
+  general one). The six shipped presets (`presets/` in this repository) are built into the program
+  at build time and copied into the folder the first time a preset is needed; a marker file records
+  that, so a preset the user deleted stays deleted; `preset restore` writes them again (replacing
+  files of the same names). `new --preset NAME [more]` puts the preset's arguments first and the
+  command's options after them; a value that follows no option (a layer) is refused, since the
+  preset brings the input and the layers. Remote `new` sends the expanded arguments: a server has
+  no presets. Every preset writes a number on every layer, the output's matching its data's
+  vocabulary.
 - **`import FILE|DIR` names no architecture:** the library detects the format (safetensors, GGUF,
   PyTorch `.bin`, ONNX) and reads the architecture from the files. The help lists formats and GGUF
   types, refuses Keras and other quantised types with the reason, and notes a `.bin` runs no code. A

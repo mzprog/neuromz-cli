@@ -1,7 +1,7 @@
 /* cmd_new.c — `new`: build a network from an input shape and layer specs,
- * or from a preset, and explain every choice in one line.
+ * or from a preset (a file of these arguments), and explain every choice in one line.
  *
- * The grammar, the presets and the explanations live in the library
+ * The grammar and the explanations live in the library
  * (nmz_model_new), so the program and neuromz-server
  * build the same model in the same words; this file adds what belongs to
  * the program: --device, the device line, and the note about -o. The
@@ -106,15 +106,21 @@ static void device_line(void *user) {
     printf("%s\n", line);
 }
 
-/* ------------------------------------------------- the user's presets */
+/* -------------------------------------------------------------- presets
+ *
+ * A preset is a file of `new`'s arguments, one per line ('#' lines are comments: what the preset is for, and why
+ * each choice), NAME.preset in the presets folder next to client.conf. The presets shipped with the program
+ * (presets/NAME.preset, built in: cli_shipped_presets) are copied there the first time a preset is needed; from then
+ * on the folder is the user's: edit, delete or add presets; `preset restore` writes the shipped ones again. */
 
 #if defined(_WIN32)
 #define PRESET_SEP '\\'
 #else
 #define PRESET_SEP '/'
 #endif
+#define PRESET_MARKER ".shipped" /* the shipped presets were copied into this folder once */
 
-/* the folder of the user's presets: "presets" next to client.conf (NEUROMZ_CLIENT_CONFIG's when set) */
+/* the folder of the presets: "presets" next to client.conf (NEUROMZ_CLIENT_CONFIG's when set) */
 static void presets_dir(char *out, size_t n) {
     const char *env = getenv("NEUROMZ_CLIENT_CONFIG");
     char conf[1024], *slash;
@@ -145,18 +151,72 @@ static void preset_path(const char *name, char *out, size_t n) {
     snprintf(out, n, "%s%c%s.preset", dir, PRESET_SEP, name);
 }
 
-/* a preset's arguments, one per line (malloc'd; *n of them); NULL when there is no such preset */
-static char **preset_read(const char *name, int *n) {
+/* the folder, made with its parent when missing; 0 = there */
+static int presets_mkdir(void) {
+    char dir[1100], parent[1100], *slash;
+    presets_dir(dir, sizeof dir);
+    snprintf(parent, sizeof parent, "%s", dir);
+    if ((slash = strrchr(parent, PRESET_SEP)) != NULL) {
+        *slash = '\0';
+        cli_mkdir(parent);
+    }
+    return cli_mkdir(dir);
+}
+
+static int write_text(const char *path, const char *text) {
+    FILE *f = cli_fopen(path, "wb");
+    if (!f) return 1;
+    fputs(text, f);
+    return fclose(f) != 0;
+}
+
+/* the shipped presets into the folder: all of them (replacing files of the same names), or, the first time, the
+ * ones not there yet; *n_written of them. 0 = done */
+static int presets_ship(int all, int *n_written) {
+    char dir[1100], path[1200];
+    int i;
+    *n_written = 0;
+    presets_dir(dir, sizeof dir);
+    if (presets_mkdir()) return cli_fail("cannot make the presets folder %s", dir);
+    for (i = 0; cli_shipped_presets[i].name; i++) {
+        preset_path(cli_shipped_presets[i].name, path, sizeof path);
+        if (!all && cli_file_exists(path)) continue;
+        if (write_text(path, cli_shipped_presets[i].text)) return cli_fail("cannot write %s", path);
+        ++*n_written;
+    }
+    snprintf(path, sizeof path, "%s%c%s", dir, PRESET_SEP, PRESET_MARKER);
+    if (write_text(path, "The presets shipped with neuromz were copied here; `neuromz preset restore` copies them again.\n"))
+        return cli_fail("cannot write %s", path);
+    return 0;
+}
+
+/* the first time a preset is needed: the shipped ones into the folder (a preset deleted later stays deleted) */
+static int presets_ready(void) {
+    char dir[1100], marker[1200];
+    int n;
+    presets_dir(dir, sizeof dir);
+    snprintf(marker, sizeof marker, "%s%c%s", dir, PRESET_SEP, PRESET_MARKER);
+    return cli_file_exists(marker) ? 0 : presets_ship(0, &n);
+}
+
+/* a preset's arguments, one per line, without the comments (malloc'd; *n of them) and its first comment (the
+ * summary, or ""); NULL when there is no such preset */
+static char **preset_read(const char *name, int *n, char *summary, size_t sn) {
     char path[1200], line[4096], **v = NULL;
     FILE *f;
     int cap = 0;
     *n = 0;
+    if (summary && sn) summary[0] = '\0';
     preset_path(name, path, sizeof path);
     if (!(f = cli_fopen(path, "rb"))) return NULL;
     while (fgets(line, sizeof line, f)) {
         size_t l = strlen(line);
         while (l && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = '\0';
         if (!l) continue;
+        if (line[0] == '#') {
+            if (summary && sn && !summary[0]) snprintf(summary, sn, "%s", line + 1 + (line[1] == ' '));
+            continue;
+        }
         if (*n == cap) {
             char **g = realloc(v, (size_t)(cap = cap ? cap * 2 : 16) * sizeof *v);
             if (!g) break;
@@ -175,19 +235,90 @@ static void preset_free(char **v, int n) {
     free(v);
 }
 
-#define PRESET_USAGE "usage: preset save NAME ARGS... | preset list | preset show NAME | preset delete NAME"
+void cli_args_free(cli_args *a) {
+    preset_free(a->own, a->n_own);
+    free(a->argv);
+    memset(a, 0, sizeof *a);
+}
+
+int cli_preset_args(int argc, char **argv, cli_args *out) {
+    int i, k, at = -1;
+    memset(out, 0, sizeof *out);
+    for (i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--preset")) {
+            if (at >= 0) return cli_fail("one --preset at a time%s", "");
+            if (i + 1 >= argc) return cli_fail("--preset needs a name (`preset list`)%s", "");
+            at = i;
+        }
+    if (at >= 0) {
+        char dir[1100];
+        for (i = 1; i < argc; i++) /* a value that follows no option is an input or a layer: the preset's own */
+            if (i != at && i != at + 1 && argv[i][0] != '-' && (i == 1 || argv[i - 1][0] != '-' || i - 1 == at + 1)) {
+                char msg[300];
+                snprintf(msg, sizeof msg, "--preset %s brings the input and the layers; add options only (got '%s')",
+                         argv[at + 1], argv[i]);
+                return cli_fail("%s", msg);
+            }
+        presets_dir(dir, sizeof dir);
+        if (!preset_name_ok(argv[at + 1]))
+            return cli_fail("'%s' is not a preset name (letters, digits, . _ -; at most 64)", argv[at + 1]);
+        if (presets_ready()) return 1;
+        if (!(out->own = preset_read(argv[at + 1], &out->n_own, NULL, 0))) {
+            char msg[1400];
+            snprintf(msg, sizeof msg, "no preset named '%s' in %s", argv[at + 1], dir);
+            return cli_fail_hint("%s", msg, "`preset list` names them; `preset restore` writes the shipped ones again");
+        }
+        for (k = 0; k < out->n_own; k++)
+            if (!strcmp(out->own[k], "--preset")) {
+                cli_args_free(out);
+                return cli_fail("preset '%s' names another --preset: a preset holds `new`'s own arguments", argv[at + 1]);
+            }
+    }
+    if (!(out->argv = calloc((size_t)argc + (size_t)out->n_own + 1, sizeof *out->argv))) {
+        cli_args_free(out);
+        return cli_fail("out of memory%s", NULL);
+    }
+    out->argv[out->argc++] = argv[0];
+    for (k = 0; k < out->n_own; k++) out->argv[out->argc++] = out->own[k]; /* the preset's, then the command's own */
+    for (i = 1; i < argc; i++) {
+        if (i == at) {
+            i++;
+            continue;
+        }
+        out->argv[out->argc++] = argv[i];
+    }
+    if (at >= 0 && cli_verbose()) printf("(preset %s: %d argument%s)\n", argv[at + 1], out->n_own, out->n_own == 1 ? "" : "s");
+    return 0;
+}
+
+#define PRESET_USAGE "usage: preset list | preset show NAME | preset save NAME ARGS... | preset delete NAME | preset restore"
 
 int cmd_preset(cli_state *st, int argc, char **argv) {
     const char *sub = argc > 1 ? argv[1] : "list";
-    char path[1200], dir[1100];
+    char path[1200], dir[1100], summary[300];
     (void)st;
     presets_dir(dir, sizeof dir);
+    if (!strcmp(sub, "restore")) {
+        int n = 0, i;
+        if (argc > 2) return cli_fail("usage: preset restore  (writes every shipped preset again)%s", "");
+        if (presets_ship(1, &n)) return 1;
+        printf("Restored %d shipped preset%s in %s:", n, n == 1 ? "" : "s", dir);
+        cli_json_begin_arr("restored");
+        for (i = 0; cli_shipped_presets[i].name; i++) {
+            printf(" %s", cli_shipped_presets[i].name);
+            cli_json_str(NULL, cli_shipped_presets[i].name);
+        }
+        cli_json_end_arr();
+        printf("\n");
+        return 0;
+    }
+    if (presets_ready()) return 1;
     if (!strcmp(sub, "list")) {
         char pattern[1200], **files = NULL;
         int nf = 0, i;
         snprintf(pattern, sizeof pattern, "%s%c*.preset", dir, PRESET_SEP);
         if (cli_glob(pattern, &files, &nf)) nf = 0;
-        printf("Your presets (%s): %d\n", dir, nf);
+        printf("Presets (%s): %d\n", dir, nf);
         cli_json_begin_arr("presets");
         for (i = 0; i < nf; i++) {
             const char *b = strrchr(files[i], PRESET_SEP) ? strrchr(files[i], PRESET_SEP) + 1 : files[i];
@@ -195,12 +326,13 @@ int cmd_preset(cli_state *st, int argc, char **argv) {
             char **v;
             int n = 0, k;
             snprintf(name, sizeof name, "%.*s", (int)(strlen(b) > 7 ? strlen(b) - 7 : 0), b);
-            v = preset_read(name, &n);
+            v = preset_read(name, &n, summary, sizeof summary);
             for (k = 0; k < n && strlen(line) < 500; k++)
                 snprintf(line + strlen(line), sizeof line - strlen(line), "%s%s", k ? " " : "", v[k]);
-            printf("  %-20s %s\n", name, line);
+            printf("  %-20s %s\n", name, summary[0] ? summary : line);
             cli_json_begin_obj(NULL);
             cli_json_str("name", name);
+            cli_json_str("summary", summary);
             cli_json_str("args", line);
             cli_json_end_obj();
             preset_free(v, n);
@@ -208,7 +340,7 @@ int cmd_preset(cli_state *st, int argc, char **argv) {
         }
         free(files);
         cli_json_end_arr();
-        printf("  (the built-in ones: `help new`; `new --preset NAME` takes yours first)\n");
+        printf("  (`preset show NAME`: its arguments; `new --preset NAME [more options]` builds it)\n");
         return 0;
     }
     if (argc < 3) return cli_fail(PRESET_USAGE "%s", "");
@@ -216,11 +348,20 @@ int cmd_preset(cli_state *st, int argc, char **argv) {
     preset_path(argv[2], path, sizeof path);
     if (!strcmp(sub, "show")) {
         int n = 0, k;
-        char **v = preset_read(argv[2], &n);
-        if (!v) return cli_fail("no preset of yours named '%s' (`preset list`)", argv[2]);
+        char **v = preset_read(argv[2], &n, summary, sizeof summary);
+        if (!v) return cli_fail("no preset named '%s' (`preset list`)", argv[2]);
+        if (summary[0]) printf("%s: %s\n", argv[2], summary);
         printf("new --preset %s =", argv[2]);
         for (k = 0; k < n; k++) printf(strpbrk(v[k], " \t\"") ? " \"%s\"" : " %s", v[k]);
         printf("\n");
+        if (cli_verbose()) { /* the file itself: the reason for each choice */
+            FILE *f = cli_fopen(path, "rb");
+            char line[4096];
+            printf("--- %s\n", path);
+            while (f && fgets(line, sizeof line, f)) fputs(line, stdout);
+            if (f) fclose(f);
+        }
+        cli_json_str("summary", summary);
         cli_json_begin_arr("args");
         for (k = 0; k < n; k++) cli_json_str(NULL, v[k]);
         cli_json_end_arr();
@@ -228,23 +369,17 @@ int cmd_preset(cli_state *st, int argc, char **argv) {
         return 0;
     }
     if (!strcmp(sub, "delete")) {
-        if (cli_remove_file(path)) return cli_fail("no preset of yours named '%s' (`preset list`)", argv[2]);
+        if (cli_remove_file(path)) return cli_fail("no preset named '%s' (`preset list`)", argv[2]);
         printf("Deleted preset %s\n", argv[2]);
         return 0;
     }
     if (!strcmp(sub, "save")) {
         FILE *f;
         int k;
-        char parent[1100], *slash;
         if (argc < 4) return cli_fail("usage: preset save NAME ARGS...  (the arguments of `new`, e.g. 2 8:relu 1 --loss bce)%s", "");
         for (k = 3; k < argc; k++)
             if (!strcmp(argv[k], "--preset")) return cli_fail("a preset is made of `new`'s own arguments, not another --preset%s", "");
-        snprintf(parent, sizeof parent, "%s", dir);
-        if ((slash = strrchr(parent, PRESET_SEP)) != NULL) {
-            *slash = '\0';
-            cli_mkdir(parent);
-        }
-        if (cli_mkdir(dir) || !(f = cli_fopen(path, "wb"))) return cli_fail("cannot write %s", path);
+        if (presets_mkdir() || !(f = cli_fopen(path, "wb"))) return cli_fail("cannot write %s", path);
         for (k = 3; k < argc; k++) fprintf(f, "%s\n", argv[k]);
         if (fclose(f)) return cli_fail("cannot write %s", path);
         printf("Saved preset %s (%d argument%s): `new --preset %s` builds it\n", argv[2], argc - 3, argc - 3 == 1 ? "" : "s",
@@ -255,58 +390,30 @@ int cmd_preset(cli_state *st, int argc, char **argv) {
 }
 
 int cmd_new(cli_state *st, int argc, char **argv) {
-    char **av = calloc((size_t)argc + 1, sizeof *av), **mine = NULL;
+    char **av;
+    cli_args pa;
     new_ctx c;
     nmz_model_env env;
     nmz_net *net = NULL;
     nmz_status s;
-    int i, n = 0, n_mine = 0;
-    if (!av) return cli_fail("out of memory%s", NULL);
-    for (i = 1; i + 1 < argc && !mine; i++) /* a preset of the user's wins over a built-in one of that name */
-        if (!strcmp(argv[i], "--preset") && preset_name_ok(argv[i + 1]) && (mine = preset_read(argv[i + 1], &n_mine)) != NULL) {
-            char **all = calloc((size_t)argc + (size_t)n_mine + 1, sizeof *all);
-            int k, m = 0;
-            if (!all) break;
-            for (k = 0; k < n_mine; k++) all[m++] = mine[k];
-            for (k = 1; k < argc; k++) {
-                if (k == i) {
-                    k++;
-                    continue;
-                }
-                all[m++] = argv[k];
-            }
-            if (cli_verbose()) printf("(your preset %s)\n", argv[i + 1]);
-            free(av);
-            av = all;
-            n = m;
-        }
-    for (i = 1; i < argc && !mine; i++) { /* --device is the program's: the session's device from now on */
-        const char *a = argv[i];
+    int i, n = 0;
+    if (cli_preset_args(argc, argv, &pa)) return 1; /* --preset NAME: the preset's arguments, then these */
+    if (!(av = calloc((size_t)pa.argc + 1, sizeof *av))) {
+        cli_args_free(&pa);
+        return cli_fail("out of memory%s", NULL);
+    }
+    for (i = 1; i < pa.argc; i++) { /* --device is the program's: the session's device from now on */
+        const char *a = pa.argv[i];
         if (!strcmp(a, "--device") || !strncmp(a, "--device=", 9)) {
-            const char *v = a[8] == '=' ? a + 9 : cli_opt_value(argc, argv, &i);
+            const char *v = a[8] == '=' ? a + 9 : cli_opt_value(pa.argc, pa.argv, &i);
             if (!v || cli_device_set(st, v, 1)) {
                 free(av);
+                cli_args_free(&pa);
                 return 1;
             }
             continue;
         }
-        av[n++] = argv[i];
-    }
-    if (mine) { /* the --device of a user's preset run: as above */
-        int k, m = 0;
-        for (k = 0; k < n; k++) {
-            if (!strcmp(av[k], "--device") || !strncmp(av[k], "--device=", 9)) {
-                const char *v = av[k][8] == '=' ? av[k] + 9 : k + 1 < n ? av[++k] : NULL;
-                if (!v || cli_device_set(st, v, 1)) {
-                    free(av);
-                    preset_free(mine, n_mine);
-                    return 1;
-                }
-                continue;
-            }
-            av[m++] = av[k];
-        }
-        n = m;
+        av[n++] = pa.argv[i];
     }
     c.st = st;
     c.reported = 0;
@@ -317,7 +424,7 @@ int cmd_new(cli_state *st, int argc, char **argv) {
     env.after_settings = device_line;
     s = nmz_model_new(n, av, &env, &net);
     free(av);
-    preset_free(mine, n_mine);
+    cli_args_free(&pa);
     if (s != NMZ_OK) {
         if (!c.reported && nmz_last_error()[0]) fprintf(stderr, "error: %s\n", nmz_last_error());
         return 1;

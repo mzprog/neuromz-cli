@@ -51,20 +51,20 @@ for w in $WHICH; do
     case $w in
     names)
         d=examples/names_en.txt
-        run names_en-lstm5 "$d" --preset names-lstm -- --count 10 --seed 1 --data "$d" --length 20
-        run names_en-gpt "$d" --preset names-gpt -- --count 10 --seed 1 --data "$d" --length 20
+        run names_en-lstm5 "$d" text 16 embed:16 64:lstm V:out --lr 0.01 --batch 32 --epochs 40 -- --count 10 --seed 1 --data "$d" --length 20
+        run names_en-gpt "$d" text 32 embed:32 32:heads=4:ff=96:dropout=0.1 32:heads=4:ff=96:dropout=0.1 V:out --lr 0.01 --batch 16 --epochs 40 -- --count 10 --seed 1 --data "$d" --length 20
         d=examples/names_ar.txt
-        run names_ar-gpt "$d" --preset names-gpt -- --count 10 --seed 1 --data "$d" --length 20
+        run names_ar-gpt "$d" text 32 embed:32 32:heads=4:ff=96:dropout=0.1 32:heads=4:ff=96:dropout=0.1 V:out --lr 0.01 --batch 16 --epochs 40 -- --count 10 --seed 1 --data "$d" --length 20
         ;;
     alice)
         if [ ! -f data/alice.txt ]; then echo "== alice: skipped (run: cmake --build build --target data-text)"; continue; fi
         G="--length 300 Alice --temperature 0.7 --seed 1"
         # shellcheck disable=SC2086
-        run alice-lstm5 data/alice.txt --preset char-lstm -- $G
+        run alice-lstm5 data/alice.txt text 64 embed:32 64:lstm V:out --lr 0.01 --batch 16 --epochs 30 -- $G
         # shellcheck disable=SC2086
         run alice-gru5 data/alice.txt text 64 embed:32 75:gru V:out --lr 0.01 --batch 16 --epochs 30 -- $G
         # shellcheck disable=SC2086
-        run alice-gpt data/alice.txt --preset char-gpt -- $G
+        run alice-gpt data/alice.txt text 128 embed:32 32:heads=4 32:heads=4 V:out --lr 0.01 --batch 8 --epochs 30 -- $G
         echo "== KV cache: 20 x 300 characters from the trained char-gpt (same text both ways)"
         t0=$(date +%s%N)
         "$B" -m "$OUT/alice-gpt.nmz" generate --length 300 --count 20 --seed 1 > "$OUT/kv_cache.txt"
@@ -83,13 +83,13 @@ for w in $WHICH; do
         if [ ! -f data/kalila.txt ]; then echo "== kalila: skipped (run: cmake --build build --target data-text)"; continue; fi
         G="--length 300 قال --temperature 0.7 --seed 1"
         # shellcheck disable=SC2086
-        run kalila-lstm5 data/kalila.txt --preset char-lstm -- $G
+        run kalila-lstm5 data/kalila.txt text 64 embed:32 64:lstm V:out --lr 0.01 --batch 16 --epochs 30 -- $G
         # shellcheck disable=SC2086
         run kalila-gru5 data/kalila.txt text 64 embed:32 75:gru V:out --lr 0.01 --batch 16 --epochs 30 -- $G
         # shellcheck disable=SC2086
         run kalila-gpt data/kalila.txt $GPT --lr 0.01 --batch 8 --epochs 30 -- $G
         # shellcheck disable=SC2086
-        run kalila-arabic-gpt data/kalila.txt --preset arabic-gpt -- $G
+        run kalila-arabic-gpt data/kalila.txt text 128 embed:64 64:heads=4:dropout=0.1 64:heads=4:dropout=0.1 64:heads=4:dropout=0.1 V:out --lr 0.005 --batch 8 --epochs 20 -- $G
         echo "== gradient survival, Kalila wa-Dimna (65 characters from the validation part)"
         "$B" compare "$OUT/kalila-lstm5.nmz" "$OUT/kalila-gru5.nmz" "$OUT/kalila-gpt.nmz" --data data/kalila.txt \
             --from 230000 --chars 65

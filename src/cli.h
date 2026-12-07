@@ -327,7 +327,19 @@ void cli_print_acc(double acc);
 
 /* cmd_new.c */
 int cmd_new(cli_state *st, int argc, char **argv);
-int cmd_preset(cli_state *st, int argc, char **argv); /* the user's presets */
+int cmd_preset(cli_state *st, int argc, char **argv); /* the presets folder: list, show, save, delete, restore */
+/* the presets shipped with the program (generated from presets/NAME.preset), ending with {NULL, NULL} */
+typedef struct cli_shipped_preset {
+    const char *name, *text;
+} cli_shipped_preset;
+extern const cli_shipped_preset cli_shipped_presets[];
+/* `new`'s arguments with --preset NAME replaced by the preset's (first, then the command's own); argv[0] kept */
+typedef struct cli_args {
+    int argc, n_own;
+    char **argv, **own;
+} cli_args;
+int cli_preset_args(int argc, char **argv, cli_args *out); /* 0, or 1 with the error printed */
+void cli_args_free(cli_args *a);
 int cli_mkdir(const char *path);                      /* 0 = made or there already */
 int cli_is_dir(const char *path);                     /* 1: a folder */
 char *cli_edit_line(const char *prompt); /* the shell's line on a terminal: Tab, arrows, history (edit.c) */

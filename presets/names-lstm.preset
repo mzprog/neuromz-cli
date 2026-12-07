@@ -1,0 +1,36 @@
+# an LSTM that invents names, one per line (examples/names_en.txt)
+# a text model: 16 characters per training sequence, two or three names
+text
+16
+# each of the 53 characters gets a learned 16-number vector
+embed:16
+# 64 LSTM cells: about the weights of a 128-unit plain RNN (4 gates per cell)
+64:lstm
+# at every step: probabilities for the next character (incl. the end of a name); 53 = the names' characters
+53:out
+# the vocabulary: the characters of the English names, one name per line
+--vocab
+examples/names_en.txt
+--items
+# Adam copes well with the very different gradient sizes of embedding, gate and output weights;
+# 0.01: best of 0.005 and 0.01 on the English names (validation 2.038 vs 2.028)
+--optimizer
+adam
+--lr
+0.01
+# 32 sequences of 16 characters per update
+--batch
+32
+# at most 40 passes (~2 s each); early stopping (patience 3 on 10% validation) usually ends sooner
+--epochs
+40
+--schedule
+constant
+--target-loss
+0
+--patience
+3
+--val
+0.1
+--clip
+5

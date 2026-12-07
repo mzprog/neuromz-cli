@@ -2104,7 +2104,14 @@ int cli_remote_run(cli_state *st, int argc, char **argv, int *handled) {
     const char *c = argv[0];
     *handled = 1;
     if (job_options(st, &argc, argv)) return 1;
-    if (!strcmp(c, "new")) return r_new(st, argc, argv);
+    if (!strcmp(c, "new")) { /* a preset is the program's: its arguments are sent */
+        cli_args pa;
+        int rc;
+        if (cli_preset_args(argc, argv, &pa)) return 1;
+        rc = r_new(st, pa.argc, pa.argv);
+        cli_args_free(&pa);
+        return rc;
+    }
     if (!strcmp(c, "load")) return r_load(st, argc, argv);
     if (!strcmp(c, "save")) return r_save(st, argc, argv);
     if (!strcmp(c, "train")) return r_train(st, argc, argv);

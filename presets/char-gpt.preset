@@ -1,0 +1,39 @@
+# a small Transformer for running text (data/alice.txt: cmake --build build --target data-text)
+# context 128 characters (~25 words): attention can look back that far in one step
+text
+128
+# each character gets a learned 32-number vector (also the output's table)
+embed:32
+# 4 heads of 8: each can follow a different relation (previous letter, word start, ...)
+32:heads=4
+# a second block: 32k weights in all
+32:heads=4
+# next-character scores = h * E^T, the embedding table read backwards; 75 = Alice's characters
+75:out
+--vocab
+data/alice.txt
+# AdamW: Adam's per-weight steps plus decoupled weight decay (0.1) on the weight matrices;
+# 0.01 peak: on Alice 0.001/0.002/0.003/0.005/0.01 gave 2.30/2.02/1.82/1.72/1.67 (tiny models want large steps)
+--optimizer
+adamw
+--lr
+0.01
+# warm-up (5% of the updates), then a cosine down to a tenth of the rate, per batch
+--schedule
+warmup-cosine
+--min-lr
+0.001
+# 8 windows of 128 characters per update: twice the updates of 16 (1.633 vs 1.666 on Alice)
+--batch
+8
+# at most 30 passes over the book (~9 s each); early stopping (patience 3 on 10% validation) may end sooner
+--epochs
+30
+--target-loss
+0
+--patience
+3
+--val
+0.1
+--clip
+1

@@ -1,0 +1,34 @@
+# a small convolutional network for MNIST digits
+# MNIST digits: 1 channel (grey levels 0..255), 28x28 pixels
+1x28x28
+# 8 filters of 3x3: small kernels find strokes and edges; relu + He init
+conv:8:3:relu
+# 2x2 max-pool keeps the strongest response and halves the map (26 -> 13)
+pool:2
+# 16 filters combine edges into parts of digits (13 -> 11)
+conv:16:3:relu
+# halves again (11 -> 5): 16x5x5 = 400 features
+pool:2
+# 64 hidden units combine the 400 features (flatten is inserted automatically)
+64:relu
+# 10 digits -> class probabilities
+10:softmax
+# pixels 0..255 -> mean 0, std 1 (fitted on the training set, stored in the model)
+--normalize
+zscore
+# Adam adapts the step per weight: conv and dense weights get very different gradients
+--optimizer
+adam
+--lr
+0.001
+# 32 images per update: ~1900 updates per epoch
+--batch
+32
+# 3 passes: ~30 s each on one laptop core, enough for > 98%; cosine: large steps first, then a decay to 0
+--epochs
+3
+--schedule
+cosine
+# 0 = always run all epochs (test accuracy, not training loss, is the goal)
+--target-loss
+0

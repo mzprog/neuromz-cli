@@ -52,8 +52,8 @@ for w in $WHICH; do
     names)
         for f in en ar; do
             d=examples/names_$f.txt
-            run "names_$f-rnn" "$d" --preset names -- --count 10 --seed 1 --data "$d" --length 20
-            run "names_$f-lstm" "$d" --preset names-lstm -- --count 10 --seed 1 --data "$d" --length 20
+            run "names_$f-rnn" "$d" text 16 embed:16 128:rnn V:out --lr 0.003 --batch 32 --epochs 40 -- --count 10 --seed 1 --data "$d" --length 20
+            run "names_$f-lstm" "$d" text 16 embed:16 64:lstm V:out --lr 0.01 --batch 32 --epochs 40 -- --count 10 --seed 1 --data "$d" --length 20
             run "names_$f-gru" "$d" text 16 embed:16 75:gru V:out --lr 0.01 --epochs 40 -- --count 10 --seed 1 --data "$d" --length 20
         done
         echo "== gradient survival, English names"
@@ -62,8 +62,8 @@ for w in $WHICH; do
         ;;
     alice)
         if [ ! -f data/alice.txt ]; then echo "== alice: skipped (run: cmake --build build --target data-text)"; continue; fi
-        run alice-rnn data/alice.txt --preset char-rnn -- --length 300 Alice --temperature 0.7 --seed 1
-        run alice-lstm data/alice.txt --preset char-lstm -- --length 300 Alice --temperature 0.7 --seed 1
+        run alice-rnn data/alice.txt text 64 embed:32 128:rnn V:out --lr 0.004 --batch 16 --epochs 20 -- --length 300 Alice --temperature 0.7 --seed 1
+        run alice-lstm data/alice.txt text 64 embed:32 64:lstm V:out --lr 0.01 --batch 16 --epochs 30 -- --length 300 Alice --temperature 0.7 --seed 1
         run alice-gru data/alice.txt text 64 embed:32 75:gru V:out --lr 0.01 --batch 16 --epochs 30 \
             -- --length 300 Alice --temperature 0.7 --seed 1
         echo "== gradient survival, Alice (65 characters from the validation part)"
@@ -77,13 +77,13 @@ for w in $WHICH; do
         # shellcheck disable=SC2086
         run kalila-rnn data/kalila.txt text 64 embed:32 128:rnn V:out --lr 0.004 --batch 16 --epochs 30 -- $G
         # shellcheck disable=SC2086
-        run kalila-lstm data/kalila.txt --preset char-lstm -- $G
+        run kalila-lstm data/kalila.txt text 64 embed:32 64:lstm V:out --lr 0.01 --batch 16 --epochs 30 -- $G
         # shellcheck disable=SC2086
         run kalila-gru data/kalila.txt text 64 embed:32 75:gru V:out --lr 0.01 --batch 16 --epochs 30 -- $G
         # shellcheck disable=SC2086
-        run kalila-lstm-strip data/kalila.txt --preset char-lstm --strip-diacritics -- $G
+        run kalila-lstm-strip data/kalila.txt text 64 embed:32 64:lstm V:out --lr 0.01 --batch 16 --epochs 30 --strip-diacritics -- $G
         # shellcheck disable=SC2086
-        run kalila-stacked data/kalila.txt --preset arabic-text -- $G
+        run kalila-stacked data/kalila.txt text 64 embed:32 96:lstm dropout:0.1 96:lstm V:out --lr 0.005 --batch 16 --epochs 15 -- $G
         echo "== gradient survival, Kalila wa-Dimna (65 characters from the validation part)"
         "$B" compare "$OUT/kalila-rnn.nmz" "$OUT/kalila-lstm.nmz" "$OUT/kalila-gru.nmz" --data data/kalila.txt \
             --from 230000 --chars 65

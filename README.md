@@ -11,8 +11,9 @@ LSTM and GRU gates, and attention.
 
 * a beginner path (give the layer sizes; every default is explained) and an
   advanced path (every layer and training knob is an argument)
-* presets for MNIST, CIFAR-10, names, Alice in Wonderland and Arabic prose
-  (CNN, RNN, LSTM, Transformer), each with a one-line reason per choice
+* six presets for MNIST, CIFAR-10, names, Alice in Wonderland and Arabic
+  prose (MLP, CNN, LSTM, Transformer): files of `new`'s arguments, with the
+  reason for each choice, that are yours to edit
 * byte-level BPE text models (`new text … --bpe N`), `chat` with any text
   model in its own turn format, and models made elsewhere (`import FILE|DIR`: safetensors, GGUF,
   PyTorch `.bin` or ONNX weights of an architecture NeuroMZ knows)
@@ -344,20 +345,19 @@ Run `neuromz` with no arguments for an interactive shell (same commands; type
 ```
 $ cmake --build build --target data
 $ ./build/neuromz new --preset mnist-cnn -o cnn.nmz --explain
-Preset mnist-cnn: small convolutional network for MNIST digits
-Input 1x28x28   MNIST digits: 1 channel (grey levels 0..255), 28x28 pixels
-  conv 1x28x28->8x26x26    8x 3x3 relu     [preset]  8 filters of 3x3: small kernels find strokes and edges; relu + He init
-  maxpool 8x26x26->8x13x13 2x2             [preset]  2x2 max-pool keeps the strongest response and halves the map (26 -> 13)
-  conv 8x13x13->16x11x11   16x 3x3 relu    [preset]  16 filters combine edges into parts of digits (13 -> 11)
-  maxpool 16x11x11->16x5x5 2x2             [preset]  halves again (11 -> 5): 16x5x5 = 400 features
+Input 1x28x28   1 channel(s) of 28x28 per sample
+  conv 1x28x28->8x26x26    8x 3x3 relu     [yours]   max(0,z): cheap and does not saturate for z > 0 (units can die)
+  maxpool 8x26x26->8x13x13 2x2             [default] keeps the largest value of each window; halves the map for a 2x2 window
+  conv 8x13x13->16x11x11   16x 3x3 relu    [yours]   max(0,z): cheap and does not saturate for z > 0 (units can die)
+  maxpool 16x11x11->16x5x5 2x2             [default] keeps the largest value of each window; halves the map for a 2x2 window
   flatten 16x5x5->400                      [auto]    dense layers need a flat vector: the maps are laid out in one row
-  dense 400->64            relu            [preset]  64 hidden units combine the 400 features (flatten is inserted automatically)
-  output 64->10            softmax         [preset]  10 digits -> class probabilities
+  dense 400->64            relu            [yours]   max(0,z): cheap and does not saturate for z > 0 (units can die)
+  output 64->10            softmax         [yours]   probabilities over classes that sum to 1
   ...
-  normalize                zscore          [preset]  pixels 0..255 -> mean 0, std 1 (fitted on the training set, stored in the model)
-  optimizer                adam            [preset]  Adam adapts the step per weight: conv and dense weights get very different gradients
-  schedule                 cosine          [preset]  cosine: large steps first, a smooth decay to 0 by the last epoch for fine-tuning
-  max epochs               3               [preset]  3 passes: ~30 s each on one laptop core (im2col convolution), enough for > 98%
+  normalize                zscore          [yours]   inputs -> mean 0, std 1 (fitted at the first train, stored in the model)
+  optimizer                adam            [yours]   Adam: per-weight step sizes, robust for conv nets
+  schedule                 cosine          [yours]   cosine decay of the learning rate over the epochs
+  max epochs               3               [yours]   at most 3 passes over the data
   ...
 Created a network with 27562 parameters.
 
@@ -446,6 +446,24 @@ $ ./build/neuromz -m cnn.nmz show filters
   ...
 ```
 
+### Presets are files
+
+`new --preset NAME` reads `NAME.preset` in the presets folder next to
+client.conf: `new`'s arguments, one per line, with `#` comments that give the
+reason for each choice. Six ship with the program (`mnist-mlp`, `mnist-cnn`,
+`cifar10-cnn`, `names-lstm`, `char-gpt`, `arabic-gpt`) and are copied into the
+folder the first time a preset is needed; from then on they are yours to edit,
+delete or add to:
+
+```sh
+neuromz preset list                         # each preset and what it is for
+neuromz preset show char-gpt                # its arguments (--verbose: the file, with the reasons)
+neuromz preset save tiny 2 8:relu 1 --loss bce
+neuromz new --preset tiny --epochs 50       # options after the preset add to it or change it
+neuromz preset delete tiny
+neuromz preset restore                      # the shipped ones again
+```
+
 ### CIFAR-10: colour images
 
 ```sh
@@ -453,13 +471,16 @@ cmake --build build --target data-cifar10    # ~163 MB, checksums verified
 neuromz new --preset cifar10-cnn -o c.nmz    # the mnist-cnn layers on 3x32x32
 neuromz -m c.nmz train cifar10 -o c.nmz      # 50 000 images
 neuromz -m c.nmz test cifar10                # 10 000 test images
-neuromz new --preset cifar10-vgg --device cuda -o v.nmz   # 3 VGG stages, 2.2 M weights
+neuromz new 3x32x32 conv:64:3:relu:pad=same conv:64:3:relu:pad=same pool:2 \
+  conv:128:3:relu:pad=same conv:128:3:relu:pad=same pool:2 conv:256:3:relu:pad=same \
+  conv:256:3:relu:pad=same pool:2 256:relu dropout:0.5 10:softmax --batch 64 --epochs 15 --schedule cosine \
+  --device cuda -o v.nmz                     # 3 VGG stages, 2.2 M weights
 ```
 
 The data names are `cifar10` (training set for `train`, test set for
 `test`), `cifar10:train` and `cifar10:test`, read from
 `data/cifar-10-batches-bin/` (or `$NEUROMZ_DATA`). `cifar10-cnn` reaches
-about 65% test accuracy in 10 epochs; `cifar10-vgg` about 82% after 10 of its 15
+about 65% test accuracy in 10 epochs; the VGG-style net about 82% after 10 of its 15
 epochs (measured on a GTX 1660 Ti: 30 s per epoch; on the CPU, an OpenMP build shares each
 sample's convolutions among the threads: 4.3x on six cores).
 
@@ -470,20 +491,19 @@ predict the next one. Names work best as one item per line: the newline is
 the "end of name" token, so the model can be asked for whole new names.
 
 ```
-$ ./build/neuromz new --preset names --length 20 -o names.nmz   # vocabulary from examples/names_en.txt
+$ ./build/neuromz new text 16 embed:16 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 -o names.nmz
 text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)
-$ ./build/neuromz new --preset names --length 20 -o names.nmz --explain   # every choice, with its reason
-Preset names: character RNN that invents names (one name per line)
-  embed 53 chars->16                       [preset]  each of the V characters gets a learned 16-number vector ...
-  rnn Tx16->Tx128          tanh            [preset]  128 hidden units carry what was written so far: h_t = tanh(x_t W_xh + h_{t-1} W_hh + b)
+$ ./build/neuromz new text 16 embed:16 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --explain
+  embed 53 chars->16                       [default] a learned vector per character (row id of a V x D table)
+  rnn Tx16->Tx128          tanh            [default] h_t = tanh(x_t W_xh + h_{t-1} W_hh + b): the time loop and BPTT run inside the layer
   layernorm Tx128                          [default] part of the output: each position's vector -> mean 0, variance 1, ...
-  output Tx128->Tx53       softmax         [preset]  at every step: probabilities for the next character (incl. end of name), ...
+  output Tx128->Tx53       softmax         [default] a table of its own: the width that reaches it (128) is not embed's (16), ...
   ...
   vocabulary               53 chars        [data]    from examples/names_en.txt: 36123 characters; stored in the model, ...
-  sequence length          16              [preset]  16 steps cover two or three names: enough context for one name, cheap to train
-  validation               10%             [preset]  the last part of the text is held out: train and validation loss are reported every epoch
-  clip norm                5               [preset]  if the gradient's global L2 norm exceeds this, scale it down (exploding gradients)
-  patience                 3               [preset]  stop when the validation loss has not improved for this many epochs; keep the best
+  sequence length          16              [default] characters per training sequence = steps of backpropagation through time
+  validation               10%             [default] the last part of the text is held out: train and validation loss are reported every epoch
+  clip norm                5               [default] if the gradient's global L2 norm exceeds this, scale it down (exploding gradients)
+  patience                 3               [default] stop when the validation loss has not improved for this many epochs; keep the best
 
 $ ./build/neuromz -m names.nmz train examples/names_en.txt -o names.nmz --verbose
   (each epoch line: the whole training set (loss) and validation set (val) re-evaluated after the epoch's updates)
@@ -524,7 +544,7 @@ that many characters".
 reported):
 
 ```
-$ ./build/neuromz new --preset names --vocab examples/names_ar.txt --length 20 -o ar.nmz
+$ ./build/neuromz new text 16 embed:16 128:rnn 37:out --vocab examples/names_ar.txt --items --length 20 -o ar.nmz
 $ ./build/neuromz -m ar.nmz train examples/names_ar.txt -o ar.nmz
 $ ./build/neuromz -m ar.nmz generate --count 10
 ```
@@ -540,7 +560,7 @@ backpropagation through time):
 
 ```
 $ cmake --build build --target data-text
-$ ./build/neuromz new --preset char-rnn -o alice.nmz         # text 64 embed:32 128:rnn out: 64-step windows, state carried
+$ ./build/neuromz new text 64 embed:32 128:rnn 75:out --vocab data/alice.txt --lr 0.004 --batch 16 -o alice.nmz   # 64-step windows, state carried
 $ ./build/neuromz -m alice.nmz train data/alice.txt -o alice.nmz
 $ ./build/neuromz -m alice.nmz generate "Alice " --length 300 --temperature 0.7
 ```
@@ -638,7 +658,7 @@ of the old state to keep (NeuroMZ uses the original formulation of Cho et
 al. 2014: the reset gate applied before the product with W_h).
 
 ```bash
-./build/neuromz new --preset char-lstm -o lstm.nmz      # text 64 embed:32 64:lstm out: the weights of char-rnn's 128:rnn
+./build/neuromz new text 64 embed:32 64:lstm 75:out --vocab data/alice.txt --lr 0.01 --batch 16 -o lstm.nmz   # the weights of a 128:rnn
 ./build/neuromz -m lstm.nmz train data/alice.txt -o lstm.nmz
 ./build/neuromz new text 64 embed:32 75:gru 75:out --vocab data/alice.txt --lr 0.01 --batch 16 -o gru.nmz
 ./build/neuromz new text 64 embed:32 64:lstm dropout:0.2 64:lstm 75:out --vocab data/alice.txt   # stacked
@@ -818,8 +838,10 @@ an interesting one.
 `cmake --build build --target data-text` also fetches *Kalila wa-Dimna* (كليلة ودمنة), Ibn
 al-Muqaffaʿ's 8th-century book of fables and a classic of Arabic prose, from
 Arabic Wikisource (240 k characters; source and licence in
-[`examples/DATASETS.md`](examples/DATASETS.md)). `--preset arabic-text` is
-two stacked LSTMs (96 cells each, dropout between them) for it.
+[`examples/DATASETS.md`](examples/DATASETS.md)). `new text 64 embed:32 96:lstm
+dropout:0.1 96:lstm 53:out --vocab data/kalila.txt` is two stacked LSTMs (96
+cells each, dropout between them) for it; `--preset arabic-gpt` is the shipped
+Transformer.
 
 The text is *partly* vocalised: about 1 % of its characters are tashkeel
 (mostly tanwin ً ٌ ٍ and some shadda ّ), placed wherever an editor happened
@@ -859,25 +881,28 @@ block:  h = x + attention(LayerNorm(x))      y = h + feed-forward(LayerNorm(h))
 ```
 
 ```bash
-./build/neuromz new --preset char-gpt -o gpt.nmz     # 32 043 weights: the size of char-lstm
+./build/neuromz new --preset char-gpt -o gpt.nmz     # 32 043 weights: the size of a 64-cell LSTM
 ./build/neuromz -m gpt.nmz train data/alice.txt -o gpt.nmz
 ./build/neuromz -m gpt.nmz generate Alice --length 300 --temperature 0.7
 ```
 
 ```
-Preset char-gpt: small Transformer for running text: the `char-lstm` comparison (same number of weights)
-  embed 75 chars->32                       [preset]  each character gets a learned 32-number vector (also the output's table)
-  pos Tx32->Tx32           learned 128     [preset]  context 128 characters (~25 words): attention can look back that far in one step
-  block Tx32->Tx32         4 heads x 8     [preset]  4 heads of 8: each can follow a different relation (previous letter, word start, ...)
+$ ./build/neuromz new --preset char-gpt --explain
+Input text   characters (Unicode code points) as ids 0..74
+  embed 75 chars->32                       [default] a learned vector per character (row id of a V x D table)
+  pos Tx32->Tx32           learned 128     [default] a learned vector per position 0..CTX-1 is added: attention alone cannot tell order
+  block Tx32->Tx32         4 heads x 8     [default] h = x + attn(LN(x)), y = h + ffn(LN(h)): pre-LayerNorm with residual connections
     feed-forward           128 gelu        [default] feed-forward x*Phi(x) (a smooth relu); hidden size 4D by default; 12704 weights in this block
-  block Tx32->Tx32         4 heads x 8     [preset]  a second block: 32k weights in all, the same as char-lstm (64:lstm)
+  block Tx32->Tx32         4 heads x 8     [default] h = x + attn(LN(x)), y = h + ffn(LN(h)): pre-LayerNorm with residual connections
   ...
   layernorm Tx32                           [default] part of the output: each position's vector -> mean 0, variance 1, ...
-  output Tx32->Tx75        tied softmax    [preset]  next-character scores = h * E^T: the embedding table read backwards
-  optimizer                adamw           [preset]  AdamW: Adam's per-weight steps plus decoupled weight decay (0.1) on the weight matrices
+  output Tx32->Tx75        tied softmax    [default] z = h*E^T + b reuses the embedding matrix E: one table for characters in and out
+  optimizer                adamw           [yours]   AdamW: Adam plus weight decay that is not mixed into the adaptive step (decoupled)
+  learning rate            0.01            [yours]   your step size: each update moves the weights by the rate times the gradient
   weight decay             0.1             [default] w <- w - lr*lambda*w for weight matrices only; not biases, LayerNorm, embeddings, positions
-  schedule                 warmup-cosine   [preset]  warm-up (5% of the updates), then a cosine down to a tenth of the rate, per batch
+  schedule                 warmup-cosine   [yours]   per batch: rise linearly to the rate, then a cosine down to rate/10 (Transformers need the warm-up)
     warm-up batches        192             [default] about 5% of all updates: early Adam steps are noisy, and big early updates can stall attention
+  ...
 Transformer: context 128 characters, 2 block(s) x 4 heads of 8, 32043 parameters (the output shares the embedding)
 ```
 
@@ -1353,7 +1378,7 @@ is marked `[yours]`; the rest is still explained.
 | training | `--batch`, `--epochs`, `--target-loss`, `--no-shuffle`, `--seed` |
 | validation, stopping | `--val FRACTION` (the last part of the data is held out) or, for `train`, `--val-file FILE` (a separate set), `--patience N` (early stopping, keeps the best weights) |
 | recurrent | `--seq-len N` (BPTT window), `--carry`/`--no-carry` (hidden state carried between batches), `--clip NORM` |
-| time-series blocks | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|relu][:dropout=R]` (pre-LN block, one head by default; needs `N:proj` first), e.g. `new 64x4 32:proj 32:heads=4 32:last 1`; text presets `names-gpt`, `char-gpt`, `arabic-gpt` |
+| time-series blocks | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|relu][:dropout=R]` (pre-LN block, one head by default; needs `N:proj` first), e.g. `new 64x4 32:proj 32:heads=4 32:last 1`; text presets `char-gpt`, `arabic-gpt` |
 
 * `train DATA [options]` overrides the stored settings for one run;
   `set --optimizer adam --lr 0.001 ...` changes the settings saved with the model.
@@ -1538,9 +1563,9 @@ better.
 
 Stopping epochs (stopped / best): names 15/12, 17/14, 10/7; Arabic names
 16/13, 19/16, 15/12; Alice 17/14, 30/30 (the limit), 21/18; Kalila 18/15,
-26/23, 12/9. Also on Kalila: `--preset char-lstm --strip-diacritics` 1.935
+26/23, 12/9. Also on Kalila: the 64-cell LSTM with `--strip-diacritics` 1.935
 (ppl 6.92, 45 instead of 53 characters; a slightly different task, see
-"Arabic prose" above), and `--preset arabic-text` (two stacked LSTMs of 96,
+"Arabic prose" above), and two stacked LSTMs of 96 (`96:lstm dropout:0.1 96:lstm`,
 130 k parameters, 4.3× the others) **1.863** (ppl 6.44, 15 epochs, 865 s): on
 the largest text, more capacity helps more than the choice of cell.
 
@@ -1609,7 +1634,7 @@ the same number of weights (char-gpt: 2 blocks of 32, 4 heads, context
 GRU numbers reproduce the gated benchmark's exactly (training is deterministic; the
 times are this run's). Validation loss in nats per character:
 
-| data | LSTM (64:lstm) | GRU (75:gru) | Transformer (char-gpt / names-gpt) |
+| data | LSTM (64:lstm) | GRU (75:gru) | Transformer (char-gpt; for names 2 blocks of 32, context 32) |
 |---|---|---|---|
 | English names | **2.028** · ppl 7.60 · 28 s | 2.056 · ppl 7.81 · 19 s | 2.097 · ppl 8.14 · 33 s |
 | Arabic names | **2.460** · ppl 11.70 · 3 s | 2.464 · ppl 11.75 · 2 s | 2.770 · ppl 15.96 · 1 s |
@@ -1623,7 +1648,7 @@ Larger models, each trained once, within about 20–25 minutes of one core:
 |---|---|---|---|
 | Alice: 4 blocks of 64, 4 heads, dropout 0.2, context 128 | 213 k | **1.564** · ppl 4.78 | 1 346 s (22 min, 30 epochs) |
 | Kalila: `--preset arabic-gpt` (3 blocks of 64, dropout 0.1) | 162 k | **1.883** · ppl 6.57 | 979 s (20 epochs) |
-| Kalila: `--preset arabic-text` (two LSTMs of 96) | 130 k | **1.863** · ppl 6.44 | 865 s |
+| Kalila: two LSTMs of 96 (`96:lstm dropout:0.1 96:lstm`) | 130 k | **1.863** · ppl 6.44 | 865 s |
 
 The "best Transformer in reasonable CPU time" budget was about half an
 hour of one core for Alice. Three larger configurations were tried; the
@@ -1657,9 +1682,9 @@ Honest summary:
 
 Generated with `--seed 1`, `--temperature 0.7` for the books (unedited):
 
-* **English names**, names-gpt: Darria, Corinette, Telenink, Sandie
+* **English names**, the names Transformer: Darria, Corinette, Telenink, Sandie
   *(in the data)*, Fantter, Lathalin, Tateny, Jeissa, Tamima, Danusta.
-* **Arabic names**, names-gpt: د، جنى *(in the data)*، نسد، ناسراسسسن، زة،
+* **Arabic names**, the names Transformer: د، جنى *(in the data)*، نسد، ناسراسسسن، زة،
   فالك، ن، سغامم، دياماكة، لمسعكياريه — one-letter "names" and runs of س:
   the weak model of the table above.
 * **Alice**, char-gpt (32 k):

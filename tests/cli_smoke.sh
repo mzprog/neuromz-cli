@@ -336,7 +336,16 @@ check 0 "^  tiny-sm  *2 8:relu 1 --loss mse" "$B" preset list
 check 0 "^new --preset tiny-sm = 2 8:relu 1 --loss mse" "$B" preset show tiny-sm
 check 0 "^Network: dense 2->8 relu, dense 8->1" "$B" new --preset tiny-sm --seed 3
 check 0 "^Deleted preset tiny-sm" "$B" preset delete tiny-sm
-check 1 "unknown preset 'tiny-sm'" "$B" new --preset tiny-sm
+check 1 "no preset named 'tiny-sm'" "$B" new --preset tiny-sm
+# the shipped presets: copied into the folder the first time; deleted ones stay deleted; restore writes them again
+check 0 "^  names-lstm  *an LSTM that invents names" "$B" preset list
+check 0 "^names-lstm: an LSTM that invents names" "$B" preset show names-lstm
+check 0 "^new --preset names-lstm = text 16 embed:16 64:lstm 53:out --vocab examples/names_en.txt --items" "$B" preset show names-lstm
+check 0 "^Deleted preset mnist-mlp" "$B" preset delete mnist-mlp
+check 1 "no preset named 'mnist-mlp'" "$B" new --preset mnist-mlp
+check_not 0 "mnist-mlp" "$B" preset list
+check 0 "^Restored 6 shipped presets" "$B" preset restore
+check 0 "^  mnist-mlp " "$B" preset list
 check 1 "not a preset name" "$B" preset save "a b" 2 1
 # importance on a sample; stopped (Ctrl-C) it keeps the repeats it finished
 awk 'BEGIN { for (i = 0; i < 30000; i++) { a = (i * 37 % 1000) / 1000; b = (i * 61 % 1000) / 1000; c = (i * 17 % 1000) / 1000; printf "%f,%f,%f,%f\n", a, b, c, a * 2 + b } }' > "$T/imp.csv"
@@ -439,10 +448,11 @@ check 0 "predicted class" "$B" -m "$T/img.nmz" predict --sample 4 --data "$T/img
 check 0 "step schedule" "$B" -m "$T/img.nmz" set --optimizer sgd --schedule step --step-size 2 --gamma 0.5
 check 0 "Saved" "$B" -m "$T/img.nmz" save "$T/img2.nmz" --no-optimizer
 check 0 "accuracy" "$B" -m "$T/img.nmz" test "$T/img.csv" --limit 10
-check 0 "\[preset\]" "$B" new --preset mnist-cnn --explain
+check 0 "max epochs  *3  *\[yours\]" "$B" new --preset mnist-cnn --explain
 check 0 "^Network: " "$B" new --preset mnist-mlp
-check 1 "unknown preset" "$B" new --preset imagenet
-check 1 "do not also give sizes" "$B" new --preset mnist-cnn 2 3
+check 1 "no preset named 'imagenet'" "$B" new --preset imagenet
+check 1 "brings the input and the layers; add options only (got '2')" "$B" new --preset mnist-cnn 2 3
+check 0 "max epochs  *1  *\[yours\]" "$B" new --preset mnist-cnn --epochs 1 --explain
 check 1 "image input shape" "$B" new 16 conv:2:3 2
 check 1 "must be a dense layer" "$B" new 1x4x4 conv:2:3
 check 1 "conv needs filters" "$B" new 1x4x4 conv:2 2
@@ -458,7 +468,7 @@ check 1 "unknown optimizer" "$B" new 2 4 1 --optimizer rmsprop
 check 1 "unknown normalization" "$B" new 2 4 1 --normalize max
 
 # --- text models: character RNN, Arabic, generation, unrolled trace
-check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" new --preset names --epochs 3 --length 20 --seed 42 -o "$T/n.nmz"
+check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" new text 16 embed:16 128:rnn 53:out --vocab examples/names_en.txt --items --epochs 3 --length 20 --seed 42 -o "$T/n.nmz"
 check 0 ", val [0-9]" "$B" -m "$T/n.nmz" train examples/names_en.txt --limit 300 -o "$T/n.nmz"
 check 0 " 5\. " "$B" -m "$T/n.nmz" generate --count 5 --data examples/names_en.txt
 "$B" -m "$T/n.nmz" generate --seed 7 --count 3 >"$T/g1" 2>&1
@@ -471,7 +481,7 @@ check 0 "UNROLLED" "$B" -m "$T/n.nmz" trace --text "Anna"
 check 0 "VANISHING" "$B" -m "$T/n.nmz" trace --text "Christopher" --unit 3
 check 0 "^step [0-9]* done in " "$B" -m "$T/n.nmz" step --sample 2 --data examples/names_en.txt
 check 0 "PASS" "$B" -m "$T/n.nmz" gradcheck --text "Eve"
-check 0 "^text 16 -> embed 16 -> rnn 128 -> out 37 " "$B" new --preset names --vocab examples/names_ar.txt --epochs 2 --length 20 --seed 42 -o "$T/ar.nmz"
+check 0 "^text 16 -> embed 16 -> rnn 128 -> out 37 " "$B" new text 16 embed:16 128:rnn 37:out --vocab examples/names_ar.txt --items --epochs 2 --length 20 --seed 42 -o "$T/ar.nmz"
 check 0 ", val [0-9]" "$B" -m "$T/ar.nmz" train examples/names_ar.txt -o "$T/ar.nmz"
 check 0 " 3\. " "$B" -m "$T/ar.nmz" generate --count 3
 check 0 "م ح م" "$B" -m "$T/ar.nmz" trace --text "محمد"
@@ -657,7 +667,7 @@ check 0 "Transformer: context 16" "$B" new --explain text 16 embed:8:pos=sin 8:h
 check 0 ", val [0-9]" "$B" -m "$T/ga.nmz" train examples/names_ar.txt --epochs 1 -o "$T/ga.nmz"
 check 0 "ATTENTION HEATMAP" "$B" -m "$T/ga.nmz" trace --text "سارة"
 check 0 "WHAT EACH HEAD" "$B" -m "$T/ga.nmz" show attention --data examples/names_ar.txt --chars 100 --ascii
-check 0 "^text 32 -> embed 32 -> block 32 -> block 32 -> out 53 " "$B" new --preset names-gpt --epochs 1 --seed 42 -o "$T/ngp.nmz"
+check 0 "^text 32 -> embed 32 -> block 32 -> block 32 -> out 53 " "$B" new text 32 embed:32 32:heads=4:ff=96:dropout=0.1 32:heads=4:ff=96:dropout=0.1 53:out --vocab examples/names_en.txt --items --epochs 1 --seed 42 -o "$T/ngp.nmz"
 check 1 "carry does not apply" "$B" new text 8 embed:8 8 53:out --vocab examples/names_en.txt --carry
 check 1 "'block' is the old form of a sequence layer" "$B" new 4 block 2
 check 1 "heads needs a positive" "$B" new text 8 embed:8 8:heads=x 53:out --vocab examples/names_en.txt
@@ -669,11 +679,11 @@ check 1 "warmup needs" "$B" -m "$T/g.nmz" train examples/names_en.txt --warmup x
 check 1 "not an option of a Transformer block" "$B" new text 8 embed:8 8:foo=1 53:out --vocab examples/names_en.txt
 
 if [ -f data/alice.txt ]; then
-    check 0 "^text 64 -> embed 32 -> rnn 128 -> out " "$B" new --preset char-rnn --epochs 1 --seed 42 -o "$T/c.nmz"
+    check 0 "^text 64 -> embed 32 -> rnn 128 -> out " "$B" new text 64 embed:32 128:rnn 75:out --vocab data/alice.txt --epochs 1 --seed 42 -o "$T/c.nmz"
     check 0 ", val [0-9]" "$B" -m "$T/c.nmz" train data/alice.txt --limit 60 -o "$T/c.nmz"
     check 0 "" "$B" -m "$T/c.nmz" generate "Alice" --length 40
     check 0 "seed 2" "$B" -m "$T/c.nmz" generate --length 20 --count 2 --seed 1
-    check 0 "^text 64 -> embed 32 -> lstm 64 -> out " "$B" new --preset char-lstm --epochs 1 --seed 42 -o "$T/cl.nmz"
+    check 0 "^text 64 -> embed 32 -> lstm 64 -> out " "$B" new text 64 embed:32 64:lstm 75:out --vocab data/alice.txt --epochs 1 --seed 42 -o "$T/cl.nmz"
     check 0 ", val [0-9]" "$B" -m "$T/cl.nmz" train data/alice.txt --limit 40 -o "$T/cl.nmz"
     check 0 "GRADIENT SURVIVAL" "$B" compare "$T/c.nmz" "$T/cl.nmz" --data data/alice.txt --from 1000
     check 0 "^text 128 -> embed 32 -> block 32 -> block 32 -> out " "$B" new --preset char-gpt --epochs 1 --seed 42 -o "$T/cg.nmz"
@@ -681,10 +691,10 @@ if [ -f data/alice.txt ]; then
     check 0 "gpt x" "$B" compare "$T/cl.nmz" "$T/cg.nmz" --data data/alice.txt --from 1000
     check 0 "" "$B" -m "$T/cg.nmz" generate "Alice" --length 300 --seed 4
 else
-    echo "skip char-rnn checks (run: cmake --build build --target data-text)"
+    echo "skip the Alice checks (run: cmake --build build --target data-text)"
 fi
 if [ -f data/kalila.txt ]; then
-    check 0 "^text 64 -> embed 32 -> lstm 96 -> lstm 96 -> out " "$B" new --preset arabic-text --epochs 1 --strip-diacritics --seed 42 -o "$T/k.nmz"
+    check 0 "^text 64 -> embed 32 -> lstm 96 -> lstm 96 -> out " "$B" new text 64 embed:32 96:lstm dropout:0.1 96:lstm 45:out --vocab data/kalila.txt --epochs 1 --strip-diacritics --seed 42 -o "$T/k.nmz"
     check 0 ", val [0-9]" "$B" -m "$T/k.nmz" train data/kalila.txt --limit 20 -o "$T/k.nmz"
     check 0 "" "$B" -m "$T/k.nmz" generate "قال" --length 30
     check 0 "^text 128 -> embed 64 -> block 64 x3 -> out " "$B" new --preset arabic-gpt --epochs 1 --seed 42 -o "$T/kg.nmz"
@@ -1057,7 +1067,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^warning: [0-9]* of 64 relu units output 0 for every sample" "$B" --profile srv -m sm-c1 train "$T/c1.csv" --epochs 20 --lr 5
     check 0 '"code": "dead_units"' "$B" --json --profile srv jobs show "$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')"
     check 0 "Deleted model sm-c1" "$B" --profile srv models delete sm-c1
-    check 0 "^Your presets" "$B" --profile srv preset list
+    check 0 "^Presets (" "$B" --profile srv preset list
     # tags, jobs list --tag, jobs show --follow
     check 0 "detached" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag exp-1 --tag night --detach
     check 0 "\[exp-1,night\]" "$B" --profile srv jobs list --tag night
@@ -1213,7 +1223,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         '$B' --profile local -m '$T/conv-shown.nmz' show filters | $NOHEAD >'$T/v-local' && cmp '$T/v-remote' '$T/v-local'"
     check 1 "Save it" "$B" --profile srv -m sm-xor show gates --text "ab"
     check 1 "Save it" "$B" --profile srv -m sm-xor show attention --text "ab"
-    check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" --profile srv new --preset names --vocab examples/names_en.txt --length 20 --seed 42 --name sm-names
+    check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" --profile srv new text 16 embed:16 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --seed 42 --name sm-names
     check 0 "epochs*" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4
     # generation on the server: streamed, top-p, stops, the penalty, a BPE model

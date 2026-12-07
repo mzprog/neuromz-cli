@@ -1136,8 +1136,8 @@ static const cmd k_cmds[] = {
      "    (Arabic tashkeel + tatweel), --unify-alef (أ إ آ -> ا)\n"
      "    Transformer defaults: AdamW (weight decay 0.1 on weight matrices), warm-up + cosine per batch, clip 1\n"
      "  Quick mode: new 2 4 1   (defaults chosen; --explain says why, one line per choice).\n"
-     "  Presets: mnist-cnn mnist-mlp cifar10-cnn cifar10-vgg names char-rnn names-lstm char-lstm\n"
-     "           arabic-text names-gpt char-gpt arabic-gpt\n"
+     "  Presets (files of these arguments: `help preset`): mnist-mlp mnist-cnn cifar10-cnn names-lstm char-gpt\n"
+     "           arabic-gpt; new --preset NAME [more options]\n"
      "  options: --loss mse|ce|huber[:delta=D]|gauss|bce|heads (e.g. mse:0-1,bce:2) --normalize none|minmax|zscore\n"
      "           --seed N; remotely --name NAME --overwrite (the model's name on the server)\n"
      "           --optimizer sgd|adam|adamw --lr X --momentum X --beta1 X --beta2 X --eps X\n"
@@ -1236,11 +1236,13 @@ static const cmd k_cmds[] = {
      "  the step's number, its time, the loss before and after it on the same input (--json: also the update's size);\n"
      "  --verbose prints every value as trace does (--full: every row of it), --out FILE.json writes them as one\n"
      "  JSON object."},
-    {"preset", cmd_preset, "preset save NAME ARGS... | preset list | preset show NAME | preset delete NAME",
-     "Your own presets: `preset save NAME ARGS...` keeps `new`'s arguments under NAME (e.g. `preset save\n"
-     "  tiny 2 8:relu 1 --loss bce`), and `new --preset NAME [more options]` builds from them; yours win over a\n"
-     "  built-in preset of the same name. They are files next to client.conf (presets/NAME.preset), one\n"
-     "  argument per line."},
+    {"preset", cmd_preset, "preset list | preset show NAME | preset save NAME ARGS... | preset delete NAME | preset restore",
+     "Presets are files of `new`'s arguments, one per line ('#' lines are comments: what the preset is for and\n"
+     "  why each choice), in the presets folder next to client.conf (presets/NAME.preset); `new --preset NAME\n"
+     "  [more options]` builds one. The program ships six (mnist-mlp, mnist-cnn, cifar10-cnn, names-lstm,\n"
+     "  char-gpt, arabic-gpt), copied into the folder the first time a preset is needed; from then on the folder\n"
+     "  is yours: edit, delete or add presets. `preset save NAME ARGS...` writes one (e.g. `preset save tiny 2\n"
+     "  8:relu 1 --loss bce`); `preset restore` writes the shipped ones again (replacing files of the same names)."},
     {"generate", cmd_generate,
      "generate [TEXT | --file FILE] [--length N] [--temperature X] [--end TEXT] [--stop TEXT ...] [--top-k K] [--top-p P] [--repetition-penalty R] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--continuation] [--escape]",
      "Continue TEXT (generate \"hello\"; --file FILE: the text of a file). The model stores its length,\n"

@@ -88,7 +88,7 @@ cd "$T" || exit 2
 cp "$ex/xor.csv" "$ex/names_en.txt" .
 "$B" new 2 4 1 -o xor.nmz >/dev/null 2>&1
 "$B" -m xor.nmz train xor.csv -o xor.nmz >/dev/null 2>&1
-"$B" new --preset names --vocab names_en.txt --epochs 1 --length 20 -o names.nmz >/dev/null 2>&1
+"$B" new text 16 embed:16 128:rnn 53:out --vocab names_en.txt --items --epochs 1 --length 20 -o names.nmz >/dev/null 2>&1
 "$B" new text 16 embed:8 8:lstm 53:out --vocab names_en.txt --epochs 1 -o lstm.nmz >/dev/null 2>&1
 "$B" new text 16 embed:8 8:heads=2 53:out --vocab names_en.txt --epochs 1 -o gpt.nmz >/dev/null 2>&1
 "$B" new 1x4x4 conv:2:3:relu pool:2 2:softmax -o conv.nmz >/dev/null 2>&1

@@ -71,7 +71,7 @@ run gpt_trace -m t1.nmz trace --text "Mark" --json gpt_trace.json
 run gpt2_new  new text 16 embed:32:pos=sin 32:heads=4:ff=64:gelu 37:out:untied --vocab names_ar.txt --seed 1 -o u0.nmz
 run gpt2_tr   -m u0.nmz train names_ar.txt --epochs 1 --quiet -o u1.nmz
 run gpt2_gen  -m u1.nmz generate --seed 9 --length 50 --context 8
-run preset    new --preset names-gpt --vocab names_en.txt --seed 42 -o p0.nmz
+run preset    new text 32 embed:32 32:heads=4:ff=96:dropout=0.1 32:heads=4:ff=96:dropout=0.1 53:out --vocab names_en.txt --items --lr 0.01 --batch 16 --epochs 40 --seed 42 -o p0.nmz
 run preset_tr -m p0.nmz train names_en.txt --epochs 1 --limit 400 --quiet -o p1.nmz
 run fixtures1 -m "$repo"/tests/data/v3_phase4_names_en.nmz generate --seed 1 --length 50
 run fixtures2 -m "$repo"/tests/data/v3_phase3_names_ar.nmz generate --seed 1 --length 50

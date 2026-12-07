@@ -1,0 +1,41 @@
+# a Transformer for Arabic prose: 3 blocks of 64 (data/kalila.txt: cmake --build build --target data-text)
+# context 128 characters (~25 Arabic words)
+text
+128
+# each character gets a learned 64-number vector (also the output's table)
+embed:64
+# 4 heads of 16; 10% dropout on the residual branches against overfitting
+64:heads=4:dropout=0.1
+# second block
+64:heads=4:dropout=0.1
+# third block: ~162k weights in all
+64:heads=4:dropout=0.1
+# next-character scores = h * E^T, the embedding table read backwards; 53 = Kalila wa-Dimna's characters
+53:out
+--vocab
+data/kalila.txt
+# AdamW: Adam's per-weight steps plus decoupled weight decay (0.1) on the weight matrices;
+# 0.005 peak: half of char-gpt's 0.01 for a net 5x larger (validation 1.883 on Kalila)
+--optimizer
+adamw
+--lr
+0.005
+# warm-up (5% of the updates), then a cosine down to a tenth of the rate, per batch
+--schedule
+warmup-cosine
+--min-lr
+0.0005
+# 8 windows of 128 characters per update (more updates per epoch, as for char-gpt)
+--batch
+8
+# at most 20 passes over the book (~50 s each); early stopping (patience 3 on 10% validation) may end sooner
+--epochs
+20
+--target-loss
+0
+--patience
+3
+--val
+0.1
+--clip
+1

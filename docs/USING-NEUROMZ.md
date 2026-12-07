@@ -398,7 +398,7 @@ neuromz new --preset mnist-cnn -o m.nmz           # a preset
 ```
 
 `new` prints a table of every choice and its reason (`[default]`,
-`[yours]`, `[auto]`, `[preset]`). `-o FILE` saves; in remote mode
+`[yours]`, `[auto]`). `-o FILE` saves; in remote mode
 `--name NAME` names the model on the server.
 
 **Layer grammar** (each layer one argument):
@@ -420,9 +420,15 @@ Activations: `linear sigmoid tanh relu leaky_relu[=ALPHA] softmax` (and
 weights). The whole grammar: the library's
 [DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md).
 
-**Presets**: `mnist-cnn`, `mnist-mlp`, `cifar10-cnn`, `cifar10-vgg`,
-`names`, `char-rnn`, `names-lstm`, `char-lstm`, `arabic-text`,
-`names-gpt`, `char-gpt`, `arabic-gpt` (`neuromz help new`).
+**Presets** are files of `new`'s arguments, one per line (`#` lines are
+comments: what the preset is for and the reason for each choice), in the
+presets folder next to client.conf. Six ship with the program — `mnist-mlp`,
+`mnist-cnn`, `cifar10-cnn`, `names-lstm`, `char-gpt`, `arabic-gpt` — and are
+copied there the first time a preset is needed; from then on the folder is
+yours: `preset list`, `preset show NAME` (`--verbose`: the file), `preset save
+NAME ARGS...`, `preset delete NAME`, and `preset restore` (the shipped ones
+again). `new --preset NAME [options]` builds one; options after it add to it
+or change it. With a server, the program sends the preset's arguments.
 
 **Options of `new`** (stored in the model as its training configuration):
 `--loss mse|ce|huber[:delta=D]|gauss|bce` or heads over output ranges

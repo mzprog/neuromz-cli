@@ -167,6 +167,8 @@ event with `type`, `layer`, and only what applies (`time_step`, `detail`,
 session); several (`--count`): `texts` (`seed`, `text`); a line-per-item
 model: `items` (`text`, `known`). `chat --say`: the turns (`user`, `agent`).
 `set` and `show` of a text model: `chat` (`user`, `agent`: the turn format, `""` = none).
+`preset list`: `presets` (`name`, `summary`: the file's first comment, `args`); `preset show`: `summary`,
+`args`; `preset restore`: `restored` (the names written).
 
 ```json
 {"step": "generate", "ok": true, "items": [{"text": "ubJRisYxAMNPRRaKYKtFugNhJstgkqBzHzWaDOHHhrvR", "known": false}, "..."]}

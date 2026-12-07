@@ -21,6 +21,18 @@ and `--explain`.
 - **Docs: `.nmzd` for large series,** with read times: 863,951 rows of six
   price columns, 1.00 s from CSV, 0.09 s from `.nmzd` (`pack --f64-columns
   auto`, the same windows); `docs/USING-NEUROMZ.md`, section 3.
+- **Presets are files you own:** `new`'s arguments, one per line, with `#`
+  comments giving the reason for each choice, in the presets folder next to
+  client.conf. Six ship with the program, written with a number on every
+  layer — `mnist-mlp`, `mnist-cnn`, `cifar10-cnn`, `names-lstm`, `char-gpt`,
+  `arabic-gpt` — and are copied there the first time a preset is needed;
+  edit, delete or add your own. `preset list|show|save|delete|restore`
+  (`restore`: the shipped ones again). `new --preset NAME [options]` builds
+  one, locally or on a server (the arguments are sent). Removed:
+  `cifar10-vgg`, `names`, `names-gpt`, `char-rnn`, `char-lstm`,
+  `arabic-text` (their layers are written out in the README). `mnist-mlp`'s
+  hidden layer is relu, as its description always said (the built-in preset
+  built tanh).
 - **`chat` works with any text model, in its own turn format:** a user
   prefix and an agent prefix stored with the model (`set chat-user TEXT`,
   `set chat-agent TEXT`, or `new ... --chat-user TEXT --chat-agent TEXT`;
@@ -110,9 +122,7 @@ and `--explain`.
   itself any more); `user quota NAME MB` for admins; a file the server
   holds already under another name is not uploaded again.
 - **Training warns** once each about dead relu units, a constant output
-  and huge pre-activations; `--val-file` is repeatable;
-  **`preset save|list|show|delete`** keeps your own presets, and `new
-  --preset NAME` takes yours first.
+  and huge pre-activations; `--val-file` is repeatable.
 - **The shell completes file names with Tab** and edits its line
   (arrows, Home/End, history with Up/Down), with a small editor of its
   own.
