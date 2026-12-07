@@ -149,6 +149,10 @@ and `--explain`.
   word already uses.
 - **The GPU memory line after training is printed once** (twice with `--verbose`).
 - **`--json` of a training on a server has its `val_accuracy`** (it was always null).
+- **`predict --data` on the GPU keeps the inputs there** (the library's
+  `nmz_net_predict_dataset`: a windowed file's windows are cut on the device),
+  with the same numbers: 863,951 windows of a small forecaster in 0.52 s of
+  computing instead of 0.92 s.
 
 ## 2.0.0 — 2026-12-02
 

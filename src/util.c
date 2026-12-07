@@ -712,21 +712,10 @@ const char *cli_job_state_phrase(const char *state) {
     return out;
 }
 
-/* every row's outputs, in chunks of whole library chunks (256 rows: the same numbers as one call); the inputs
- * copied, or a lazy dataset's windows cut now. 0 = ok */
+/* every row's outputs, in the library's chunks (256 rows: the same numbers as one call); on a GPU the inputs stay
+ * there (a lazy dataset's windows are cut there). 0 = ok */
 int cli_predict_dataset(nmz_net *net, const nmz_dataset *ds, float *y) {
-    int at, chunk = 256 * 64, n_out = nmz_net_output_size(net);
-    float *xb = malloc((size_t)chunk * (size_t)ds->n_inputs * sizeof *xb + 1);
-    if (!xb) return -1;
-    for (at = 0; at < ds->n_samples; at += chunk) {
-        int b = ds->n_samples - at < chunk ? ds->n_samples - at : chunk;
-        if (nmz_dataset_inputs(ds, NULL, at, b, xb) != NMZ_OK || nmz_net_predict_batch(net, xb, b, y + (size_t)at * n_out) != NMZ_OK) {
-            free(xb);
-            return -1;
-        }
-    }
-    free(xb);
-    return 0;
+    return nmz_net_predict_dataset(net, ds, y, NULL, NULL, NULL) == NMZ_OK ? 0 : -1;
 }
 
 /* a size for people: 812 B, 6 KB, 4.2 MB (1024-based, like the file managers' KiB) */
