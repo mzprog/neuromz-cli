@@ -132,6 +132,10 @@ and `--explain`.
 - `~/` in shell arguments; a coloured prompt (not with NO_COLOR).
 - `--profile local` without a `[local]` profile.
 - `tests/json_contract_test.sh`.
+- **`tests/ctrl_c_windows.ps1`** (a ctest on Windows): Ctrl-C as a console delivers it, which Git
+  Bash cannot send to a native program: `show importance` keeps its finished repeats, local
+  training ends and leaves the model file as it was, `jobs wait` detaches and says how to follow
+  the job again.
 
 ### Fixed
 

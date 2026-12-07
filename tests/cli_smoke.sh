@@ -52,6 +52,19 @@ check() { # check WANT_RC PATTERN-or-"" CMD...
     fi
 }
 
+# A path as the program names it in a message (its absolute form), as a grep pattern: the path itself on POSIX;
+# on Windows (Git Bash) the Windows form, C:\dir\file, with the backslashes escaped
+abs_pat() {
+    if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1" | sed 's/\\/\\\\/g'; else printf '%s' "$1"; fi
+}
+# Git Bash's kill and timeout do not reach a native Windows program as a console Ctrl-C (the program runs to the
+# end), so the Ctrl-C checks run where signals do; on Windows they are checked with a console's Ctrl-C (see
+# tests/ctrl_c_windows.ps1)
+if command -v cygpath >/dev/null 2>&1; then can_sigint=0; else can_sigint=1; fi
+# a home folder that does not exist, as the program receives it (Git Bash rewrites /x in a Windows program's
+# environment to its own install folder; C:/x it leaves alone)
+if command -v cygpath >/dev/null 2>&1; then nohome=C:/nonexistent-home; else nohome=/nonexistent-home; fi
+
 check_not() { # check_not WANT_RC PATTERN CMD...: the output must NOT contain PATTERN
     want=$1; pat=$2; shift 2
     count=$((count + 1))
@@ -147,12 +160,13 @@ check 1 "^error: -m is for the command line$" sh -c "printf 'predict 1 1 -m x.nm
 check 1 "^hint: in the shell use .load FILE.$" sh -c "printf -- '-m x.nmz\n' | '$B'"
 check 1 "^hint: in the shell use .save FILE.$" sh -c "printf 'predict 1 1 -o x.nmz\n' | '$B'"
 check 1 "^hint: start the shell with it" sh -c "printf 'show --profile x\n' | '$B'"
-check 0 "^Loaded " sh -c "cp '$T/xor.nmz' '$T/home-xor.nmz' && printf 'load ~/home-xor.nmz\n' | HOME='$T' USERPROFILE='$T' '$B'"
-check 1 "no file /nonexistent-home/x.nmz" sh -c "printf 'load ~/x.nmz\n' | HOME=/nonexistent-home USERPROFILE=/nonexistent-home '$B'"
+# (on Windows the expanded path has one kind of separator: C:\Users\me\x.nmz, not C:\Users\me/x.nmz)
+check 0 "^Loaded $(abs_pat "$T/home-xor.nmz"): " sh -c "cp '$T/xor.nmz' '$T/home-xor.nmz' && printf 'load ~/home-xor.nmz\n' | HOME='$T' USERPROFILE='$T' '$B'"
+check 1 "no file $(abs_pat "$nohome/x.nmz")" sh -c "printf 'load ~/x.nmz\n' | HOME=$nohome USERPROFILE=$nohome '$B'"
 # every "no such file" names the absolute path that was looked up
-check 1 "^error: no file $(pwd)/nope-rows.txt$" "$B" -m "$T/xor.nmz" predict --rows nope-rows.txt
-check 1 "^error: the list: no file $(pwd)/nope.lst$" "$B" -m "$T/xor.nmz" train @nope.lst
-check 1 "^error: load: no file $(pwd)/nope-model.nmz$" "$B" -m nope-model.nmz show
+check 1 "^error: no file $(abs_pat "$(pwd)/nope-rows.txt")$" "$B" -m "$T/xor.nmz" predict --rows nope-rows.txt
+check 1 "^error: the list: no file $(abs_pat "$(pwd)/nope.lst")$" "$B" -m "$T/xor.nmz" train @nope.lst
+check 1 "^error: load: no file $(abs_pat "$(pwd)/nope-model.nmz")$" "$B" -m nope-model.nmz show
 # the shell's prompt in colour on a terminal, not with NO_COLOR (script(1) gives the program a terminal)
 if command -v script >/dev/null 2>&1 && script -qec true /dev/null >/dev/null 2>&1; then
     check 0 "$(printf '\033')\[1;36mneuromz" sh -c "printf 'quit\n' | script -qec '$B' /dev/null"
@@ -329,7 +343,11 @@ awk 'BEGIN { for (i = 0; i < 30000; i++) { a = (i * 37 % 1000) / 1000; b = (i * 
 "$B" new 3 16:tanh 1 --seed 1 -o "$T/imp.nmz" >/dev/null 2>&1
 check 0 "^Input importance on .*imp.csv: 200 samples" "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --sample 200 --repeats 2
 check 0 '"targets_ci95"' "$B" --json -m "$T/imp.nmz" show importance --data "$T/imp.csv" --sample 200 --repeats 2
-check 0 "^Stopped (Ctrl-C) after [0-9]* of 1000 repeat" timeout -s INT --preserve-status 2 "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --repeats 1000
+if [ "$can_sigint" = 1 ]; then
+    check 0 "^Stopped (Ctrl-C) after [0-9]* of 1000 repeat" timeout -s INT --preserve-status 2 "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --repeats 1000
+else
+    echo "     (Windows: Ctrl-C during importance is not checked here: see tests/ctrl_c_windows.ps1)"
+fi
 check 0 '{"step": "predict", "ok": true, "outputs": \[' "$B" --json -m "$T/st.nmz" predict 0.5 0.25
 check 0 '"ok": false' sh -c "\"$B\" --json -m '$T/st.nmz' train '$T/none.csv'; true"
 printf 'new 2 3 1\nshow\n' >"$T/piped"
@@ -402,7 +420,7 @@ check 1 "pad=same needs" "$B" new 1x4x4 conv:2:2:pad=same 2
 check 1 "--at needs" "$B" -m "$T/img.nmz" trace --sample 1 --data "$T/img.csv" --at 0,1
 check 1 "out of range" "$B" -m "$T/img.nmz" trace --sample 99 --data "$T/img.csv"
 check 1 "target data" env NEUROMZ_DATA="$T/none" "$B" -m "$T/img.nmz" test mnist
-check 1 "scripts/get_mnist.sh (in the package)" env NEUROMZ_DATA="$T/none" "$B" -m "$T/img.nmz" test mnist   # the data script is named
+check 1 "scripts.get_mnist\.\(sh\|ps1\) (in the package)" env NEUROMZ_DATA="$T/none" "$B" -m "$T/img.nmz" test mnist   # the data script is named
 check 1 "unknown optimizer" "$B" new 2 4 1 --optimizer rmsprop
 check 1 "unknown normalization" "$B" new 2 4 1 --normalize max
 
@@ -503,7 +521,7 @@ check 1 "unknown option '--prime' for generate" "$B" -m "$T/asc.nmz" generate --
 check 1 "takes one text to continue" "$B" -m "$T/asc.nmz" generate Hi there --length 5
 check 0 "^Generation: length 12, temperature 0.5, end \"x\"$" "$B" -m "$T/asc.nmz" set length 12 temperature 0.5 end x -o "$T/asc2.nmz"
 "$B" -m "$T/asc2.nmz" generate "ab" --seed 4 --continuation >"$T/gs1" 2>&1
-check 0 "" test "$(head -c 13 "$T/gs1" | tr -d '\n' | wc -c)" -le 12
+check 0 "" test "$(head -c 13 "$T/gs1" | tr -d '\r\n' | wc -c)" -le 12
 check_not 0 "x" cat "$T/gs1"                                         # the end text is not printed
 "$B" -m "$T/asc2.nmz" generate "ab" --seed 4 --continuation --length 12 --temperature 0.5 --end x >"$T/gs2" 2>&1
 check 0 "" cmp "$T/gs1" "$T/gs2"                                    # the stored settings are generate's defaults
@@ -666,7 +684,7 @@ check 1 "top-p must be in 0..1" "$B" -m "$T/b.nmz" generate --top-p 1.5 --length
 check 1 "repetition-penalty must be in 1..100" "$B" -m "$T/b.nmz" generate --repetition-penalty 0.5 --length 5
 printf 'User: Hi there\nAssistant:' >"$T/prime.txt"
 check 0 "Assistant:" "$B" -m "$T/b.nmz" generate --file "$T/prime.txt" --length 6 --seed 1
-check 1 "^error: --file: no file $T/no-such-prime$" "$B" -m "$T/b.nmz" generate --file "$T/no-such-prime" --length 5
+check 1 "^error: --file: no file $(abs_pat "$T/no-such-prime")$" "$B" -m "$T/b.nmz" generate --file "$T/no-such-prime" --length 5
 # a shell: the model loaded once, generate after generate; the second call reuses the cache of the first
 printf 'load %s\ngenerate --file %s --length 6 --seed 1\ngenerate --file %s --length 6 --seed 2\n' \
     "$T/b.nmz" "$T/prime.txt" "$T/prime.txt" | "$B" --marker "<<done>>" >"$T/sh_out" 2>&1
@@ -699,7 +717,7 @@ check 1 "257 .. 1000000" "$B" new text 32 embed:16 16 300:out --vocab "$T/dlg.tx
 check 1 "learns the tokenizer from a text: --vocab FILE" "$B" new text 32 embed:16 16 300:out --bpe 300
 # import FILE|DIR: the format detected, the architecture from config.json; import-gpt2 is gone
 check 1 "usage: import FILE|DIR" "$B" import
-check 1 "no file $T/no-such-dir" "$B" import "$T/no-such-dir"
+check 1 "no file $(abs_pat "$T/no-such-dir")" "$B" import "$T/no-such-dir"
 check 1 "unknown command 'import-gpt2'" "$B" import-gpt2 "$T"
 check_not 0 "import-gpt2\|gpt2\|GPT-2" "$B" help
 check_not 0 "gpt2\|GPT-2" "$B" help import
@@ -758,14 +776,14 @@ check 1 "positive number" "$B" new 2 4 1 --lr -3
 check 1 "momentum" "$B" new 2 4 1 --momentum 1.5
 check 1 "unknown option" "$B" new 2 4 1 --bogus
 check 1 "output" "$B" -m "$T/xor.nmz" train examples/xor_and.csv
-check 1 "no file $T/missing.csv" "$B" -m "$T/xor.nmz" train "$T/missing.csv"
-check 1 "no file $(pwd)/missing-here.csv" "$B" -m "$T/xor.nmz" train missing-here.csv   # the absolute path
+check 1 "no file $(abs_pat "$T/missing.csv")" "$B" -m "$T/xor.nmz" train "$T/missing.csv"
+check 1 "no file $(abs_pat "$(pwd)/missing-here.csv")" "$B" -m "$T/xor.nmz" train missing-here.csv   # the absolute path
 check 1 "expected 2 input" "$B" -m "$T/xor.nmz" predict 1
 check 1 "too many" "$B" -m "$T/xor.nmz" predict 1 2 3
 check 1 "not a number" "$B" -m "$T/xor.nmz" predict 1 abc
 check 1 "target is needed" "$B" -m "$T/xor.nmz" trace 1 0
 check 1 "expected 1 target" "$B" -m "$T/xor.nmz" trace 1 0 --target
-check 1 "no file $T/nope.nmz" "$B" -m "$T/nope.nmz" show
+check 1 "no file $(abs_pat "$T/nope.nmz")" "$B" -m "$T/nope.nmz" show
 printf 'garbage that is not a model' >"$T/bad.nmz"
 check 1 "not a NeuroMZ model" "$B" load "$T/bad.nmz"
 head -c 100 "$T/xor.nmz" >"$T/trunc.nmz"
@@ -1200,10 +1218,10 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     "$B" --profile local compare "$T/smn.nmz" --text AnnaMaria 2>/dev/null | sed 's/smn.nmz /sm-names/' >"$T/lcmp"
     check 0 "" cmp "$T/rcmp" "$T/lcmp"
     # a step, a set or a reinit waits for a training job of the model
-    RJ=$("$B" --profile srv -m sm-names train examples/names_en.txt --epochs 2000 --detach 2>/dev/null | awk '/^Job / {print $2; exit}')
+    RJ=$("$B" --profile srv -m sm-names train examples/names_en.txt --epochs 2000 --patience 100000 --detach 2>/dev/null | awk '/^Job / {print $2; exit}')
     check 1 "has a training job queued or running ($RJ)" "$B" --profile srv -m sm-names step --text "Anna"
     # Ctrl-C while following a job detaches (the job goes on), with how to follow it again
-    if command -v timeout >/dev/null 2>&1; then
+    if [ "$can_sigint" = 1 ] && command -v timeout >/dev/null 2>&1; then
         check 130 "detached: job $RJ goes on" timeout -s INT --preserve-status 3 "$B" --profile srv jobs wait "$RJ"
         check 0 "running\|queued\|preparing" "$B" --profile srv jobs show "$RJ"
     fi
