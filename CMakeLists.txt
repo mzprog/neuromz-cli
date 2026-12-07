@@ -188,7 +188,8 @@ if(NMZ_BASH)
 endif()
 if(WIN32)
   # Ctrl-C as a console delivers it (Git Bash's kill and timeout cannot, so cli_smoke.sh skips those checks on
-  # Windows): importance keeps its finished repeats, training ends, `jobs wait` detaches (with the server)
+  # Windows): importance keeps its finished repeats, training stops after its batch and saves (a second Ctrl-C
+  # ends it), the shell keeps the model, `jobs wait` detaches (with the server)
   find_program(NMZ_POWERSHELL NAMES powershell pwsh)
   if(NMZ_POWERSHELL)
     set(_nmz_ctrlc -NoProfile -ExecutionPolicy Bypass -File ${PROJECT_SOURCE_DIR}/tests/ctrl_c_windows.ps1

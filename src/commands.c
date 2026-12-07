@@ -1143,7 +1143,9 @@ static const cmd k_cmds[] = {
      "  --targets NAME (other columns are ignored; a row longer than the context window is refused).\n"
      "  AdamW: --weight-decay X --decay-all; per-batch schedule: --schedule warmup-cosine --warmup N.\n"
      "  --device auto|cpu|cuda: where this run computes (default: the session's, see `show device`); on a\n"
-     "  GPU the line after training reports the GPU memory used. Out of GPU memory: try a smaller --batch."},
+     "  GPU the line after training reports the GPU memory used. Out of GPU memory: try a smaller --batch.\n"
+     "  Ctrl-C (training here) stops after the batch running and keeps the model as it is: saved to -o FILE, or\n"
+     "  in the shell's session (`save FILE`); one line says where it stopped. A second Ctrl-C ends the program."},
     {"test", cmd_test, "test DATA [--limit N] [--out FILE.csv] [--inputs/--targets/--window ...] [--detach] [--queue-batch B]",
      "Loss and accuracy on a dataset (`mnist` = the 10 000 test images), a confusion matrix for a classifier,\n"
      "  each head's loss for a heads model; --out FILE: every row's predictions beside its targets (%.9g).\n"

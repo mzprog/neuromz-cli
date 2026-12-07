@@ -475,6 +475,16 @@ configuration. `-o FILE` saves after training; the optimizer state is saved
 too, so a later `train` continues where it stopped (`save --no-optimizer`
 omits it). Out of GPU memory is an error suggesting a smaller `--batch`.
 
+**Ctrl-C** while a model trains on this computer stops the run after the
+batch running and keeps the model as it is: one line says where it stopped
+(`Stopped (Ctrl-C) after batch 1200 of 3375 in epoch 4: the model as it is
+saved to m.nmz`) and the program exits 0. A one-shot command saves it to
+`-o FILE` (without `-o`, nothing is saved, as for any run); the shell keeps
+it in the session (`save FILE` keeps it) and waits for the next command. A
+second Ctrl-C ends the program at once, without saving. With `--json` the
+step has `interrupted: true`. A job on a server goes on when the program
+following it is stopped (section 7).
+
 ### CPU speed: the fast kernels
 
 On the CPU the program runs the library's fast kernels (a packed GEMM with
@@ -750,7 +760,8 @@ the `.nmzd`: 0.10 s to read, 0.17 s for the whole call.
 ## 8. Scripting: exit codes and output
 
 **Exit codes**: `0` the command succeeded (including a training run that
-ended at its epoch limit without reaching the target loss); `1` the command
+ended at its epoch limit without reaching the target loss, and one stopped
+by a Ctrl-C after its batch); `1` the command
 failed (bad arguments, unreadable data, a size mismatch, a server error,
 unknown command); `2` a start-up error (a bad global option such as
 `--device foo`, `-m` without a file, an unusable profile). Errors go to

@@ -5,14 +5,18 @@
 # and a helper attached to that console sends it a Ctrl-C (GenerateConsoleCtrlEvent), as a key press would.
 #
 #   1. show importance --repeats 1000: stops after the repeats finished by then, prints their ranking, exit 0
-#   2. train on this computer: the program ends (exit 0xC000013A, the console's Ctrl-C) and the model file it
-#      was given is unchanged and still loads
-#   3. with -Server: `jobs wait` on a running training job detaches (exit 130) and says how to follow it again;
+#   2. train on this computer: stops after the batch running, saves the model as it is to -o FILE and says so in
+#      one line, exit 0; the file loads, and the model it was given is unchanged
+#   3. train on this computer, Ctrl-C twice during one long batch: the second ends the program at once (exit
+#      0xC000013A, the console's Ctrl-C) and nothing is saved
+#   4. train in the shell (its commands from a file): stops after the batch, keeps the model as it is in the session,
+#      says so in one line and goes on with the next command (`save FILE`)
+#   5. with -Server: `jobs wait` on a running training job detaches (exit 130) and says how to follow it again;
 #      the job goes on
 #
 # Everything is in a folder of its own under %TEMP% (client config, settings, data, the test server's state),
 # removed at the end. Exit 0: every check passed.
-param([string]$Exe, [string]$Server = '', [int]$SendCtrlC = 0)
+param([string]$Exe, [string]$Server = '', [int]$SendCtrlC = 0, [int]$Times = 1)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
 using System;
@@ -42,13 +46,13 @@ public static class NmzConsole {
         sa.nLength = Marshal.SizeOf(sa); sa.bInheritHandle = 1;
         return CreateFileW(path, write ? 0x40000000u : 0x80000000u, 3, ref sa, write ? 2u : 3u, 0x80, IntPtr.Zero);
     }
-    // the command line in a new, hidden console; standard input NUL, output and errors to the files
-    public static int Start(string cmdline, string dir, string outFile, string errFile) {
+    // the command line in a new, hidden console; standard input from inFile (NUL: none), output and errors to the files
+    public static int Start(string cmdline, string dir, string inFile, string outFile, string errFile) {
         STARTUPINFO si = new STARTUPINFO();
         si.cb = Marshal.SizeOf(si);
         si.dwFlags = 0x100 | 0x1; // STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW
         si.wShowWindow = 0;       // SW_HIDE
-        si.hStdInput = Open("NUL", false); si.hStdOutput = Open(outFile, true); si.hStdError = Open(errFile, true);
+        si.hStdInput = Open(inFile, false); si.hStdOutput = Open(outFile, true); si.hStdError = Open(errFile, true);
         PROCESS_INFORMATION pi;
         bool ok = CreateProcessW(null, new StringBuilder(cmdline), IntPtr.Zero, IntPtr.Zero, true, 0x10 /* CREATE_NEW_CONSOLE */,
                                  IntPtr.Zero, dir, ref si, out pi);
@@ -61,18 +65,23 @@ public static class NmzConsole {
     // Ctrl-C handled again in this process and the ones it starts: a process started in a new process group
     // (as ctest starts a test) ignores Ctrl-C, and its children inherit that, so they would never see the key
     public static void AllowCtrlC() { SetConsoleCtrlHandler(IntPtr.Zero, false); }
-    // a Ctrl-C to every process on the console of process pid (this process ignores it)
-    public static bool CtrlC(int pid) {
+    // a Ctrl-C (times of them, 300 ms apart) to every process on the console of process pid (this process
+    // ignores them)
+    public static bool CtrlC(int pid, int times) {
         FreeConsole();
         if (!AttachConsole(pid)) return false;
         SetConsoleCtrlHandler(IntPtr.Zero, true);
-        bool r = GenerateConsoleCtrlEvent(0, 0);
+        bool r = true;
+        for (int i = 0; i < times && r; i++) {
+            if (i > 0) System.Threading.Thread.Sleep(300);
+            r = GenerateConsoleCtrlEvent(0, 0);
+        }
         FreeConsole();
         return r;
     }
 }
 "@
-if ($SendCtrlC) { if ([NmzConsole]::CtrlC($SendCtrlC)) { exit 0 } else { exit 1 } } # the helper's own run
+if ($SendCtrlC) { if ([NmzConsole]::CtrlC($SendCtrlC, $Times)) { exit 0 } else { exit 1 } } # the helper's own run
 
 if (-not $Exe -or -not (Test-Path -LiteralPath $Exe)) { Write-Output "usage: ctrl_c_windows.ps1 -Exe NEUROMZ.EXE [-Server NEUROMZ-SERVER.EXE]"; exit 2 }
 [NmzConsole]::AllowCtrlC()
@@ -87,9 +96,9 @@ $script:fails = 0; $script:count = 0
 $helper = $PSCommandPath
 
 function Format-Arg([string]$a) { if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a } }
-function Start-Nmz([string]$Path, [string[]]$Arguments, [string]$Name) {
+function Start-Nmz([string]$Path, [string[]]$Arguments, [string]$Name, [string]$In = 'NUL') {
     $cmd = (Format-Arg $Path) + ' ' + (($Arguments | ForEach-Object { Format-Arg $_ }) -join ' ')
-    $id = [NmzConsole]::Start($cmd, $T, "$T\$Name.out", "$T\$Name.err")
+    $id = [NmzConsole]::Start($cmd, $T, $In, "$T\$Name.out", "$T\$Name.err")
     $p = [Diagnostics.Process]::GetProcessById($id)
     [void]$p.Handle # kept open: the exit code stays readable after it ends
     return $p
@@ -112,8 +121,8 @@ function Wait-Text([string]$Name, [string]$Pattern, [int]$Seconds) {
     }
     return $false
 }
-function Send-CtrlC([Diagnostics.Process]$p) {
-    $h = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $helper, '-SendCtrlC', $p.Id) -WindowStyle Hidden -PassThru -Wait
+function Send-CtrlC([Diagnostics.Process]$p, [int]$Times = 1) {
+    $h = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $helper, '-SendCtrlC', $p.Id, '-Times', $Times) -WindowStyle Hidden -PassThru -Wait
     return $h.ExitCode -eq 0
 }
 function Test-That([bool]$ok, [string]$what, [string]$detail = '') {
@@ -154,22 +163,60 @@ try {
         Test-That ($text -match '(?m)^Input importance on .*data\.csv: 60000 samples, 4 group\(s\), [0-9]+ permutation\(s\) each') 'importance: the ranking of those repeats' $text
     } else { $p.Kill() }
 
-    # 2. training on this computer: Ctrl-C ends the program; the model file it was given is unchanged
+    # 2. training on this computer: Ctrl-C stops after the batch running and saves the model as it is to -o FILE
     $before = (Get-FileHash -LiteralPath "$T\m.nmz").Hash
-    $p = Start-Nmz $Exe @('-m', "$T\m.nmz", 'train', "$T\data.csv", '--header', '--epochs', '100000', '--device', 'cpu', '-o', "$T\m.nmz") 'train'
-    Start-Sleep -Milliseconds 3000
+    $env:NEUROMZ_TIMING = '1' # "training starts" (on the errors, unbuffered): the Ctrl-C handler is in place
+    $p = Start-Nmz $Exe @('-m', "$T\m.nmz", 'train', "$T\data.csv", '--header', '--epochs', '100000', '--device', 'cpu', '-o', "$T\m2.nmz") 'train'
+    $started = Wait-Text 'train' 'training starts' 60
+    Start-Sleep -Milliseconds 1500
     $sent = Send-CtrlC $p
     $ended = $p.WaitForExit(30000)
     $text = Read-Text 'train'
-    Test-That ($sent -and $ended) 'train: Ctrl-C sent, the program ended' $text
+    Test-That ($started -and $sent -and $ended) 'train: started, Ctrl-C sent, the program ended' $text
     if ($ended) {
-        Test-That ($p.ExitCode -eq -1073741510) ("train: ended by the console's Ctrl-C (exit 0x{0:X8})" -f $p.ExitCode) $text
+        Test-That ($p.ExitCode -eq 0) "train: exit 0 after Ctrl-C (got $($p.ExitCode))" $text
+        Test-That ($text -match '(?m)^Stopped \(Ctrl-C\) after batch [0-9]+ of [0-9]+ in epoch [0-9]+: the model as it is saved to .*m2\.nmz') 'train: one line says where it stopped and where the model went' $text
     } else { $p.Kill() }
-    Test-That ((Get-FileHash -LiteralPath "$T\m.nmz").Hash -eq $before) 'train: the model file is unchanged'
-    $o = Invoke-Nmz @('-m', "$T\m.nmz", 'show', 'params')
-    Test-That ($LASTEXITCODE -eq 0) 'train: the model file still loads' $o
+    Test-That ((Test-Path -LiteralPath "$T\m2.nmz") -and (Get-FileHash -LiteralPath "$T\m2.nmz").Hash -ne $before) 'train: the model as it is was saved to -o FILE'
+    Test-That ((Get-FileHash -LiteralPath "$T\m.nmz").Hash -eq $before) 'train: the model it was given is unchanged'
+    $o = Invoke-Nmz @('-m', "$T\m2.nmz", 'show', 'params')
+    Test-That ($LASTEXITCODE -eq 0) 'train: the saved model loads' $o
 
-    # 3. jobs wait on a server's training job: Ctrl-C detaches, the job goes on
+    # 3. Ctrl-C twice, 300 ms apart, during one long batch (a wide net, the whole set one batch, some seconds):
+    #    the second ends the program
+    $o = Invoke-Nmz @('new', '4', '1024:tanh', '1024:tanh', '1024:tanh', '1', '--seed', '1', '-o', "$T\wide.nmz")
+    Test-That ($o -match 'Saved') 'a wide model' $o
+    $p = Start-Nmz $Exe @('-m', "$T\wide.nmz", 'train', "$T\data.csv", '--header', '--epochs', '1000', '--batch', '60000', '--device', 'cpu', '-o', "$T\m3.nmz") 'train2'
+    $started = Wait-Text 'train2' 'training starts' 60
+    $sent = Send-CtrlC $p 2
+    $ended = $p.WaitForExit(30000)
+    $text = Read-Text 'train2'
+    Test-That ($started -and $sent -and $ended) 'train, twice: started, two Ctrl-C sent, the program ended' $text
+    if ($ended) {
+        Test-That ($p.ExitCode -eq -1073741510) ("train, twice: ended by the second Ctrl-C (exit 0x{0:X8})" -f $p.ExitCode) $text
+        Test-That ($text -notmatch 'Stopped \(Ctrl-C\)') 'train, twice: it did not wait for the batch' $text
+    } else { $p.Kill() }
+    Test-That (-not (Test-Path -LiteralPath "$T\m3.nmz")) 'train, twice: nothing saved'
+
+    # 4. the shell: Ctrl-C stops the training, the model stays in the session, the next command saves it
+    #    (paths relative to the folder the program runs in, $T)
+    [IO.File]::WriteAllText("$T\shell.txt", "load m.nmz`ntrain data.csv --header --epochs 100000 --device cpu`nsave m4.nmz`n", $utf8)
+    $p = Start-Nmz $Exe @() 'shell' "$T\shell.txt"
+    $started = Wait-Text 'shell' 'training starts' 60
+    Start-Sleep -Milliseconds 1500
+    $sent = Send-CtrlC $p
+    $ended = $p.WaitForExit(30000)
+    $text = Read-Text 'shell'
+    Remove-Item Env:\NEUROMZ_TIMING
+    Test-That ($started -and $sent -and $ended) 'shell: started, Ctrl-C sent, the shell ended' $text
+    if ($ended) {
+        Test-That ($p.ExitCode -eq 0) "shell: exit 0 (got $($p.ExitCode))" $text
+        Test-That ($text -match '(?m)^Stopped \(Ctrl-C\) after batch [0-9]+ of [0-9]+ in epoch [0-9]+: the model as it is, in this session') 'shell: one line says where it stopped and that the model is kept' $text
+        Test-That ($text -match '(?m)^Saved .*m4\.nmz') 'shell: the next command ran (save)' $text
+    } else { $p.Kill() }
+    Test-That ((Test-Path -LiteralPath "$T\m4.nmz") -and (Get-FileHash -LiteralPath "$T\m4.nmz").Hash -ne $before) 'shell: the model as it is was saved'
+
+    # 5. jobs wait on a server's training job: Ctrl-C detaches, the job goes on
     if ($Server) {
         $Server = (Resolve-Path -LiteralPath $Server).Path
         $S = "$T\srv"

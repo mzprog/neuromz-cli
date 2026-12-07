@@ -345,8 +345,27 @@ check 0 "^Input importance on .*imp.csv: 200 samples" "$B" -m "$T/imp.nmz" show 
 check 0 '"targets_ci95"' "$B" --json -m "$T/imp.nmz" show importance --data "$T/imp.csv" --sample 200 --repeats 2
 if [ "$can_sigint" = 1 ]; then
     check 0 "^Stopped (Ctrl-C) after [0-9]* of 1000 repeat" timeout -s INT --preserve-status 2 "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --repeats 1000
+    # training stopped (Ctrl-C): after the batch running, the model as it is saved to -o FILE, exit 0
+    check 0 "^Stopped (Ctrl-C) after batch [0-9]* of [0-9]* in epoch [0-9]*: the model as it is saved to $T/int.nmz" \
+        timeout -s INT --preserve-status 2 "$B" -m "$T/imp.nmz" train "$T/imp.csv" --epochs 100000 --device cpu -o "$T/int.nmz"
+    check 0 "dense 3->16 " "$B" -m "$T/int.nmz" show   # it loads
+    check 0 '"interrupted": true' \
+        timeout -s INT --preserve-status 2 "$B" --json -m "$T/imp.nmz" train "$T/imp.csv" --epochs 100000 --device cpu
+    # in the shell: the model stays in the session and the next command runs
+    printf 'load %s/imp.nmz\ntrain %s/imp.csv --epochs 100000 --device cpu\nsave %s/int2.nmz\n' "$T" "$T" "$T" >"$T/int-shell"
+    check 0 "^Stopped (Ctrl-C) after batch [0-9]* of [0-9]* in epoch [0-9]*: the model as it is, in this session" \
+        timeout -s INT --preserve-status 2 "$B" <"$T/int-shell"
+    check 0 "" test -s "$T/int2.nmz"
+    # Ctrl-C twice during one long batch (a wide net, the whole set one batch): the second ends the program, nothing
+    # saved; the first once "training starts" (NEUROMZ_TIMING) says the handler is in place
+    "$B" new 3 2048:tanh 2048:tanh 1 --seed 1 -o "$T/wide.nmz" >/dev/null 2>&1
+    check 130 "" sh -c "NEUROMZ_TIMING=1 \"$B\" -m '$T/wide.nmz' train '$T/imp.csv' --batch 30000 --epochs 1000 --device cpu \
+        -o '$T/wide2.nmz' 2>'$T/wide.err' & p=\$!; i=0
+        while ! grep -q 'training starts' '$T/wide.err' && [ \$i -lt 300 ]; do sleep 0.1; i=\$((i + 1)); done
+        kill -INT \$p; sleep 0.2; kill -INT \$p; wait \$p"
+    check 1 "" test -e "$T/wide2.nmz"
 else
-    echo "     (Windows: Ctrl-C during importance is not checked here: see tests/ctrl_c_windows.ps1)"
+    echo "     (Windows: Ctrl-C during importance and training is not checked here: see tests/ctrl_c_windows.ps1)"
 fi
 check 0 '{"step": "predict", "ok": true, "outputs": \[' "$B" --json -m "$T/st.nmz" predict 0.5 0.25
 check 0 '"ok": false' sh -c "\"$B\" --json -m '$T/st.nmz' train '$T/none.csv'; true"

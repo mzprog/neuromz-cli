@@ -3,6 +3,7 @@
 #include "remote.h"
 
 #include <math.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -140,6 +141,7 @@ typedef struct progress {
     cli_prog line;
     double auc[64]; /* the last epoch's AUC per output */
     int n_auc;
+    int n_batches;  /* an epoch's (the batch callback's) */
     nmz_net *net;          /* the health checks (NULL: none) */
     const nmz_dataset *ds; /* their rows: the first ones of the training data */
     int rows, every, warned;
@@ -184,10 +186,21 @@ static void health_check(progress *p, int epoch) {
     }
 }
 
+/* Ctrl-C while the model trains here: the first stops the run after the batch running (the callbacks ask the
+ * library to stop) with the model as it is: saved to -o FILE (one command) or kept in the shell's session; the
+ * handler puts the default back, so a second Ctrl-C ends the program at once (Windows puts it back itself) */
+static volatile sig_atomic_t g_train_stop;
+
+static void train_on_int(int sig) {
+    g_train_stop = 1;
+    signal(sig, SIG_DFL);
+}
+
 static int on_batch(const nmz_batch_info *b, void *user) {
     progress *p = user;
+    p->n_batches = b->n_batches;
     cli_prog_batch(&p->line, b->epoch, b->batch, b->n_batches);
-    return 0;
+    return g_train_stop != 0;
 }
 
 static int on_epoch(const nmz_epoch_info *info, void *user) {
@@ -198,6 +211,31 @@ static int on_epoch(const nmz_epoch_info *info, void *user) {
     if (info->val_auc && info->n_val_auc > 0) { /* the epoch's AUC per bce output */
         p->n_auc = info->n_val_auc < 64 ? info->n_val_auc : 64;
         memcpy(p->auc, info->val_auc, (size_t)p->n_auc * sizeof *p->auc);
+    }
+    return g_train_stop != 0;
+}
+
+/* a run stopped by Ctrl-C after `steps` batches: where, and the model as it is: saved to -o FILE (one command), or
+ * kept in the shell's session; one line. 0, or 1 when the save failed */
+static int stopped_by_ctrl_c(cli_state *st, long steps, int n_batches) {
+    char where[96];
+    if (n_batches > 0 && steps > 0)
+        snprintf(where, sizeof where, "after batch %ld of %d in epoch %ld", (steps - 1) % n_batches + 1, n_batches,
+                 (steps - 1) / n_batches + 1);
+    else
+        snprintf(where, sizeof where, "after %ld batch%s", steps, steps == 1 ? "" : "es");
+    cli_json_bool("interrupted", 1);
+    if (st->oneshot && st->output) { /* saved here, so that one line says so */
+        if (nmz_net_save(st->net, st->output) != NMZ_OK) return lib_fail("save");
+        cli_set_path(st, st->output);
+        st->dirty = 0;
+        st->output = NULL; /* (saved) */
+        printf("Stopped (Ctrl-C) %s: the model as it is saved to %s\n", where, st->path);
+        cli_json_file(st->path);
+    } else if (st->oneshot) {
+        printf("Stopped (Ctrl-C) %s: the model as it is, not saved (no -o FILE)\n", where);
+    } else {
+        printf("Stopped (Ctrl-C) %s: the model as it is, in this session (`save FILE` keeps it)\n", where);
     }
     return 0;
 }
@@ -277,7 +315,8 @@ static int train_body(cli_state *st, int argc, char **argv) {
     nmz_parts_opts po;
     unsigned mask = 0;
     int i, k, n_specs = 0, n_files = 0, fitted_before = 0, fitted_after = 0, rc = 1, total = 0, quiet = 0, verbose;
-    long every = 0;
+    int interrupted = 0;
+    long every = 0, step0 = 0;
     uint64_t seed = 1;
     nmz_status s;
     memset(&pr, 0, sizeof pr);
@@ -495,11 +534,16 @@ static int train_body(cli_state *st, int argc, char **argv) {
                    "loss\n");
     }
     cli_json_begin_arr("history"); /* --json: every epoch (on_epoch) */
+    step0 = nmz_net_step(st->net);
+    g_train_stop = 0;
+    cli_on_sigint(train_on_int); /* Ctrl-C: stop after the batch (a second one: the program ends) */
     cli_timing("training starts");
     if (n_files == 1 && !po.shuffle_parts)
         s = nmz_net_train_val(st->net, parts[0], vds, &o, &res);
     else
         s = nmz_net_train_parts(st->net, (const nmz_dataset *const *)parts, n_files, vds, &o, &po, &res);
+    cli_on_sigint(NULL);
+    interrupted = g_train_stop && res.stopped;
     cli_timing("training done (%d epoch(s))", res.epochs);
     cli_json_end_arr();
     cli_prog_end(&pr.line);
@@ -518,6 +562,10 @@ static int train_body(cli_state *st, int argc, char **argv) {
                 res.norm_fit_rows);
     if (s != NMZ_OK) {
         lib_fail("training stopped");
+        goto out;
+    }
+    if (interrupted) {
+        rc = stopped_by_ctrl_c(st, nmz_net_step(st->net) - step0, pr.n_batches);
         goto out;
     }
     {

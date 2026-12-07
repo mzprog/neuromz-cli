@@ -329,6 +329,15 @@ The first six rules are the same in every NeuroMZ repository.
 
 ## Training output
 
+- **Ctrl-C stops a local run after its batch** (`cmd_train.c`): the handler sets a flag that
+  `on_batch` and `on_epoch` return, so the library stops after the batch running (on the GPU, with
+  its queued steps, after the step already queued behind it; the count comes from the net's step
+  counter). The run then ends with the model as it is: "Stopped (Ctrl-C) after batch B of N in
+  epoch E" and, in one command, saved to `-o FILE` (exit 0); the shell keeps it in the session. The
+  handler puts the default back as it fires (`signal(sig, SIG_DFL)`; POSIX's `sigaction` would keep it,
+  Windows resets it itself), so a second Ctrl-C ends the program at once, without
+  saving; the default is back after the run too. Tested by `tests/ctrl_c_windows.ps1` (a console's
+  Ctrl-C, one and two) and `cli_smoke.sh` (SIGINT, on Linux and macOS).
 - **One summary head** (`cli_print_train_head`): "Early stop" only when patience ended the run
   before `--epochs` (`early_stopped`; for an older server, an early end); "Finished N epoch(s) (the
   epoch limit): kept the weights of epoch B" when an earlier epoch was kept, the verbose final line

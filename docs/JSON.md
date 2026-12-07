@@ -78,7 +78,9 @@ already: it is not sent again).
 `norm_fit_rows`; `output_accuracy` (each output's accuracy, for bce
 outputs); `train_samples`, `val_samples` and `val_random` (the
 validation rows of items and CSV rows are taken at random); on a server
-also `job`.
+also `job`. A local run stopped by Ctrl-C has `history` (the epochs it
+finished), `interrupted` (`true`) and, when `-o FILE` saved the model as
+it is, `file`; the summary fields are left out.
 
 ```json
 {"step": "train", "ok": true, "history": [{"epoch": 1, "loss": 0.000985243, "accuracy": 1, "val_loss": null,

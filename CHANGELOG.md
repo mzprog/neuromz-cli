@@ -12,6 +12,12 @@ and `--explain`.
 
 ### Changed
 
+- **Ctrl-C during local training stops after the batch** and keeps the model
+  as it is: one line says where (`Stopped (Ctrl-C) after batch B of N in
+  epoch E`), a one-shot command saves it to `-o FILE` and exits 0, the shell
+  keeps it in the session and goes on; `--json`: `interrupted: true`. A
+  second Ctrl-C ends the program at once. (Before, the first Ctrl-C ended
+  the program and the run was lost.)
 - **Text models are written layer by layer:** `new text 320 embed:64 64 64
   96:out --length 120 --end "_agent_done_"` (the length, embed, a block per
   number, `W:rnn|lstm|gru`, and the output whose number is the vocabulary's
@@ -134,8 +140,9 @@ and `--explain`.
 - `tests/json_contract_test.sh`.
 - **`tests/ctrl_c_windows.ps1`** (a ctest on Windows): Ctrl-C as a console delivers it, which Git
   Bash cannot send to a native program: `show importance` keeps its finished repeats, local
-  training ends and leaves the model file as it was, `jobs wait` detaches and says how to follow
-  the job again.
+  training stops after its batch and saves the model as it is to `-o FILE` (in the shell: keeps it),
+  a second Ctrl-C ends the program, `jobs wait` detaches and says how to follow the job again;
+  `cli_smoke.sh` checks training's Ctrl-C with SIGINT on Linux and macOS.
 
 ### Fixed
 
