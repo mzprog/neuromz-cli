@@ -133,6 +133,17 @@ and `--explain`.
 - `--profile local` without a `[local]` profile.
 - `tests/json_contract_test.sh`.
 
+### Fixed
+
+- **Windows: a file pattern matches as on Linux.** `train "data\*.csv"` also took `x.csv1`
+  (Windows' own wildcards read `*.csv` as every extension starting with csv) and `.hidden.csv`;
+  `[set]` matched nothing. Names are now matched as POSIX `glob` does: `*`, `?`, `[set]`, a
+  leading `.` only for a pattern that starts with one; letters in either case.
+- **Windows: `~/` and `~\` with USERPROFILE** in Tab completion (it read HOME), and the expanded
+  path has one kind of separator: `C:\Users\me\x.nmz`, not `C:\Users\me/x.nmz`.
+- **Tab completion lists no `.` and `..`,** and a folder is completed with the separator the
+  word already uses.
+
 ## 2.0.0 — 2026-12-02
 
 The first release of the `neuromz` program in its own repository. NeuroMZ

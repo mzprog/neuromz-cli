@@ -133,16 +133,28 @@ static size_t word_start(const buf *b, int *quoted) {
 
 static int is_dir(const char *path) { return cli_is_dir(path); }
 
+/* a path separator: '/', and on Windows '\\' too */
+static int is_sep(char c) {
+#if defined(_WIN32)
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
+}
+
 /* Tab: complete; *listed tells a second Tab to print the matches */
 static void complete(const char *prompt, buf *b, int second) {
     int quoted, n = 0, i, home = 0;
     size_t ws = word_start(b, &quoted), wl = b->cur - ws, common;
-    char *word = malloc(wl + 1), pat[2048], **m = NULL;
-    const char *h = getenv("HOME");
+    char *word = malloc(wl + 1), pat[2048], **m = NULL, hbuf[1024], sep = '/';
+    const char *h = cli_home_dir(hbuf, sizeof hbuf) == 0 ? hbuf : NULL; /* HOME; on Windows USERPROFILE */
     if (!word) return;
     memcpy(word, b->s + ws, wl);
     word[wl] = '\0';
-    if (word[0] == '~' && (word[1] == '/' || !word[1]) && h) { /* ~/x: the shell's own (cli_expand_home) */
+#if defined(_WIN32)
+    if (strchr(word, '\\') && !strchr(word, '/')) sep = '\\'; /* a folder completed the way the word writes them */
+#endif
+    if (word[0] == '~' && (is_sep(word[1]) || !word[1]) && h) { /* ~/x: the shell's own (cli_expand_home) */
         snprintf(pat, sizeof pat, "%s%s*", h, word + 1);
         home = 1;
     } else {
@@ -165,18 +177,20 @@ static void complete(const char *prompt, buf *b, int second) {
         if (common > have) {
             insert(b, m[0] + have, common - have);
             if (n == 1) {
-                if (is_dir(m[0])) insert(b, "/", 1);
+                if (is_dir(m[0])) insert(b, &sep, 1);
                 else if (!quoted) insert(b, " ", 1);
             }
         } else if (n == 1) {
-            if (is_dir(m[0]) && (!wl || word[wl - 1] != '/')) insert(b, "/", 1);
+            if (is_dir(m[0]) && (!wl || !is_sep(word[wl - 1]))) insert(b, &sep, 1);
             else if (!quoted && !is_dir(m[0])) insert(b, " ", 1);
         } else if (second) { /* the choices, under the line, then the line again */
             fputs("\r\n", stdout);
             g_drawn = 0; /* a new line: nothing of the old one under the cursor */
             for (i = 0; i < n && i < 100; i++) {
-                const char *base = strrchr(m[i], '/');
-                printf("%s%s", i ? "  " : "", base && base[1] ? base + 1 : m[i]);
+                const char *base = NULL, *c;
+                for (c = m[i]; *c; c++)
+                    if (is_sep(*c) && c[1]) base = c;
+                printf("%s%s", i ? "  " : "", base ? base + 1 : m[i]);
             }
             if (n > 100) printf("  ... (%d in all)", n);
             fputs("\r\n", stdout);

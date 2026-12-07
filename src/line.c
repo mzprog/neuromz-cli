@@ -106,7 +106,8 @@ oom:
 }
 
 /* `~/` at the start of an argument: the home folder (HOME; on Windows USERPROFILE), as a shell does.
- * Only `~/` and `~\\`: `~` alone and `~user` stay as they are. */
+ * Only `~/` and `~\\`: `~` alone and `~user` stay as they are. On Windows the path's separators become
+ * backslashes, so `~/data/x.csv` shows as C:\Users\me\data\x.csv in messages, not half one way. */
 void cli_expand_home(int n, char **tok) {
     char home[1024];
     int i, have = -1;
@@ -123,6 +124,13 @@ void cli_expand_home(int n, char **tok) {
         if (!(x = malloc(hl + tl + 1))) return;
         memcpy(x, home, hl);
         memcpy(x + hl, t + 1, tl + 1);
+#if defined(_WIN32)
+        {
+            char *c;
+            for (c = x; *c; c++)
+                if (*c == '/') *c = '\\';
+        }
+#endif
         free(tok[i]);
         tok[i] = x;
     }

@@ -433,6 +433,80 @@ int cli_command_line(const char *cmd, char *out, size_t n) {
 
 static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
+#if defined(_WIN32)
+/* one UTF-8 character: its code point and its length (a stray byte is a character of its own) */
+static unsigned long u8_char(const char *s, int *len) {
+    const unsigned char *u = (const unsigned char *)s;
+    int n = u[0] < 0x80 ? 1 : (u[0] & 0xE0) == 0xC0 ? 2 : (u[0] & 0xF0) == 0xE0 ? 3 : (u[0] & 0xF8) == 0xF0 ? 4 : 1, k;
+    unsigned long c = n == 1 ? u[0] : n == 2 ? (u[0] & 0x1Fu) : n == 3 ? (u[0] & 0x0Fu) : (u[0] & 0x07u);
+    for (k = 1; k < n; k++) {
+        if ((u[k] & 0xC0) != 0x80) {
+            *len = 1;
+            return u[0];
+        }
+        c = c << 6 | (u[k] & 0x3Fu);
+    }
+    *len = n;
+    return c;
+}
+
+static unsigned long fold(unsigned long c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+
+/* a file name against the last part of a pattern, as POSIX glob(3) matches: `*`, `?` (one character), `[set]`
+ * and `[!set]` with ranges; letters in either case, as Windows' names are. FindFirstFileW's own matching is not
+ * used for this: it takes "*.csv" to mean every extension that starts with csv (x.csv1 too), and matches the
+ * short 8.3 names as well */
+static int wild_match(const char *p, const char *s) {
+    while (*p) {
+        int pl, sl;
+        unsigned long sc, pc;
+        if (*p == '*') {
+            while (*p == '*') p++;
+            if (!*p) return 1;
+            for (; *s; s += sl) {
+                if (wild_match(p, s)) return 1;
+                u8_char(s, &sl);
+            }
+            return 0;
+        }
+        if (!*s) return 0;
+        sc = u8_char(s, &sl);
+        if (*p == '[') {
+            const char *q = p + 1;
+            int neg = 0, hit = 0, first = 1;
+            if (*q == '!' || *q == '^') neg = 1, q++;
+            while (*q && (first || *q != ']')) {
+                unsigned long lo = u8_char(q, &pl), hi;
+                first = 0;
+                q += pl;
+                hi = lo;
+                if (q[0] == '-' && q[1] && q[1] != ']') {
+                    hi = u8_char(q + 1, &pl);
+                    q += 1 + pl;
+                }
+                if (fold(sc) >= fold(lo) && fold(sc) <= fold(hi)) hit = 1;
+            }
+            if (*q == ']') { /* a set */
+                if (hit == neg) return 0;
+                p = q + 1;
+                s += sl;
+                continue;
+            } /* no closing bracket: the '[' is itself */
+        }
+        if (*p == '?') {
+            p++;
+            s += sl;
+            continue;
+        }
+        pc = u8_char(p, &pl);
+        if (fold(pc) != fold(sc)) return 0;
+        p += pl;
+        s += sl;
+    }
+    return !*s;
+}
+#endif
+
 int cli_has_wildcard(const char *s) { return strpbrk(s, "*?[") != NULL; }
 
 /* the files a pattern matches, sorted (malloc'd strings); 0 = ok (none is ok too); dirs: folders too (for Tab) */
@@ -443,17 +517,32 @@ static int glob_ex(const char *pattern, char ***out, int *n, int dirs) {
     *n = 0;
 #if defined(_WIN32)
     {
-        /* FindFirstFileW: wildcards in the last component; the directory part is kept */
-        wchar_t *wp = widen(pattern);
+        /* wildcards in the last component, matched as POSIX glob(3) does (wild_match): every name of the folder
+         * is listed and matched here; names starting with '.' only for a pattern that does too, never "." and "..";
+         * the directory part is kept */
+        wchar_t *wp;
         WIN32_FIND_DATAW fd;
         HANDLE h;
-        const char *slash = NULL, *p;
+        const char *slash = NULL, *p, *last;
         size_t dir_len;
-        int cap = 0;
-        if (!wp) return -1;
+        int cap = 0, wild;
         for (p = pattern; *p; p++)
             if (*p == '/' || *p == '\\') slash = p;
         dir_len = slash ? (size_t)(slash - pattern) + 1 : 0;
+        last = pattern + dir_len;
+        wild = strpbrk(last, "*?[") != NULL;
+        if (wild) {
+            char *all = malloc(dir_len + 2);
+            if (!all) return -1;
+            memcpy(all, pattern, dir_len);
+            all[dir_len] = '*';
+            all[dir_len + 1] = '\0';
+            wp = widen(all);
+            free(all);
+        } else {
+            wp = widen(pattern);
+        }
+        if (!wp) return -1;
         h = FindFirstFileW(wp, &fd);
         free(wp);
         if (h != INVALID_HANDLE_VALUE) {
@@ -467,6 +556,11 @@ static int glob_ex(const char *pattern, char ***out, int *n, int dirs) {
                 if (!name) break;
                 memcpy(name, pattern, dir_len);
                 WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, name + dir_len, len, NULL, NULL);
+                if (!strcmp(name + dir_len, ".") || !strcmp(name + dir_len, "..") ||
+                    (wild && ((name[dir_len] == '.' && last[0] != '.') || !wild_match(last, name + dir_len)))) {
+                    free(name);
+                    continue;
+                }
                 if (cnt == cap) {
                     char **q = realloc(list, (size_t)(cap = cap ? cap * 2 : 16) * sizeof *q);
                     if (!q) {

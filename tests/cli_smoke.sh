@@ -240,6 +240,14 @@ check 0 "Training on 3 files: 180 samples" "$B" --verbose -m "$T/st.nmz" train "
 check 0 "in a new order every epoch" "$B" --verbose -m "$T/st.nmz" train "$T/m*.csv" --shuffle-files --seed 4 --epochs 2
 check 0 "Training on 2 files" "$B" --verbose -m "$T/st.nmz" train @"$T/months.txt" --epochs 2 --val-file "$T/m3.csv" --patience 1
 check 1 "no file matches" "$B" -m "$T/st.nmz" train "$T/nothing*.csv"
+# a glob matches as POSIX glob(3) does on every system: *.csv is not x.csv1 (Windows' own wildcards take it), a
+# name starting with '.' only for a pattern that does, [set] and ? as sets and one character
+mkdir -p "$T/gl"
+for f in m1.csv m2.csv m3.csv m1.csv1 .m4.csv; do cp "$T/m1.csv" "$T/gl/$f"; done
+check 0 "Training on 3 files: 180 samples" "$B" --verbose -m "$T/st.nmz" train "$T/gl/*.csv" --epochs 1
+check 0 "Training on 2 files: 120 samples" "$B" --verbose -m "$T/st.nmz" train "$T/gl/m[12].csv" --epochs 1
+check 0 "Training on 3 files: 180 samples" "$B" --verbose -m "$T/st.nmz" train "$T/gl/m?.csv" --epochs 1
+check 0 "Training on 4 files: 240 samples" "$B" --verbose -m "$T/st.nmz" train "$T/gl/*.csv*" --epochs 1
 check 0 "rate steps 0.1 x2, 0.01" "$B" --verbose -m "$T/st.nmz" train "$T/m1.csv" --lr-steps 0.1x2,0.01 --epochs 3
 check 1 "lr-steps" "$B" -m "$T/st.nmz" train "$T/m1.csv" --lr-steps 0.1,0.01x2
 check 0 "^Trained 1 epoch: loss " "$B" -m "$T/st.nmz" train "$T/m1.csv" --inputs a,b --targets y --epochs 1
