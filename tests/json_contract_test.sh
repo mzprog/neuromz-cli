@@ -4,10 +4,16 @@
 #   {"ok", "server", "model", "steps": [{"step", "ok", ...}], "error": {"message", "hint"?} when not ok}
 # and no step has the text it printed ("output") or empty "messages". --jsonl prints one object per line.
 #   sh tests/json_contract_test.sh NEUROMZ PYTHON [NEUROMZ_SERVER]
+# (Linux and Windows; on Windows from Git for Windows' sh, without the server.)
 # With NEUROMZ_SERVER: the server's commands too, against a server of its own (port 0, a temporary folder).
 B=${1:?usage: json_contract_test.sh NEUROMZ PYTHON [NEUROMZ_SERVER]}
 PY=${2:?usage: json_contract_test.sh NEUROMZ PYTHON [NEUROMZ_SERVER]}
 SRV=${3:-}
+# exit 77 (the test skipped): PYTHON does not run Python 3 (on Windows, say, the Microsoft Store's python.exe alias)
+if ! "$PY" -c 'import json, sys; sys.exit(sys.version_info[0] != 3)' >/dev/null 2>&1; then
+    echo "json_contract_test: skipped: $PY does not run Python 3 (it checks each JSON object)"
+    exit 77
+fi
 here=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/nmz_json.XXXXXX") || exit 2
 umask 077

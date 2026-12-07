@@ -137,7 +137,8 @@ and `--explain`.
 - `--verbose`, `--full`, `--explain`, `--jsonl`; `version`; `help options`.
 - `~/` in shell arguments; a coloured prompt (not with NO_COLOR).
 - `--profile local` without a `[local]` profile.
-- `tests/json_contract_test.sh`.
+- `tests/json_contract_test.sh`, a ctest on Linux and Windows (Python 3 checks each object; without
+  one the test says so and is skipped).
 - **`tests/ctrl_c_windows.ps1`** (a ctest on Windows): Ctrl-C as a console delivers it, which Git
   Bash cannot send to a native program: `show importance` keeps its finished repeats, local
   training stops after its batch and saves the model as it is to `-o FILE` (in the shell: keeps it),

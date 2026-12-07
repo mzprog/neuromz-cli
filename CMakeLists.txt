@@ -201,6 +201,24 @@ if(WIN32)
     set_tests_properties(ctrl_c_windows PROPERTIES FIXTURES_REQUIRED built)
   endif()
 endif()
+if(NMZ_SH AND (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32))
+  # the Python-based tests' Python 3 (on Windows: a python.org or py-launcher install found in the registry or
+  # on PATH; Python3_EXECUTABLE=... names another)
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  # the --json contract (docs/JSON.md): every command prints exactly one JSON object, checked by Python; the
+  # server's commands too when NMZ_SERVER names a neuromz-server program (not on Windows). Without a Python 3
+  # that runs, the test says so and is skipped
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME json_contract COMMAND ${NMZ_SH} tests/json_contract_test.sh $<TARGET_FILE:neuromz_cli>
+             ${Python3_EXECUTABLE} ${_nmz_srv} WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(json_contract PROPERTIES SKIP_RETURN_CODE 77)
+  else()
+    add_test(NAME json_contract COMMAND ${CMAKE_COMMAND} -E echo
+             "json_contract: skipped: no Python 3 found (it checks each JSON object); install one or configure with -DPython3_EXECUTABLE=PATH")
+    set_tests_properties(json_contract PROPERTIES SKIP_REGULAR_EXPRESSION "json_contract: skipped")
+  endif()
+  set_tests_properties(json_contract PROPERTIES FIXTURES_REQUIRED built)
+endif()
 if(NMZ_SH AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # dist/check-linux-package.sh's checks, on fake tool outputs and this build's program (ldd, objdump)
   add_test(NAME linux_package_checks COMMAND ${NMZ_SH} tests/linux_package_checks_test.sh $<TARGET_FILE:neuromz_cli>
@@ -208,24 +226,16 @@ if(NMZ_SH AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set_tests_properties(linux_package_checks PROPERTIES FIXTURES_REQUIRED built)
   # dist/quickstart_check.py (the Windows package test's QUICKSTART checker) on this build's program: QUICKSTART's
   # numbers are those of an x86-64 build, so there only
-  find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     add_test(NAME quickstart_check COMMAND ${NMZ_SH} tests/quickstart_check_test.sh ${Python3_EXECUTABLE}
              $<TARGET_FILE:neuromz_cli> WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(quickstart_check PROPERTIES FIXTURES_REQUIRED built)
   endif()
-  # the --json contract (docs/JSON.md): every command prints exactly one JSON object; the server's commands
-  # too when NMZ_SERVER names a neuromz-server program
   # the shell's line editor on a pseudo-terminal: POSIX (Python's pty module)
-  if(Python3_Interpreter_FOUND AND NOT WIN32)
+  if(Python3_Interpreter_FOUND)
     add_test(NAME line_edit COMMAND ${Python3_EXECUTABLE} tests/line_edit_test.py $<TARGET_FILE:neuromz_cli>
              WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(line_edit PROPERTIES FIXTURES_REQUIRED built)
-  endif()
-  if(Python3_Interpreter_FOUND)
-    add_test(NAME json_contract COMMAND ${NMZ_SH} tests/json_contract_test.sh $<TARGET_FILE:neuromz_cli>
-             ${Python3_EXECUTABLE} ${_nmz_srv} WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
-    set_tests_properties(json_contract PROPERTIES FIXTURES_REQUIRED built)
   endif()
 endif()
 
