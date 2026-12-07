@@ -18,6 +18,9 @@ and `--explain`.
   keeps it in the session and goes on; `--json`: `interrupted: true`. A
   second Ctrl-C ends the program at once. (Before, the first Ctrl-C ended
   the program and the run was lost.)
+- **Docs: `.nmzd` for large series,** with read times: 863,951 rows of six
+  price columns, 1.00 s from CSV, 0.09 s from `.nmzd` (`pack --f64-columns
+  auto`, the same windows); `docs/USING-NEUROMZ.md`, section 3.
 - **Text models are written layer by layer:** `new text 320 embed:64 64 64
   96:out --length 120 --end "_agent_done_"` (the length, embed, a block per
   number, `W:rnn|lstm|gru`, and the output whose number is the vocabulary's

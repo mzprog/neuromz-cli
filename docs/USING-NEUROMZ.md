@@ -269,6 +269,20 @@ differ a little from the CSV's (`--verbose` gives each column's reason). Older N
 version-2 file ("version 2"), and the program will not upload one to a
 server without the capability `nmzd-f64` (it says which server and build).
 
+**Large series: train on the `.nmzd`.** Every run reads its data again
+(locally; a server keeps a parsed copy), and parsing a long CSV can take
+longer than an epoch. Read times measured on a Windows 11 desktop (the
+library's table reader, best of three):
+
+| data | CSV | `.nmzd` float32 | `.nmzd --f64-columns auto` |
+|---|---|---|---|
+| 863,951 rows × 6 price columns | 1.00 s (44.9 MB) | 0.04 s (20.7 MB) | 0.09 s (41.5 MB) |
+| 60 monthly files of such a series | 3.09 s (128 MB) | 0.10 s (80 MB) | 0.27 s (119 MB) |
+
+For prices, pack with `--f64-columns auto`: the float32 file is the
+fastest, but its windows, and so the predictions, differ from the CSV's;
+with `auto` they are the same, bit for bit.
+
 ### Windows of a series
 
 A model of a time series (price bars, sensor readings) reads windows of the last N rows. Instead of
