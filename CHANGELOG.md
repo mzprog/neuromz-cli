@@ -191,6 +191,10 @@ and `--explain`.
 
 ### Fixed
 
+- **The dead-unit warning counts relu units only** (the library's count):
+  `16:relu:he 8:leaky_relu=0.05` warned "N of 24 relu units" — the 8
+  leaky_relu units were counted, though they never die.
+
 - **Windows: a file pattern matches as on Linux.** `train "data\*.csv"` also took `x.csv1`
   (Windows' own wildcards read `*.csv` as every extension starting with csv) and `.hidden.csv`;
   `[set]` matched nothing. Names are now matched as POSIX `glob` does: `*`, `?`, `[set]`, a
