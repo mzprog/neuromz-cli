@@ -170,8 +170,16 @@ int remote_show_storage(cli_state *st, int argc, char **argv) {
     reply rp;
     const char *user = take(&argc, argv, "--user", 1);
     int detail = take(&argc, argv, "--detail", 0) != NULL || cli_full();
-    long long used = 0, m = 0, d = 0, j = 0, quota = 0;
-    char a[32], b[32], c[32], e[32];
+    long long used = 0, quota = 0, disk = -1;
+    char a[32], b[32];
+    static const struct {
+        const char *key, *label, *note;
+    } kinds[] = {{"models", "models", "every version"},
+                 {"datasets", "datasets", ""},
+                 {"jobs", "jobs", "their events and outputs"},
+                 {"uploads", "unfinished uploads", "deleted 24 hours after their last bytes"},
+                 {"imports", "import files", "kept for an import that has not succeeded"}};
+    size_t k;
     if (argc > 2) return cli_fail("usage: show storage [--detail] [--user U]  (got '%s')", argv[2]);
     if (!has_cap(st, "storage", "show storage")) return 1;
     begin(&r, "storage.usage");
@@ -179,26 +187,40 @@ int remote_show_storage(cli_state *st, int argc, char **argv) {
     if (detail) nmzp_mw_kbool(&r.w, "detail", 1);
     if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
     nmzp_get_int(rp.v, "used", &used);
-    nmzp_get_int(rp.v, "models", &m);
-    nmzp_get_int(rp.v, "datasets", &d);
-    nmzp_get_int(rp.v, "jobs", &j);
     nmzp_get_int(rp.v, "quota_mb", &quota);
+    nmzp_get_int(rp.v, "disk_free", &disk);
     size_words(used, a, sizeof a);
     if (quota > 0)
-        printf("Storage of %s on %s: %s of %lld MiB (%.1f%%)\n", str_or(rp.v, "user", "?"), cli_remote_where(st), a, quota,
+        printf("Storage of %s on %s: %s of %lld MiB (%.1f%%)", str_or(rp.v, "user", "?"), cli_remote_where(st), a, quota,
                100.0 * (double)used / ((double)quota * 1048576.0));
     else
-        printf("Storage of %s on %s: %s (no quota)\n", str_or(rp.v, "user", "?"), cli_remote_where(st), a);
-    size_words(m, b, sizeof b);
-    size_words(d, c, sizeof c);
-    size_words(j, e, sizeof e);
-    printf("  models %s, datasets %s, jobs %s%s\n", b, c, e, detail ? "" : " (--detail lists them)");
+        printf("Storage of %s on %s: %s (no quota: the disk is the limit)", str_or(rp.v, "user", "?"), cli_remote_where(st), a);
+    if (disk >= 0) {
+        size_words(disk, b, sizeof b);
+        printf(", %s free on the server's disk", b);
+    }
+    printf("\n");
     cli_json_str("user", str_or(rp.v, "user", "?"));
     cli_json_int("quota_mb", quota);
     cli_json_int("used", used);
-    cli_json_int("models", m);
-    cli_json_int("datasets", d);
-    cli_json_int("jobs", j);
+    if (disk >= 0) cli_json_int("disk_free", disk);
+    for (k = 0; k < sizeof kinds / sizeof *kinds; k++) { /* every kind counts against the quota */
+        long long v = 0, cm = 0;
+        char note[96];
+        nmzp_get_int(rp.v, kinds[k].key, &v);
+        cli_json_int(kinds[k].key, v);
+        snprintf(note, sizeof note, "%s", kinds[k].note);
+        if (!strcmp(kinds[k].key, "models") && nmzp_get_int(rp.v, "client_models", &cm)) {
+            cli_json_int("client_models", cm);
+            if (cm > 0) {
+                size_words(cm, b, sizeof b);
+                snprintf(note, sizeof note, "every version; client models %s", b);
+            }
+        }
+        size_words(v, a, sizeof a);
+        printf("  %-20s %10s%s%s%s\n", kinds[k].label, a, note[0] ? "   (" : "", note, note[0] ? ")" : "");
+    }
+    if (!detail) printf("  (--detail lists them)\n");
     if (detail) {
         const nmzp_val *it = nmzp_get(rp.v, "items");
         size_t i, n = it ? it->n : 0;
@@ -1175,7 +1197,7 @@ static const char *fmt_uptime(long long s, char *b, size_t n) {
 
 /* the limits that bound what this user does: those in force for them, when set */
 static int user_limit(const char *k) {
-    static const char *const keys[] = {"quota_mb", "max_concurrent_jobs", "max_queued_jobs", "max_epochs", "max_upload_mb",
+    static const char *const keys[] = {"quota_mb", "max_concurrent_jobs", "max_queued_jobs", "max_epochs",
                                        "gpu_minutes_per_day", "max_keep_alive_minutes", NULL};
     int i;
     for (i = 0; keys[i]; i++)

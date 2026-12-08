@@ -300,6 +300,13 @@ int cli_remote_run(cli_state *st, int argc, char **argv, int *handled);
 /* compare in remote mode: a model's structure, and its last-position-only pass over text as trace events */
 int cli_remote_structure(cli_state *st, const char *name, nmz_net **out);
 int cli_remote_trace_last(cli_state *st, const char *name, const char *text, nmz_trace_recorder *rec);
+/* show gates, show attention of a server's model: the statistics computed by the server (text NULL: of the
+ * model's training data there, chars from character `from`, 0 = its default); dataset gets the training
+ * data's name */
+int remote_gate_stats(cli_state *st, const char *text, long from, long chars, nmz_gate_stats *out, int *n,
+                      char *dataset, size_t dn);
+int remote_attention_stats(cli_state *st, const char *text, long from, long chars, int layer_n, int head_n,
+                           nmz_attn_stats *out, int **ids, int *n, char *dataset, size_t dn);
 void cli_remote_free(cli_state *st);
 const char *cli_remote_where(const cli_state *st); /* "server HOST:PORT"; --verbose: profile, user, project */
 const char *cli_remote_server(const cli_state *st); /* "server HOST:PORT (P)": the run's provenance line */
@@ -429,12 +436,8 @@ void print_seq_trace(const nmz_trace_recorder *rec, const nmz_vocab *v, const pr
 size_t *update_rows(const nmz_tensor *w, const nmz_tensor *delta, const print_opts *o, size_t *n_rows);
 void print_update_section(const nmz_trace_recorder *rec, const print_opts *o, int applied);
 /* print_attn.c: the Transformer's attention, step by step */
-typedef struct attn_pats attn_pats; /* per-head pattern statistics */
-attn_pats *attn_pats_new(void);
-void attn_pats_free(attn_pats *ap);
-/* add one attention event computed over ids (positions from 0); 1 on OOM */
-int attn_pats_add(attn_pats *ap, const nmz_trace_event *ev, const int *ids, const nmz_vocab *v);
-void attn_pats_print(const attn_pats *ap, const nmz_net *net);
+/* what every head attends to (the library's nmz_net_attention_stats, here or a server's) */
+void attn_stats_print(const nmz_attn_stats *ap, const nmz_net *net);
 void attn_heatmap(const nmz_tensor *w, int b, int h, const int *ids, const nmz_vocab *v, int from, int to);
 void attn_put_char(const nmz_vocab *v, int id); /* one display column, RTL-safe */
 void attn_line_start(void);

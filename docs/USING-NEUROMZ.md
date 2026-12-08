@@ -105,9 +105,10 @@ How remote work is organised:
   it without the optimizer state, as the local `save` does (smaller; the
   server leaves the state out, or the program does with an older server).
 * `--device cpu|cuda|auto` asks the server for a device.
-* The server's limits apply: upload size (`max_upload_mb`), model size,
-  epochs, queue length; errors come back as `error: ... server ...: NAME:
-  message`.
+* The server's limits apply: the storage quota (the only limit on what is
+  stored; an upload that does not fit is refused before it starts), the
+  machine's memory, epochs, queue length; errors come back as `error: ...
+  server ...: NAME: message`.
 * There is no TLS yet: tokens and passwords never travel (a
   challenge–response), but models and data are readable on the path. Use
   a trusted LAN, an SSH tunnel or a VPN.
@@ -679,11 +680,11 @@ output a group matters for. Remotely it is a job too.
 | `jobs wait\|output\|delete`, `batch create\|list\|show\|cancel\|delete` | follow jobs to their end, fetch a predict job's rows, forget finished jobs and batches (below) |
 | `train` with several files, columns, windows | one job; windows are cut on the server from the series you upload |
 | `release` (admin), `--keep-alive DURATION` | give the server's GPU back now; keep it loaded after each request |
-| `save FILE` | downloads the model (the only command that does) |
+| `save FILE` | downloads the model: the only command that does, to send it to someone or move it to another server (`load FILE` there); every other command computes on the server and sends back its result |
 | `show device` | the server's devices and memory |
 | `show server`, `show progress-status`, `jobs`, `models`, `datasets`, `project`, `user`, `token`, `grant`, `revoke`, `quota`, `retention`, `settings` | the server's own (above) |
 | `show`, `show params`, `show vocab`, `show weights`, `show filters`, `show sample N` | shown here from the model's structure (its layers, shapes and vocabulary, no weights: 1.1 MiB for GPT-2 small instead of 476) and only the values the view prints; `show sample` predicts on the server |
-| `show gates`, `show attention` | the whole model is downloaded once per version (they run every weight over a text) and the view computed here: the same output as locally; give `--text` or `--data FILE` (the training data is on the server) |
+| `show gates`, `show attention` | computed on the server (capability `model-inspect`) over `--text`, `--data FILE` (the excerpt is sent) or, without either, the model's training data on the server (the dataset its job trained on); only the numbers come back, printed as locally: the same output |
 | `step`, `gradcheck`, `compare NAME...`, `reinit`, `set` | on the server: `step` changes the model's current version in place, with no new version per step, and keeps its optimizer state, so the next step goes on from it; `set` (the training settings) is in place too, `reinit` makes a new version. The three are refused while a training job of the model is queued or running (`jobs wait ID` first). `gradcheck` and `compare` only read |
 | `chat` | a chat session on the server (capability `chat`): the same turns and answers as locally, streamed; the session computes on its device (`--device` or `set device`, else the server's default: its GPU where it has one) and keeps the model and its cache there between turns, until the chat ends (a session on the GPU holds it until then: `show device` counts them) |
 | `import FILE\|DIR [--name NAME] [--overwrite]` | the files the import reads (the weights, `config.json`, the tokenizer's files) are uploaded, in pieces that resume after a lost connection, and imported on the server: the model a local import makes, byte for byte; NAME defaults to the folder's or file's name; a file the server holds already is not sent again |

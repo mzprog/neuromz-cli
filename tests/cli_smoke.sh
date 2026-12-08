@@ -1100,12 +1100,18 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 '"history": \[{"epoch": 1' "$B" --json --profile srv jobs show "$JC"
     check 0 '"val_auc": \[' "$B" --json --profile srv jobs show "$JC"
     # storage against the quota, a user's quota, the same file under another name not uploaded again
-    check 0 "^Storage of admin on server .*: .* (no quota)" "$B" --profile srv show storage
-    check 0 "^  models .*, datasets .*, jobs .*(--detail lists them)" "$B" --profile srv show storage
+    check 0 "^Storage of admin on server .*: .* (no quota: the disk is the limit), .* free on the server's disk" "$B" --profile srv show storage
+    check 0 "^  models  .*(every version" "$B" --profile srv show storage
+    check 0 "^  unfinished uploads  .*(deleted 24 hours after their last bytes)" "$B" --profile srv show storage
+    check 0 "^  import files  " "$B" --profile srv show storage
+    check 0 '"uploads": [0-9]*, "imports": [0-9]' "$B" --json --profile srv show storage
     check 0 "^  model  *default  *sm-xor " "$B" --profile srv show storage --detail
     check 0 '"quota_mb": 0' "$B" --json --profile srv show storage
     check 0 "quota_mb" "$B" --profile srv user quota admin 500
     check 0 "of 500 MiB" "$B" --profile srv show storage
+    awk 'BEGIN { for (i = 0; i < 200000; i++) print i "," i % 7 "," i % 3 }' >"$T/big.csv"   # about 2 MiB
+    check 0 "quota_mb" "$B" --profile srv user quota admin 1
+    check 1 "quota_exceeded: this upload (.* MiB) does not fit admin's quota: 1 MiB, of which .* MiB used, .* MiB free" "$B" --profile srv datasets upload "$T/big.csv"
     check 0 "quota_mb" "$B" --profile srv user quota admin inherit
     check 1 "is a server's" "$B" --profile local show storage
     cp examples/xor.csv "$T/xor-again.csv"
@@ -1302,15 +1308,24 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^Assistant: " cat "$T/rchat"
     check 0 '"cached": [1-9]' "$B" --json --profile srv -m b chat --say "Hi there" --say "What is two plus two?" --seed 1
     check 1 "chat needs a text model" "$B" --profile srv -m sm-xor chat --say "Hi"
-    # show gates and attention on a server: the whole model fetched, the same view as here
+    # show gates and attention on a server: computed there (only the numbers come back), the same view as here;
+    # without a text, over the model's training data on the server
     check 0 "" "$B" --profile srv load "$T/nl.nmz"
-    "$B" --profile srv -m nl show gates --text AnnaMaria 2>/dev/null | grep -v "^=> " >"$T/rgates"
-    "$B" -m "$T/nl.nmz" show gates --text AnnaMaria >"$T/lgates" 2>/dev/null
+    "$B" --profile srv -m nl show gates --text AnnaMaria 2>/dev/null | grep -v "^=> " | sed 's/, [0-9.]*s)$/)/' >"$T/rgates"
+    "$B" -m "$T/nl.nmz" show gates --text AnnaMaria 2>/dev/null | sed 's/, [0-9.]*s)$/)/' >"$T/lgates"
     check 0 "" cmp "$T/rgates" "$T/lgates"
+    "$B" --profile srv -m nl show gates --data "$T/names_crlf.txt" --chars 500 2>/dev/null | grep -v "^=> " | sed 's/, [0-9.]*s)$/)/' >"$T/rgates"
+    "$B" -m "$T/nl.nmz" show gates --data "$T/names_crlf.txt" --chars 500 2>/dev/null | sed 's/, [0-9.]*s)$/)/' >"$T/lgates"
+    check 0 "" cmp "$T/rgates" "$T/lgates"   # a local file's excerpt is sent: CRLF read as here
     check 0 "" "$B" --profile srv load "$T/g.nmz"
-    "$B" --profile srv -m g show attention --text AnnaMaria 2>/dev/null | grep -v "^=> " >"$T/ratt"
-    "$B" -m "$T/g.nmz" show attention --text AnnaMaria >"$T/latt" 2>/dev/null
+    "$B" --profile srv -m g show attention --text AnnaMaria 2>/dev/null | grep -v "^=> " | sed 's/, [0-9.]*s)$/)/' >"$T/ratt"
+    "$B" -m "$T/g.nmz" show attention --text AnnaMaria 2>/dev/null | sed 's/, [0-9.]*s)$/)/' >"$T/latt"
     check 0 "" cmp "$T/ratt" "$T/latt"
+    check 1 "has 2 heads" "$B" --profile srv -m g show attention --text "Anna" --head 3
+    check 1 "has no training data on this server" "$B" --profile srv -m nl show gates
+    check 0 "" "$B" --profile srv -m nl train examples/names_en.txt --epochs 1
+    check 0 "^(no --text or --data: using 300 characters of the training data, dataset .* on server " "$B" --profile srv -m nl show gates --chars 300
+    check 0 "^Attention over [0-9]* characters of examples/names_en.txt " "$B" --profile srv -m g show attention --data examples/names_en.txt
     # import on the server: the files the import reads, uploaded and imported there: the model a local import makes,
     # byte for byte (its folder, or its weights file); a name in use is said before anything is sent
     check 0 "^Imported tests/data/tiny-gpt2 as sm-tiny on .*: 3072 parameters, context 16 tokens$" "$B" --profile srv import tests/data/tiny-gpt2 --name sm-tiny

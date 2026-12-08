@@ -580,3 +580,140 @@ int remote_predict_one(cli_state *st, const float *x, int n_in, float *y, int n_
     reply_free(&rp);
     return 0;
 }
+
+/* show gates, show attention of a server's model: the server computes the library's statistics over the text
+ * (text NULL: chars from character `from` of the model's training data, the dataset its job trained on, 0 = the
+ * server's default) and answers the numbers; they fill the library's structs, so the views print as they do
+ * for a model here. *n: the characters; dataset: the training data's name ("" for a text) */
+static int inspect_call(cli_state *st, const char *op, const char *text, long from, long chars, int layer_n,
+                        int head_n, reply *rp, int *n, char *dataset, size_t dn) {
+    req r;
+    long long c = 0;
+    if (need_cap(st, "model-inspect", op[7] == 'g' ? "show gates" : "show attention")) return 1;
+    begin(&r, op);
+    keep_alive_arg(st, &r.w);
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    if (text) {
+        nmzp_mw_kstr(&r.w, "text", text);
+    } else {
+        if (from) nmzp_mw_kint(&r.w, "from", from);
+        if (chars) nmzp_mw_kint(&r.w, "chars", chars);
+    }
+    if (layer_n) nmzp_mw_kint(&r.w, "layer", layer_n);
+    if (head_n) nmzp_mw_kint(&r.w, "head", head_n);
+    device_arg(st, &r.w);
+    if (remote_call(st, &r, rp) != 0) {
+        int rc = server_error(st, rp);
+        reply_free(rp);
+        return rc ? rc : 1;
+    }
+    nmzp_get_int(rp->v, "characters", &c);
+    *n = (int)c;
+    snprintf(dataset, dn, "%s", nmzp_get_str(rp->v, "dataset") ? nmzp_get_str(rp->v, "dataset") : "");
+    return 0;
+}
+
+/* a list of numbers of the answer into a new array of n (1 = it is not that) */
+static int doubles(const nmzp_val *a, size_t n, double **out) {
+    size_t i;
+    *out = NULL;
+    if (!a || a->type != NMZP_ARRAY || a->n != n || !(*out = calloc(n ? n : 1, sizeof **out))) return 1;
+    for (i = 0; i < n; i++) nmzp_num(a->items[i], &(*out)[i]);
+    return 0;
+}
+
+int remote_gate_stats(cli_state *st, const char *text, long from, long chars, nmz_gate_stats *out, int *n,
+                      char *dataset, size_t dn) {
+    reply rp;
+    const nmzp_val *ls;
+    size_t i;
+    int k, b, bad = 0;
+    memset(out, 0, sizeof *out);
+    if (inspect_call(st, "models.gates", text, from, chars, 0, 0, &rp, n, dataset, dn)) return 1;
+    ls = nmzp_get(rp.v, "layers");
+    if (!ls || ls->type != NMZP_ARRAY || !(out->layers = calloc(ls->n ? ls->n : 1, sizeof *out->layers))) bad = 1;
+    for (i = 0; !bad && i < ls->n; i++) {
+        nmz_gate_layer *a = &out->layers[out->n++];
+        const nmzp_val *l = ls->items[i], *h = nmzp_get(l, "hist");
+        long long v = 0;
+        int lstm = 0;
+        nmzp_get_int(l, "layer", &v);
+        a->layer = (int)v;
+        nmzp_get_bool(l, "lstm", &lstm);
+        a->lstm = lstm;
+        nmzp_get_int(l, "units", &v);
+        a->units = (int)v;
+        nmzp_get_int(l, "steps", &v);
+        a->steps = (long)v;
+        bad = a->units < 1 || doubles(nmzp_get(l, "sums"), (size_t)4 * (size_t)a->units, &a->unit_sum) || !h ||
+              h->type != NMZP_ARRAY || h->n != 4;
+        for (k = 0; !bad && k < 4; k++)
+            for (b = 0; b < 4; b++) {
+                long long x = 0;
+                nmzp_int(nmzp_at(h->items[k], (size_t)b), &x);
+                a->hist[k][b] = (long)x;
+            }
+    }
+    reply_free(&rp);
+    if (bad) {
+        nmz_gate_stats_free(out);
+        return cli_fail("the server's gate statistics cannot be read%s", NULL);
+    }
+    return 0;
+}
+
+int remote_attention_stats(cli_state *st, const char *text, long from, long chars, int layer_n, int head_n,
+                           nmz_attn_stats *out, int **ids, int *n, char *dataset, size_t dn) {
+    reply rp;
+    const nmzp_val *ls, *iv;
+    const unsigned char *wb;
+    size_t i, wn = 0;
+    long long v = 0;
+    int bad = 0;
+    memset(out, 0, sizeof *out);
+    *ids = NULL;
+    if (inspect_call(st, "models.attention", text, from, chars, layer_n, head_n, &rp, n, dataset, dn)) return 1;
+    nmzp_get_int(rp.v, "window", &v);
+    out->window = (int)v;
+    nmzp_get_int(rp.v, "heads", &v);
+    out->heads = (int)v;
+    iv = nmzp_get(rp.v, "ids");
+    ls = nmzp_get(rp.v, "layers");
+    out->T = iv && iv->type == NMZP_ARRAY ? (int)iv->n : 0;
+    if (!out->T || !ls || ls->type != NMZP_ARRAY || !(*ids = calloc((size_t)out->T, sizeof **ids)) ||
+        !(out->layers = calloc(ls->n ? ls->n : 1, sizeof *out->layers)))
+        bad = 1;
+    for (i = 0; !bad && i < (size_t)out->T; i++) {
+        long long x = 0;
+        nmzp_int(iv->items[i], &x);
+        (*ids)[i] = (int)x;
+    }
+    if (!bad && (wb = nmzp_bin(nmzp_get(rp.v, "weights"), &wn)) != NULL) {
+        size_t tt = (size_t)out->T * (size_t)out->T;
+        if (wn != tt * 4 || !(out->weights = malloc(tt * sizeof *out->weights))) bad = 1;
+        else nmzp_f32_read(wb, tt, out->weights);
+    }
+    for (i = 0; !bad && i < ls->n; i++) {
+        nmz_attn_layer *a = &out->layers[out->n++];
+        const nmzp_val *l = ls->items[i];
+        size_t hp;
+        nmzp_get_int(l, "layer", &v);
+        a->layer = (int)v;
+        nmzp_get_int(l, "heads", &v);
+        a->heads = (int)v;
+        nmzp_get_int(l, "queries", &v);
+        a->queries = (long)v;
+        hp = (size_t)(a->heads > 0 ? a->heads : 0) * NMZ_ATTN_PATTERNS;
+        bad = a->heads < 1 || doubles(nmzp_get(l, "mass"), hp, &a->mass) || doubles(nmzp_get(l, "base"), hp, &a->base) ||
+              doubles(nmzp_get(l, "entropy"), (size_t)a->heads, &a->entropy) ||
+              doubles(nmzp_get(l, "top"), (size_t)a->heads, &a->top);
+    }
+    reply_free(&rp);
+    if (bad) {
+        nmz_attn_stats_free(out);
+        free(*ids);
+        *ids = NULL;
+        return cli_fail("the server's attention statistics cannot be read%s", NULL);
+    }
+    return 0;
+}

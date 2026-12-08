@@ -257,10 +257,11 @@ What works remotely:
 |---|---|
 | `new ... --name NAME` | builds the model on the server (with the explanation); `--name` names it there |
 | `-m NAME` / `load NAME` | uses a model on the server; `load FILE` uploads a file |
-| `save FILE` | downloads the current model |
+| `save FILE` | downloads the current model: the only command that does (work runs where the model is) |
 | `train`, `test`, `predict`, `generate` | run on the server, with every option; `train` shows the epochs live (events pushed by the server on the same connection) |
 | `trace` | the server traces (the library's JSON lines, sent as they are), the program prints (the same views as locally, from the model's structure) |
-| `show`, `show params`, `vocab`, `weights`, `filters`, `sample N` | shown here from the model's structure and the values each view prints, never a download (GPT-2 small: 1.1 MiB instead of 476); `show sample` predicts on the server; `show gates` and `show attention` need every weight here: `save` first |
+| `show`, `show params`, `vocab`, `weights`, `filters`, `sample N` | shown here from the model's structure and the values each view prints, never a download (GPT-2 small: 1.1 MiB instead of 476); `show sample` predicts on the server |
+| `show gates`, `show attention` | computed on the server over `--text`, `--data FILE` (the excerpt is sent) or the model's training data there; the numbers come back, printed as locally |
 | `show device` | the server's devices, memory and version |
 | `step`, `gradcheck`, `compare`, `reinit`, `set` | on the server: `step` changes the model's current version in place (no new version), its optimizer state kept with it; `set` too; `reinit` makes a new version; all three wait while a training job of the model is queued or running; `compare NAME...` takes models on the server |
 | `chat` | the same conversation, in a chat session on the server that keeps the model's cache between turns |

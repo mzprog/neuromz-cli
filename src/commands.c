@@ -1380,7 +1380,10 @@ static const cmd k_cmds[] = {
      "  keeps float64 only for columns written with more than 7 significant digits (smaller, but windows of\n"
      "  differences of 7-digit prices then differ a little from the CSV's); --verbose says why for each column."},
     {"save", cmd_save, "save [FILE] [--no-optimizer]",
-     "Save (portable .nmz). Optimizer state is included so training can resume; --no-optimizer omits it."},
+     "Save (portable .nmz). Optimizer state is included so training can resume; --no-optimizer omits it.\n"
+     "  On a server, save downloads the model to FILE (default NAME.nmz): the one command that brings a\n"
+     "  server's model here, to send it to someone or to move it to another server (`load FILE` there).\n"
+     "  Every other command computes on the server and sends back only its result."},
     {"load", cmd_load, "load FILE", "Load a .nmz model (format 2 or 3)."},
     {"import", cmd_import, "import FILE|DIR [--name NAME] [--overwrite]",
      "Import a model made elsewhere: a checkpoint's directory or its weights file. The format is detected\n"
@@ -1496,9 +1499,12 @@ static const struct {
      "  makes one for another user with --user. A profile uses it as `token =`. `list` (--all: every user's,\n"
      "  an admin) shows names, scopes and expiry, never the tokens; `delete` revokes one."},
     {"quota", "quota show | quota set MB|unlimited|inherit [--user U | --project P]",
-     "The storage of models and datasets, in MiB, at a level: the system (an admin, --system), a user\n"
-     "  (--user U) or a project (--project P). A lower level may only tighten the level above; inherit\n"
-     "  removes its own value. `show` prints the effective values and where each comes from."},
+     "The storage quota, in MiB, at a level: the system (an admin, --system), a user (--user U) or a\n"
+     "  project (--project P). It is the only limit on what is stored, and everything counts: models\n"
+     "  with every version, datasets, jobs, unfinished uploads and the files kept for an import (`show\n"
+     "  storage` lists them by kind); unlimited: the server's disk is the limit. A transfer that does not\n"
+     "  fit is refused before it starts. A lower level may only tighten the level above; inherit removes\n"
+     "  its own value. `show` prints the effective values and where each comes from."},
     {"retention", "retention show | retention set datasets|models|client-models POLICY|inherit [--user U | --project P]",
      "When the server deletes data by itself. POLICY is keep, or any of these, comma-separated, each of\n"
      "  which deletes: delete_after_training (datasets), downloaded (models), ttl:HOURS (unused that long),\n"
@@ -1506,7 +1512,7 @@ static const struct {
      "  shorter): a refused setting says why. `show` gives the effective policies and their sources."},
     {"settings", "settings show [--user U | --project P | --system] | settings set KEY VALUE|inherit [--user U | --project P | --system]",
      "Every setting at a level, effective values and their sources: quota_mb, max_concurrent_jobs,\n"
-     "  max_queued_jobs, max_epochs, max_upload_mb, gpu_minutes_per_day, max_keep_alive_minutes and the\n"
+     "  max_queued_jobs, max_epochs, gpu_minutes_per_day, max_keep_alive_minutes and the\n"
      "  three retentions (`help quota`, `help retention`). The system level is an admin's; a lower level\n"
      "  may only tighten the one above."},
     {"release", "release",

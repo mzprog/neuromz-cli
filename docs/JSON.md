@@ -158,7 +158,7 @@ event with `type`, `layer`, and only what applies (`time_step`, `detail`,
 ```json
 {"step": "show server", "ok": true, "server": "neuromz-server", "version": "2.1.0-dev", "uptime_s": 146, "user": "trainer",
  "role": "trainer", "usage_bytes": 106587, "limits": {"max_concurrent_jobs": 2, "max_queued_jobs": 16, "max_epochs": 10000,
- "max_upload_mb": 64, "max_keep_alive_minutes": 240}}
+ "max_keep_alive_minutes": 240}}
 ```
 
 ### `generate`, `chat`

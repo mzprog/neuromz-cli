@@ -134,9 +134,14 @@ The first six rules are the same in every NeuroMZ repository.
   (explained with the library's lines), `load FILE` uploads, `load NAME` picks a server model, `save
   FILE` downloads (`-m`/`-o` likewise). `train`, `test`, `predict`, `generate` and `trace` compute
   there; views print the model's structure, and traces the server's events, with the program's own
-  printers, so remote output reads like local. The shell's prompt names the server and the model.
+  printers, so remote output reads like local. `show gates` and `show attention` print the numbers
+  the server computes with the library's statistics (`models.gates`, `models.attention`), over the
+  given text or, without one, the model's training data on the server. The shell's prompt names the server and the model.
   Without client.conf, or with a local profile, the program is exactly the local one (same output,
   byte-identical model files).
+- **Work runs where the model is:** a server's model is computed on by the server, on its device, and
+  only the result comes back; local inputs (`--data`, `--file`, `--text`) go to the server. `save` is
+  the one command that downloads a model, to send it to someone or move it to another server.
 - **Same commands, same words:** remote prints what local prints, through the same function where
   possible; server errors pass through (`unknown_operation`, `invalid_argument`, ...).
 - **Capabilities first,** so an older server fails clearly instead of ignoring an argument; the

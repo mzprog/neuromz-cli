@@ -2397,9 +2397,7 @@ int cli_remote_run(cli_state *st, int argc, char **argv, int *handled) {
         if (!strcmp(view, "device")) return show_device_remote(st);
         if (!strcmp(view, "storage")) return remote_show_storage(st, argc, argv);
         if (!need_model(st) || fetch(st)) return 1; /* the structure: names, shapes, vocabulary, classes */
-        if (!strcmp(view, "gates") || !strcmp(view, "attention")) { /* every weight runs over a text: the whole model */
-            if (fetch_whole(st)) return 1;
-        } else if (!strcmp(view, "weights") || !strcmp(view, "--weights")) { /* the values it prints, no more */
+        if (!strcmp(view, "weights") || !strcmp(view, "--weights")) { /* the values it prints, no more */
             int every = 0;
             every = cli_full();
             for (a = 2; a < argc; a++) every |= !strcmp(argv[a], "--out");
@@ -2414,9 +2412,10 @@ int cli_remote_run(cli_state *st, int argc, char **argv, int *handled) {
             if (rc) return 1;
         }
         if (cli_verbose())
-            printf("(model %s from %s, version %ld; %s, shown here)\n", st->remote.model, cli_remote_where(st),
-               st->remote.fetched, nmz_net_is_structure_only(st->net) ? "its structure and the values shown" : "downloaded");
-        *handled = 0; /* the program's own views (show sample predicts on the server: remote_predict_one) */
+            printf("(model %s on %s, version %ld: its structure and the values shown; computed there)\n",
+                   st->remote.model, cli_remote_where(st), st->remote.fetched);
+        *handled = 0; /* the program's own views; what they compute, the server computes (show sample:
+                       * remote_predict_one; gates, attention: remote_gate_stats, remote_attention_stats) */
         return 0;
     }
     if (!strcmp(c, "set")) { /* set device: the device asked of the server from now on; else the model's settings */

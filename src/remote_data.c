@@ -624,33 +624,23 @@ int cross_entropy(const reply *info) {
     return loss && strstr(loss, "cross") != NULL;
 }
 
-/* the model on the server, downloaded into st->net (for views); cached by version */
 /* the server's model for the program's own views (show, a trace's printing): its structure alone (layers,
  * parameter names and shapes, vocabulary, tokenizer, classes; no values: GPT-2 small in a few MiB instead of
- * 476). The values a view prints come from fetch_values. A server without the capability model-structure sends
- * the whole model, and the program says so. Only `save` downloads the model itself. */
-/* model `name`'s structure (or, from an older server, the whole model) as a net */
-/* a model of the server as a net here: its structure (whole 0), or every value of it (whole 1) */
-static int download_model(cli_state *st, const char *name, int whole, nmz_net **out) {
+ * 476), kept by version. The values a view prints come from fetch_values; what a view computes, the server
+ * computes. Only `save` downloads the model itself. */
+static int download_structure(cli_state *st, const char *name, nmz_net **out) {
     reply file;
     req r;
     char tmp[1100];
     FILE *f;
     nmz_net *net = NULL;
     nmzp_buf data;
-    nmzp_client *c;
-    int structure;
     *out = NULL;
-    if (fetch_caps(st)) return 1; /* connected: its capabilities known */
-    c = remote_client(st);
-    structure = !whole && c && c->connected && nmzp_client_has(c, "model-structure");
-    if (!whole && !structure)
-        fprintf(stderr, "note: %s cannot send a model's structure alone (capability model-structure, newer servers): the "
-                        "whole model is downloaded to show it\n", cli_remote_where(st));
+    if (fetch_caps(st) || need_cap(st, "model-structure", "a server's model shown here")) return 1;
     nmzp_buf_init(&data);
     begin(&r, "models.download");
     nmzp_mw_kstr(&r.w, "name", name);
-    if (structure) nmzp_mw_kbool(&r.w, "parameters", 0);
+    nmzp_mw_kbool(&r.w, "parameters", 0);
     if (remote_download(st, &r, &data, &file) != 0) {
         int rc = server_error(st, &file);
         reply_free(&file);
@@ -667,17 +657,17 @@ static int download_model(cli_state *st, const char *name, int whole, nmz_net **
         nmzp_hex(rb, sizeof rb, hex);
         snprintf(tmp, sizeof tmp, "%s/neuromz-remote-%s.nmz", t, hex);
     }
-    f = cli_fopen_private(tmp, "wb"); /* a model in the temporary folder: the user's only */
+    f = cli_fopen_private(tmp, "wb"); /* in the temporary folder: the user's only */
     if (!f || fwrite(data.data, 1, data.len, f) != data.len) {
         if (f) fclose(f);
         nmzp_buf_free(&data);
-        return cli_fail("cannot write a temporary file for the downloaded model%s", NULL);
+        return cli_fail("cannot write a temporary file for the model's structure%s", NULL);
     }
     fclose(f);
     nmzp_buf_free(&data);
     if (nmz_net_load(&net, tmp) != NMZ_OK) {
         cli_remove_file(tmp);
-        return cli_lib_fail("the downloaded model");
+        return cli_lib_fail("the model's structure");
     }
     cli_remove_file(tmp);
     *out = net;
@@ -685,19 +675,7 @@ static int download_model(cli_state *st, const char *name, int whole, nmz_net **
 }
 
 /* compare in remote mode: another model's structure */
-int cli_remote_structure(cli_state *st, const char *name, nmz_net **out) { return download_model(st, name, 0, out); }
-
-/* the current model with every value (show gates, show attention run it over a text here) */
-int fetch_whole(cli_state *st) {
-    nmz_net *net = NULL;
-    if (fetch(st)) return 1;
-    if (!nmz_net_is_structure_only(st->net)) return 0;
-    if (download_model(st, st->remote.model, 1, &net)) return 1;
-    cli_gen_session_drop(st);
-    nmz_net_free(st->net);
-    st->net = net;
-    return 0;
-}
+int cli_remote_structure(cli_state *st, const char *name, nmz_net **out) { return download_structure(st, name, out); }
 
 int fetch(cli_state *st) {
     reply info;
@@ -707,7 +685,7 @@ int fetch(cli_state *st) {
     nmzp_get_int(info.v, "version", &v);
     reply_free(&info);
     if (st->net && st->remote.fetched == (long)v) return 0;
-    if (download_model(st, st->remote.model, 0, &net)) return 1;
+    if (download_structure(st, st->remote.model, &net)) return 1;
     cli_gen_session_drop(st);
     nmz_net_free(st->net);
     st->net = net;

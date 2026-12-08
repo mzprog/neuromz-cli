@@ -37,49 +37,20 @@ int seq_recurrent_layer(const nmz_net *net, int n) {
     return -1;
 }
 
-/* text → ids with the model's vocabulary and normalisation; NULL on error
+/* text → ids with the model's vocabulary and normalisation (the library's, as a server's); NULL on error
  * (message printed). `what` names the source in messages. */
 static int *encode(const nmz_vocab *v, const char *text, size_t len, int *n, const char *what) {
-    uint32_t *cp = NULL;
-    size_t m = 0, bad = 0, k;
-    int *ids;
-    if (nmz_utf8_decode(text, len, &cp, &m, &bad) != NMZ_OK) {
-        cli_lib_fail("text");
-        return NULL;
-    }
-    { /* line endings and BOM as the library's text loader reads them:
-       * CRLF and a lone CR become LF (files checked out on Windows) */
-        size_t i, j = 0;
-        for (i = 0; i < m; i++) {
-            if (cp[i] == 0xFEFF && j == 0) continue;
-            if (cp[i] == '\r') {
-                if (i + 1 < m && cp[i + 1] == '\n') continue;
-                cp[i] = '\n';
-            }
-            cp[j++] = cp[i];
-        }
-        m = j;
-    }
-    m = nmz_text_normalize(cp, m, v->normalize);
-    ids = malloc((m ? m : 1) * sizeof *ids);
-    if (!ids) {
-        free(cp);
-        cli_fail("out of memory%s", NULL);
-        return NULL;
-    }
-    for (k = 0; k < m; k++) {
-        ids[k] = nmz_vocab_index(v, cp[k]);
-        if (ids[k] < 0) {
-            char lbl[24];
+    int *ids = NULL;
+    uint32_t bad = 0;
+    if (nmz_vocab_encode(v, text, len, &ids, n, &bad) != NMZ_OK) {
+        char lbl[24];
+        if (bad)
             fprintf(stderr, "error: '%s' (U+%04X) is not in the vocabulary of %s (`show vocab` lists it)\n",
-                    cli_char_label(cp[k], lbl, sizeof lbl), (unsigned)cp[k], what);
-            free(cp);
-            free(ids);
-            return NULL;
-        }
+                    cli_char_label(bad, lbl, sizeof lbl), (unsigned)bad, what);
+        else
+            cli_lib_fail("text");
+        return NULL;
     }
-    free(cp);
-    *n = (int)m;
     return ids;
 }
 
@@ -174,49 +145,10 @@ static int text_src_load(text_src *ts, long default_chars, const nmz_net *net, l
 
 /* ---------------------------------------------------------- show gates */
 
-typedef struct gate_acc {
-    int layer, lstm, H;
-    long steps;
-    double *unit_sum; /* [4 × H]: per gate block of `gates`, per unit */
-    long hist[4][4];  /* per gate block: values < 0.1, 0.1-0.5, 0.5-0.9, > 0.9 */
-} gate_acc;
-
-typedef struct gate_stats {
-    gate_acc *acc;
-    int n;
-} gate_stats;
-
-/* gate k of a layer in the "gates" tensor: lstm i f g o → 0 1 2 3; gru z r h~ */
-static void gate_trace(const nmz_trace_event *ev, void *user) {
-    gate_stats *gs = user;
-    const nmz_tensor *g;
-    int a, T, G, t, k, j;
-    if (ev->phase != NMZ_TRACE_FORWARD || ev->time_step != -1) return;
-    if (strcmp(ev->layer_type, "lstm") && strcmp(ev->layer_type, "gru")) return;
-    g = nmz_trace_find(ev, "gates");
-    if (!g || g->rank != 3) return;
-    for (a = 0; a < gs->n && gs->acc[a].layer != ev->layer; a++) {
-    }
-    if (a == gs->n) return;
-    T = g->shape[1];
-    G = g->shape[2];
-    for (t = 0; t < T; t++)
-        for (k = 0; k < (gs->acc[a].lstm ? 4 : 3); k++) {
-            if (k == 2) continue; /* g (lstm) and h~ (gru) are candidates, not gates */
-            for (j = 0; j < gs->acc[a].H; j++) {
-                double v = g->data[(size_t)t * G + (size_t)k * gs->acc[a].H + j];
-                int bin = v < 0.1 ? 0 : v < 0.5 ? 1 : v < 0.9 ? 2 : 3;
-                gs->acc[a].unit_sum[(size_t)k * gs->acc[a].H + j] += v;
-                gs->acc[a].hist[k][bin]++;
-            }
-        }
-    gs->acc[a].steps += T;
-}
-
-static void print_gate_block(const gate_acc *a, const nmz_net *net) {
+static void print_gate_block(const nmz_gate_layer *a, const nmz_net *net) {
     static const char *const lnames[4] = {"i  input gate ", "f  forget gate", "", "o  output gate"};
     static const char *const gnames[3] = {"z  update gate", "r  reset gate ", ""};
-    int H = a->H, k, j, keep = a->lstm ? 1 : 0, open = 0, closed = 0, top[5], nt = 0;
+    int H = a->units, k, j, keep = a->lstm ? 1 : 0, open = 0, closed = 0, top[5], nt = 0;
     long total = a->steps * H;
     char desc[160];
     nmz_layer_describe(nmz_net_layer((nmz_net *)net, a->layer), desc, sizeof desc);
@@ -278,16 +210,33 @@ static void print_gate_block(const gate_acc *a, const nmz_net *net) {
     }
 }
 
+/* a server's model is examined there: the server computes the numbers (structure here, values there) */
+static int on_server(const cli_state *st) { return st->remote.active && nmz_net_is_structure_only(st->net); }
+
+/* the text of ts as a string of its own (a server takes it as one) */
+static char *text_copy(const text_src *ts) {
+    char *t = malloc(ts->len + 1);
+    if (!t) {
+        cli_fail("out of memory%s", NULL);
+        return NULL;
+    }
+    memcpy(t, ts->s, ts->len);
+    t[ts->len] = '\0';
+    return t;
+}
+
 int show_gates(cli_state *st, int argc, char **argv) {
     text_src ts;
-    gate_stats gs;
+    nmz_gate_stats gs;
     const nmz_vocab *v;
-    nmz_tensor x = NMZ_TENSOR_EMPTY;
-    int *ids = NULL, n = 0, i, rc = 1, chunk = 256, pos;
+    int *ids = NULL, n = 0, i, rc = 1, gated = 0, remote;
+    char dataset[80] = "", *t = NULL;
+    const char *source;
     double t0;
     memset(&ts, 0, sizeof ts);
     memset(&gs, 0, sizeof gs);
     if (!cli_need_net(st)) return 1;
+    remote = on_server(st);
     v = nmz_net_vocab(st->net);
     if (!v || !nmz_net_is_sequence(st->net)) return cli_fail("show gates needs a text model with LSTM or GRU layers%s", NULL);
     for (i = 1; i < argc; i++) {
@@ -298,72 +247,50 @@ int show_gates(cli_state *st, int argc, char **argv) {
     }
     for (i = 0; i < nmz_net_layer_count(st->net); i++) {
         const char *ty = nmz_layer_type(nmz_net_layer(st->net, i));
-        if (!strcmp(ty, "lstm") || !strcmp(ty, "gru")) gs.n++;
+        gated += !strcmp(ty, "lstm") || !strcmp(ty, "gru");
     }
-    if (!gs.n) return cli_fail("this model has no gated layer (lstm or gru); a vanilla rnn has no gates%s", NULL);
-    if (text_src_load(&ts, 20000, st->net, 2000)) goto out;
-    if (!(ids = encode(v, ts.s, ts.len, &n, "the model"))) goto out;
-    if (n < 1) {
-        cli_fail("the text is empty%s", NULL);
-        goto out;
-    }
-    gs.acc = calloc((size_t)gs.n, sizeof *gs.acc);
-    if (!gs.acc) goto oom;
-    for (i = 0, gs.n = 0; i < nmz_net_layer_count(st->net); i++) {
-        nmz_layer *l = nmz_net_layer(st->net, i);
-        const char *ty = nmz_layer_type(l);
-        if (strcmp(ty, "lstm") && strcmp(ty, "gru")) continue;
-        gs.acc[gs.n].layer = i;
-        gs.acc[gs.n].lstm = !strcmp(ty, "lstm");
-        gs.acc[gs.n].H = nmz_layer_output_size(l);
-        gs.acc[gs.n].unit_sum = calloc((size_t)4 * gs.acc[gs.n].H, sizeof(double));
-        if (!gs.acc[gs.n++].unit_sum) goto oom;
-    }
+    if (!gated) return cli_fail("this model has no gated layer (lstm or gru); a vanilla rnn has no gates%s", NULL);
     t0 = cli_now();
-    nmz_net_reset_state(st->net);
-    nmz_net_set_carry(st->net, 1); /* one stream: the state runs through the chunks */
-    nmz_net_set_trace(st->net, gate_trace, &gs);
-    for (pos = 0; pos < n; pos += chunk) {
-        int len = n - pos < chunk ? n - pos : chunk, shape[2], k;
-        shape[0] = 1;
-        shape[1] = len;
-        if (nmz_tensor_reshape(&x, 2, shape) != NMZ_OK) goto oom;
-        for (k = 0; k < len; k++) x.data[k] = (float)ids[pos + k];
-        if (nmz_net_forward_mode(st->net, &x, 0, NULL) != NMZ_OK) {
-            nmz_net_set_trace(st->net, NULL, NULL);
-            nmz_net_set_carry(st->net, 0);
-            nmz_net_reset_state(st->net);
-            cli_lib_fail("show gates");
-            goto out;
+    if (remote && !ts.text && !ts.data) { /* the training data is on the server */
+        if (remote_gate_stats(st, NULL, ts.from, ts.chars, &gs, &n, dataset, sizeof dataset)) goto out;
+        printf("(no --text or --data: using %d characters of the training data, dataset %s on %s)\n", n, dataset,
+               cli_remote_where(st));
+    } else {
+        if (text_src_load(&ts, 20000, remote ? NULL : st->net, 2000)) goto out;
+        if (remote) {
+            if (!(t = text_copy(&ts)) || remote_gate_stats(st, t, 0, 0, &gs, &n, dataset, sizeof dataset)) goto out;
+        } else {
+            if (!(ids = encode(v, ts.s, ts.len, &n, "the model"))) goto out;
+            if (n < 1) {
+                cli_fail("the text is empty%s", NULL);
+                goto out;
+            }
+            if (nmz_net_gate_stats(st->net, ids, n, &gs) != NMZ_OK) {
+                cli_lib_fail("show gates");
+                goto out;
+            }
         }
     }
-    nmz_net_set_trace(st->net, NULL, NULL);
-    nmz_net_set_carry(st->net, 0);
-    nmz_net_reset_state(st->net);
+    source = ts.data ? ts.data : dataset[0] ? dataset : NULL;
     printf("Gate activity over %d characters%s%s (evaluation mode, state carried through the text, %.1fs)\n", n,
-           ts.data ? " of " : "", ts.data ? ts.data : "", cli_now() - t0);
+           source ? " of " : "", source ? source : "", cli_now() - t0);
     printf("A gate value is a fraction: 0 = closed (blocks), 1 = open (passes everything).\n");
     cli_json_begin_arr("gated_layers");
     for (i = 0; i < gs.n; i++) {
-        print_gate_block(&gs.acc[i], st->net);
+        print_gate_block(&gs.layers[i], st->net);
         cli_json_begin_obj(NULL);
-        cli_json_int("layer", gs.acc[i].layer);
-        cli_json_str("type", gs.acc[i].lstm ? "lstm" : "gru");
-        cli_json_int("units", gs.acc[i].H);
+        cli_json_int("layer", gs.layers[i].layer);
+        cli_json_str("type", gs.layers[i].lstm ? "lstm" : "gru");
+        cli_json_int("units", gs.layers[i].units);
         cli_json_end_obj();
     }
     cli_json_end_arr();
     rc = 0;
-    goto out;
-oom:
-    cli_fail("out of memory%s", NULL);
 out:
-    if (gs.acc)
-        for (i = 0; i < gs.n; i++) free(gs.acc[i].unit_sum);
-    free(gs.acc);
+    nmz_gate_stats_free(&gs);
     free(ids);
+    free(t);
     free(ts.owned);
-    nmz_tensor_free(&x);
     return rc;
 }
 
@@ -751,36 +678,20 @@ out:
 
 /* ------------------------------------------------------- show attention */
 
-typedef struct attn_cb {
-    attn_pats *ap;
-    const int *ids; /* the current window */
-    const nmz_vocab *v;
-    int want_layer, want_head, grabbed, oom;
-    nmz_tensor w;   /* the first window's weights of the chosen layer */
-} attn_cb;
-
-static void attn_trace_cb(const nmz_trace_event *ev, void *user) {
-    attn_cb *c = user;
-    if (ev->phase != NMZ_TRACE_FORWARD || strcmp(ev->layer_type, "attention")) return;
-    if (attn_pats_add(c->ap, ev, c->ids, c->v)) c->oom = 1;
-    if (!c->grabbed && ev->layer == c->want_layer) {
-        const nmz_tensor *w = nmz_trace_find(ev, "weights");
-        if (w && nmz_tensor_copy(&c->w, w) != NMZ_OK) c->oom = 1;
-        c->grabbed = 1;
-    }
-}
-
 int show_attention(cli_state *st, int argc, char **argv) {
     text_src ts;
-    attn_cb cb;
-    nmz_tensor x = NMZ_TENSOR_EMPTY;
+    nmz_attn_stats as;
+    nmz_tensor w = NMZ_TENSOR_EMPTY;
     const nmz_vocab *v;
-    int i, n = 0, *ids = NULL, rc = 1, ctx, W, s0, full = cli_full(), H = 0, from;
+    int i, n = 0, *ids = NULL, *first = NULL, rc = 1, full = cli_full(), layer, remote, W;
     long layer_n = 1, head_n = 1;
+    char dataset[80] = "", *t = NULL;
+    const char *source;
     double t0 = cli_now();
     memset(&ts, 0, sizeof ts);
-    memset(&cb, 0, sizeof cb);
+    memset(&as, 0, sizeof as);
     if (!cli_need_net(st)) return 1;
+    remote = on_server(st);
     v = nmz_net_vocab(st->net);
     if (!v || !net_has_attention(st->net))
         return cli_fail("show attention needs a Transformer text model (e.g. new --preset char-gpt)%s", NULL);
@@ -798,43 +709,42 @@ int show_attention(cli_state *st, int argc, char **argv) {
                             "--full; got '%s'", argv[i]);
         }
     }
-    cb.want_layer = seq_attention_layer(st->net, (int)layer_n);
-    if (cb.want_layer < 0) return cli_fail("--layer: the model has fewer attention layers (blocks)%s", NULL);
-    if (text_src_load(&ts, 4000, st->net, 2000)) goto out;
-    if (!(ids = encode(v, ts.s, ts.len, &n, "the model"))) goto out;
-    if (n < 3) {
-        cli_fail("the text needs at least 3 characters%s", NULL);
-        goto out;
-    }
-    if (!(cb.ap = attn_pats_new())) goto oom;
-    cb.v = v;
-    ctx = nmz_net_context_length(st->net);
-    W = ctx > 0 ? ctx : 256;
-    nmz_net_set_carry(st->net, 0);
-    nmz_net_set_trace(st->net, attn_trace_cb, &cb);
-    for (s0 = 0; s0 < n; s0 += W) { /* windows of the context length, each from position 0 */
-        int len = n - s0 < W ? n - s0 : W, shape[2];
-        if (len < 3) break;
-        shape[0] = 1;
-        shape[1] = len;
-        if (nmz_tensor_reshape(&x, 2, shape) != NMZ_OK) goto oom;
-        for (i = 0; i < len; i++) x.data[i] = (float)ids[s0 + i];
-        cb.ids = ids + s0;
-        if (nmz_net_forward(st->net, &x, NULL) != NMZ_OK) {
-            nmz_net_set_trace(st->net, NULL, NULL);
-            cli_lib_fail("show attention");
+    layer = seq_attention_layer(st->net, (int)layer_n);
+    if (layer < 0) return cli_fail("--layer: the model has fewer attention layers (blocks)%s", NULL);
+    if (remote && !ts.text && !ts.data) { /* the training data is on the server */
+        if (remote_attention_stats(st, NULL, ts.from, ts.chars, (int)layer_n, (int)head_n, &as, &first, &n, dataset,
+                                   sizeof dataset))
             goto out;
+        printf("(no --text or --data: using %d characters of the training data, dataset %s on %s)\n", n, dataset,
+               cli_remote_where(st));
+    } else {
+        if (text_src_load(&ts, 4000, remote ? NULL : st->net, 2000)) goto out;
+        if (remote) {
+            if (!(t = text_copy(&ts)) ||
+                remote_attention_stats(st, t, 0, 0, (int)layer_n, (int)head_n, &as, &first, &n, dataset, sizeof dataset))
+                goto out;
+        } else {
+            if (!(ids = encode(v, ts.s, ts.len, &n, "the model"))) goto out;
+            if (n < 3) {
+                cli_fail("the text needs at least 3 characters%s", NULL);
+                goto out;
+            }
+            if (nmz_net_attention_stats(st->net, ids, n, layer, (int)head_n - 1, &as) != NMZ_OK) {
+                cli_lib_fail("show attention");
+                goto out;
+            }
+            first = ids; /* the first window starts the text */
+            ids = NULL;
         }
-        if (cb.oom) goto oom;
     }
-    nmz_net_set_trace(st->net, NULL, NULL);
-    H = cb.w.rank == 4 ? cb.w.shape[1] : 0;
-    if (head_n > H) {
-        fprintf(stderr, "error: --head %ld: layer %ld has %d heads\n", head_n, layer_n, H);
+    if (head_n > as.heads) {
+        fprintf(stderr, "error: --head %ld: layer %ld has %d heads\n", head_n, layer_n, as.heads);
         goto out;
     }
+    W = as.window;
+    source = ts.data ? ts.data : dataset[0] ? dataset : NULL;
     printf("Attention over %d characters%s%s (%d window%s of up to %d positions, evaluation mode, %.1fs)\n", n,
-           ts.data ? " of " : "", ts.data ? ts.data : "", (n + W - 1) / W, (n + W - 1) / W == 1 ? "" : "s", W,
+           source ? " of " : "", source ? source : "", (n + W - 1) / W, (n + W - 1) / W == 1 ? "" : "s", W,
            cli_now() - t0);
     cli_json_int("characters", n);
     cli_json_int("window", W);
@@ -842,23 +752,24 @@ int show_attention(cli_state *st, int argc, char **argv) {
     cli_json_int("head", head_n);
     printf("\nHEATMAP   layer %ld, head %ld, the first window\n", layer_n, head_n);
     {
-        int T = cb.w.shape[2];
-        from = !full && T > 64 ? 0 : 0;
-        attn_heatmap(&cb.w, 0, (int)head_n - 1, ids, v, from, !full && T > 64 ? 64 : T);
+        int shape[4] = {1, 1, as.T, as.T}, T = as.T;
+        if (!as.weights || nmz_tensor_init(&w, 4, shape) != NMZ_OK) {
+            cli_fail("out of memory%s", NULL);
+            goto out;
+        }
+        memcpy(w.data, as.weights, (size_t)T * (size_t)T * sizeof *w.data);
+        attn_heatmap(&w, 0, 0, first, v, 0, !full && T > 64 ? 64 : T);
         if (!full && T > 64) printf("  (the first 64 of %d positions; --full shows all)\n", T);
     }
     printf("\nWHAT EACH HEAD ATTENDS TO   measured over the whole text\n");
-    attn_pats_print(cb.ap, st->net);
+    attn_stats_print(&as, st->net);
     rc = 0;
-    goto out;
-oom:
-    nmz_net_set_trace(st->net, NULL, NULL);
-    cli_fail("out of memory%s", NULL);
 out:
-    attn_pats_free(cb.ap);
-    nmz_tensor_free(&cb.w);
-    nmz_tensor_free(&x);
+    nmz_attn_stats_free(&as);
+    nmz_tensor_free(&w);
     free(ids);
+    free(first);
+    free(t);
     free(ts.owned);
     return rc;
 }

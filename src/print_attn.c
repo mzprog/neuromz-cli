@@ -100,13 +100,6 @@ static void put_quoted(const nmz_vocab *v, int id) {
     putchar('\'');
 }
 
-static int is_sep(uint32_t cp) {
-    return cp == ' ' || cp == '\n' || cp == '\t' || (cp < 0x80 && cp > 0x20 && !((cp >= '0' && cp <= '9') ||
-                                                                                (cp >= 'A' && cp <= 'Z') ||
-                                                                                (cp >= 'a' && cp <= 'z') || cp == '\'')) ||
-           cp == 0x060C || cp == 0x061B || cp == 0x061F || cp == 0x06D4 || cp == 0xAB || cp == 0xBB;
-}
-
 /* ------------------------------------------------------- finding events */
 
 /* the n-th (1-based) layer with an attention event; *idx gets its net index */
@@ -158,123 +151,23 @@ static void wbar(double w, int width) {
 
 /* ------------------------------------------------------------- patterns */
 
-enum { P_SELF, P_PREV, P_PREV2, P_SAME, P_AFTER, P_WORD, P_SEP, P_FIRST, P_FAR, N_PAT };
-static const char *const k_pat[N_PAT] = {"itself",
-                                         "the previous character",
-                                         "the character two back",
-                                         "earlier copies of the same character",
-                                         "the character after an earlier copy (what came next last time)",
-                                         "the start of the current word",
-                                         "the last space or punctuation",
-                                         "the first position of the window",
-                                         "far back (more than 16 positions)"};
-
-typedef struct head_acc {
-    int layer, heads;
-    double *mass, *base, *ent, *top; /* [heads × N_PAT], [heads × N_PAT], [heads], [heads] */
-    long n;
-} head_acc;
-
-struct attn_pats {
-    head_acc *a;
-    int n;
-};
-
-attn_pats *attn_pats_new(void) { return calloc(1, sizeof(attn_pats)); }
-
-void attn_pats_free(attn_pats *ap) {
-    int i;
-    if (!ap) return;
-    for (i = 0; i < ap->n; i++) {
-        free(ap->a[i].mass);
-        free(ap->a[i].base);
-        free(ap->a[i].ent);
-        free(ap->a[i].top);
-    }
-    free(ap->a);
-    free(ap);
-}
-
-/* key positions of pattern p for query t: 1 if j belongs to it */
-static int in_pat(int p, const nmz_vocab *v, const int *ids, int t, int j, int word, int sep) {
-    switch (p) {
-    case P_SELF: return j == t;
-    case P_PREV: return j == t - 1;
-    case P_PREV2: return j == t - 2;
-    case P_SAME: return j < t && ids[j] == ids[t];
-    case P_AFTER: return j > 0 && j <= t && ids[j - 1] == ids[t] && j - 1 < t;
-    case P_WORD: return j == word && word >= 0;
-    case P_SEP: return j == sep && sep >= 0;
-    case P_FIRST: return j == 0;
-    case P_FAR: return j < t - 16;
-    default: (void)v; return 0;
-    }
-}
-
-/* add one attention event over ids[0..T) (one window, positions from 0) */
-int attn_pats_add(attn_pats *ap, const nmz_trace_event *ev, const int *ids, const nmz_vocab *v) {
-    const nmz_tensor *w = nmz_trace_find(ev, "weights");
-    head_acc *a = NULL;
-    int i, H, T, Tk, b, h, t, j, p;
-    if (!w || w->rank != 4) return 0;
-    H = w->shape[1];
-    T = w->shape[2];
-    Tk = w->shape[3];
-    if (Tk != T) return 0; /* a cached pass: positions are not those of ids */
-    for (i = 0; i < ap->n; i++)
-        if (ap->a[i].layer == ev->layer) a = &ap->a[i];
-    if (!a) {
-        head_acc *na = realloc(ap->a, (size_t)(ap->n + 1) * sizeof *na);
-        if (!na) return 1;
-        ap->a = na;
-        a = &ap->a[ap->n++];
-        memset(a, 0, sizeof *a);
-        a->layer = ev->layer;
-        a->heads = H;
-        a->mass = calloc((size_t)H * N_PAT, sizeof *a->mass);
-        a->base = calloc((size_t)H * N_PAT, sizeof *a->base);
-        a->ent = calloc((size_t)H, sizeof *a->ent);
-        a->top = calloc((size_t)H, sizeof *a->top);
-        if (!a->mass || !a->base || !a->ent || !a->top) return 1;
-    }
-    for (b = 0; b < w->shape[0]; b++) {
-        const int *id = ids + (size_t)b * T;
-        int word = -1, sep = -1;
-        for (t = 0; t < T; t++) {
-            uint32_t c = cp_of(v, id[t]);
-            if (t > 0 && is_sep(cp_of(v, id[t - 1]))) sep = t - 1;
-            if (is_sep(c))
-                word = -1; /* a separator is not part of a word */
-            else if (t == 0 || is_sep(cp_of(v, id[t - 1])))
-                word = t; /* a new word starts here */
-            if (t < 2) continue; /* positions 0 and 1 have almost no choice: not counted */
-            for (h = 0; h < H; h++) {
-                const float *row = w->data + (((size_t)b * H + h) * T + t) * Tk;
-                double e = 0, mx = 0;
-                for (j = 0; j <= t; j++) {
-                    if (row[j] > 0) e -= row[j] * log(row[j]);
-                    if (row[j] > mx) mx = row[j];
-                    for (p = 0; p < N_PAT; p++)
-                        if (in_pat(p, v, id, t, j, word, sep)) {
-                            a->mass[h * N_PAT + p] += row[j];
-                            a->base[h * N_PAT + p] += 1.0 / (t + 1); /* what uniform attention would give */
-                        }
-                }
-                a->ent[h] += e;
-                a->top[h] += mx;
-            }
-            a->n++;
-        }
-    }
-    return 0;
-}
+/* the library's kinds of key position (nmz_net_attention_stats), in its order */
+static const char *const k_pat[NMZ_ATTN_PATTERNS] = {"itself",
+                                                     "the previous character",
+                                                     "the character two back",
+                                                     "earlier copies of the same character",
+                                                     "the character after an earlier copy (what came next last time)",
+                                                     "the start of the current word",
+                                                     "the last space or punctuation",
+                                                     "the first position of the window",
+                                                     "far back (more than 16 positions)"};
 
 /* the pattern with the largest excess over uniform attention */
-static int best_pattern(const head_acc *a, int h, int skip, double *mass, double *base) {
+static int best_pattern(const nmz_attn_layer *a, int h, int skip, double *mass, double *base) {
     int p, best = -1;
     double be = -1;
-    for (p = 0; p < N_PAT; p++) {
-        double m = a->mass[h * N_PAT + p] / a->n, u = a->base[h * N_PAT + p] / a->n;
+    for (p = 0; p < NMZ_ATTN_PATTERNS; p++) {
+        double m = a->mass[h * NMZ_ATTN_PATTERNS + p] / a->queries, u = a->base[h * NMZ_ATTN_PATTERNS + p] / a->queries;
         if (p == skip) continue;
         if (m - u > be) {
             be = m - u;
@@ -286,7 +179,7 @@ static int best_pattern(const head_acc *a, int h, int skip, double *mass, double
     return best;
 }
 
-void attn_pats_print(const attn_pats *ap, const nmz_net *net) {
+void attn_stats_print(const nmz_attn_stats *ap, const nmz_net *net) {
     int i, h;
     if (!ap || ap->n == 0) return;
     if (cli_explain()) /* the legend: --explain */
@@ -294,15 +187,15 @@ void attn_pats_print(const attn_pats *ap, const nmz_net *net) {
            "  queries of this text, against what uniform attention would give. The label is the kind with the\n"
            "  largest excess; \"span\" = e^entropy, the number of positions it effectively looks at.\n\n");
     for (i = 0; i < ap->n; i++) {
-        const head_acc *a = &ap->a[i];
+        const nmz_attn_layer *a = &ap->layers[i];
         int nth = 0, k;
         for (k = 0; k <= a->layer && k < nmz_net_layer_count(net); k++)
             nth += nmz_layer_has_attention(nmz_net_layer((nmz_net *)net, k));
-        if (a->n == 0) continue;
+        if (a->queries == 0) continue;
         for (h = 0; h < a->heads; h++) {
             double m1 = 0, u1 = 0, m2 = 0, u2 = 0;
             int p1 = best_pattern(a, h, -1, &m1, &u1), p2 = best_pattern(a, h, p1, &m2, &u2);
-            double span = exp(a->ent[h] / a->n), top = a->top[h] / a->n;
+            double span = exp(a->entropy[h] / a->queries), top = a->top[h] / a->queries;
             printf("  layer %d head %d  ", nth, h + 1);
             if (m1 - u1 < 0.1)
                 printf("spread out: no single kind of position stands out (best: %s %.0f%%, uniform %.0f%%)", k_pat[p1],
@@ -642,16 +535,13 @@ void print_attn_trace(const nmz_trace_recorder *rec, const nmz_vocab *v, const p
     section("WHAT EACH HEAD ATTENDS TO   inferred from the weights on this text (`show attention --data FILE`\n"
             "for a longer text)");
     {
-        attn_pats *ap = attn_pats_new();
+        nmz_attn_stats ap;
         size_t i;
-        if (ap) {
-            for (i = 0; i < nmz_trace_recorder_count(rec); i++) {
-                const nmz_trace_event *a = nmz_trace_recorder_get(rec, i);
-                if (a->phase == NMZ_TRACE_FORWARD && !strcmp(a->layer_type, "attention")) attn_pats_add(ap, a, ids, v);
-            }
-            attn_pats_print(ap, net);
-            attn_pats_free(ap);
-        }
+        memset(&ap, 0, sizeof ap);
+        for (i = 0; i < nmz_trace_recorder_count(rec); i++)
+            if (nmz_attn_stats_add(&ap, nmz_trace_recorder_get(rec, i), ids, v) != NMZ_OK) break;
+        attn_stats_print(&ap, net);
+        nmz_attn_stats_free(&ap);
     }
 
     snprintf(title, sizeof title, "THE RESIDUAL STREAM AT POSITION %d", p);

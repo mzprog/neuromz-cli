@@ -12,6 +12,20 @@ and `--explain`.
 
 ### Changed
 
+- **Work runs where the model is:** `show gates` and `show attention` of a
+  server's model are computed on the server (its device) and only the
+  numbers come back, printed as for a local model; without `--text` or
+  `--data` they use the model's training data there, as a local model's
+  file is used. The whole-model download behind them, kept per version, is
+  gone: `save` is the one command that downloads a model. A server without
+  the capability `model-structure` is refused instead of sending the whole
+  model to show it.
+- **The storage quota is the only limit on what is stored:** `show
+  storage` lists the use by kind (models with every version and client
+  models, datasets, jobs, unfinished uploads, files kept for an import)
+  and the server's free disk; the setting `max_upload_mb` is gone from
+  `settings` and `help`. An upload that does not fit the quota is refused
+  before it starts, with the size, the use and what is free.
 - **`import` works on a server:** the files the import reads (the weights,
   `config.json`, the tokenizer's files, an ONNX file's external data) are
   sent in pieces that resume after a lost connection, and the server imports

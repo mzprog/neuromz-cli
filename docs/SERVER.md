@@ -278,10 +278,10 @@ The keys you are most likely to change (defaults from `--print-config`):
 | `[compute] cpu_threads`, `cpu_kernels` | 0, `fast` | threads of a CPU job (0 = OpenMP's default); the fast kernels or the reference loops |
 | `[storage] models_dir`, `datasets_dir` | state paths | the model and data set stores |
 | `[storage] default_save`, `allowed_save` | `server`, `server,client` | where a trained model goes when the request does not say; what clients may choose |
-| `[storage] max_model_mb`, `quota_per_user_mb` | 512, 0 | the largest model; storage per user and project (0 = unlimited) |
+| `[storage] quota_per_user_mb` | 0 | storage per user (and, as `quota_mb`, per project): the only limit on what is stored, everything counted (models with every version, datasets, jobs, unfinished uploads, files kept for an import); 0 = the disk is the limit |
 | `[jobs] max_concurrent`, `queue_size`, `max_held`, `max_held_per_user` | 2, 16, 1000, 100 | jobs at once; jobs waiting; batch jobs held past the queue's limits, server-wide and per user |
 | `[jobs] keep_finished_hours`, `dir` | 24, state path | how long finished jobs stay listed; the queue on disk |
-| `[limits] max_upload_mb`, `max_epochs` | 64, 10000 | the largest upload; the epochs of one job |
+| `[limits] max_epochs` | 10000 | the epochs of one job |
 | `[logging] level`, `file`, `audit_file` | `info`, stderr, state path | the log; logins and admin actions |
 
 The GPU keys and the caches have their own sections below. Every key is
@@ -452,7 +452,6 @@ Settings of project forecasts on server 127.0.0.1:6769 (each value as strict as 
   max_concurrent_jobs      2                          from system                
   max_queued_jobs          16                         from system                
   max_epochs               10000                      from system                
-  max_upload_mb            64                         from system                
   gpu_minutes_per_day      0 (unlimited)              from system                
   max_keep_alive_minutes   240                        from system                
   dataset_retention        keep                       from system                
@@ -825,9 +824,9 @@ compress_level = 9     ; 1 (fastest) .. 19 (smallest, slow)
 
 On the server, `[limits] upload_zstd_window_mb` (128) bounds the
 decoder's window; 0 takes plain uploads only and does not announce the
-capability. `max_upload_mb` counts the file's own size, not the
-compressed size. An upload cut off resumes where the server is, the next
-time the same file is sent.
+capability. The quota counts the file's own size, not the compressed
+size. An upload cut off resumes where the server is, the next time the
+same file is sent.
 
 ## 10. GPU settings
 
@@ -1020,12 +1019,17 @@ Job j17 (train) is held on server 127.0.0.1:6769, in batch b1 (for room in the q
 Wait (`jobs wait`), raise `queue_size` (or a user's or project's
 `max_queued_jobs`), or submit into a batch.
 
-**An upload larger than the limit** (`--set limits.max_upload_mb=1`):
+**An upload that does not fit the quota** (`--set storage.quota_per_user_mb=1`):
 
 ```
 $ neuromz -m iris train big.csv --epochs 1
-error: server 127.0.0.1:6769: payload_too_large: the file is 1.4 MiB; project default takes at most 1 MiB (max_upload_mb)
+error: server 127.0.0.1:6769: quota_exceeded: this upload (1.4 MiB) does not fit alice's quota: 1 MiB, of which 0.2 MiB used, 0.8 MiB free
 ```
+
+It is refused before its first byte. `show storage` lists what counts, by
+kind (models with every version, datasets, jobs, unfinished uploads, the
+files kept for an import); delete what is no longer needed, or ask for a
+larger quota.
 
 **Other errors met while writing this guide:**
 
