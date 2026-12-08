@@ -187,8 +187,16 @@ check 0 "^trace -> " "$B" -m "$T/xor.nmz" trace 1 1 -t 0 --out "$T/tnw.json" --n
 check_not 0 '"W":\|"dL/dW":\|"value":' cat "$T/tnw.json"
 check 0 '"W":' cat "$T/tw.json"
 check 0 '"z":' cat "$T/tnw.json"
-check 0 "lr 0.25" "$B" -m "$T/xor.nmz" set --lr 0.25 --epochs 10 -o "$T/xor.nmz"
-check 0 "lr 0.25" "$B" -m "$T/xor.nmz" show
+check 0 "^Training: lr 0.25, epochs 10 (stored with the model" "$B" -m "$T/xor.nmz" set lr 0.25 epochs 10 -o "$T/xor.nmz"
+check 0 "^  training     optimizer sgd, lr 0.25, schedule constant, batch 32, epochs 10, loss mse$" "$B" -m "$T/xor.nmz" show
+check 0 "^               momentum      0.9$" "$B" -m "$T/xor.nmz" show --full
+check 1 "'--lr' is not a setting: a setting is a word and its value, e.g. set lr VALUE" "$B" -m "$T/xor.nmz" set --lr 0.1
+check 1 "lr needs a positive number" "$B" -m "$T/xor.nmz" set lr -1
+check 1 "'speed' is not a training setting\|unknown setting 'speed'" "$B" -m "$T/xor.nmz" set speed 2
+check 1 "set batch needs a value" "$B" -m "$T/xor.nmz" set batch
+# a run's own options change that run only: the stored settings stay
+check 0 "sgd lr 0.1" "$B" --verbose -m "$T/xor.nmz" train examples/xor.csv --lr 0.1 --epochs 2 -o "$T/xor_run.nmz"
+check 0 "lr 0.25, schedule constant, batch 32, epochs 10" "$B" -m "$T/xor_run.nmz" show
 check 0 "seed 9" "$B" -m "$T/xor.nmz" reinit 9
 check 0 "--ascii" "$B" help options
 check 0 "sum_i x_i\*W_ij" "$B" --ascii -m "$T/xor.nmz" trace 1 0 -t 1
@@ -341,6 +349,8 @@ check 1 "no preset named 'tiny-sm'" "$B" new --preset tiny-sm
 check 0 "^  names-lstm  *an LSTM that invents names" "$B" preset list
 check 0 "^names-lstm: an LSTM that invents names" "$B" preset show names-lstm
 check 0 "^new --preset names-lstm = text 16 16:embed 64:lstm 53:out --vocab examples/names_en.txt --items" "$B" preset show names-lstm
+check 0 "^  training     optimizer adam, lr 0.01, schedule constant, batch 32, epochs 40, loss cross_entropy$" "$B" preset show names-lstm
+check 0 "^               clip          5$" "$B" preset show names-lstm --full
 check 0 "^Deleted preset mnist-mlp" "$B" preset delete mnist-mlp
 check 1 "no preset named 'mnist-mlp'" "$B" new --preset mnist-mlp
 check_not 0 "mnist-mlp" "$B" preset list
@@ -445,7 +455,7 @@ check 0 "PASS" "$B" -m "$T/img.nmz" gradcheck --sample 3 --data "$T/img.csv"
 check 0 "conv2d: 2 filters" "$B" -m "$T/img.nmz" show filters
 check 0 "prediction" "$B" -m "$T/img.nmz" show sample 4 --data "$T/img.csv"
 check 0 "predicted class" "$B" -m "$T/img.nmz" predict --sample 4 --data "$T/img.csv"
-check 0 "step schedule" "$B" -m "$T/img.nmz" set --optimizer sgd --schedule step --step-size 2 --gamma 0.5
+check 0 "^Training: optimizer sgd, schedule step, step-size 2, gamma 0.5 " "$B" -m "$T/img.nmz" set optimizer sgd schedule step step-size 2 gamma 0.5
 check 0 "Saved" "$B" -m "$T/img.nmz" save "$T/img2.nmz" --no-optimizer
 check 0 "accuracy" "$B" -m "$T/img.nmz" test "$T/img.csv" --limit 10
 check 0 "max epochs  *3  *\[yours\]" "$B" new --preset mnist-cnn --explain
@@ -852,7 +862,7 @@ check 2 "needs a file" "$B" show -m
 printf '1,2,3\n4,5\n' >"$T/ragged.csv"
 check 1 "expected 3 columns" "$B" -m "$T/xor.nmz" train "$T/ragged.csv"
 
-# --- devices: --device, set --device, show device; the same checks pass
+# --- devices: --device, set device, show device; the same checks pass
 # with and without CUDA (built without it, or no usable GPU: auto = the CPU)
 check 0 "^Device: [a-z]*, ready (auto: " "$B" show device   # the device and whether it is ready
 check_not 0 "Devices:\|CPU kernels" "$B" show device
@@ -870,12 +880,12 @@ check 0 "^17 parameters, loss mse, sgd lr 0.5$" "$B" new 2 4 1
 check_not 0 "\[default\]" "$B" new 2 4 1
 check 0 "device  " "$B" new 2 4 1 --explain
 check 0 "device: cpu \[yours\]" "$B" --verbose -m "$T/xor.nmz" train examples/xor.csv --device cpu --epochs 3
-check 0 "Device: cpu \[yours\]" "$B" set --device cpu
-check 1 "no model loaded" "$B" set --device cpu --lr 0.1
-printf 'set --device cpu\nshow device --full\nload %s/xor.nmz\ntrain examples/xor.csv --epochs 2 --device auto\nshow device --full\n' \
+check 0 "Device: cpu \[yours\]" "$B" set device cpu
+check 1 "no model loaded" "$B" set device cpu lr 0.1
+printf 'set device cpu\nshow device --full\nload %s/xor.nmz\ntrain examples/xor.csv --epochs 2 --device auto\nshow device --full\n' \
     "$T" >"$T/dev1"
 stdin_check 0 "requested: cpu" "$T/dev1"   # train --device: that run only
-printf 'new 2 4 1 --device gpu\nset --device npu\n' >"$T/dev2"
+printf 'new 2 4 1 --device gpu\nset device npu\n' >"$T/dev2"
 stdin_check 1 "takes auto, cpu or cuda" "$T/dev2"
 if "$B" show device --full 2>/dev/null | grep -q "^  cuda   ready"; then
     echo "     (a usable GPU: the GPU checks run)"
@@ -1262,11 +1272,13 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 '"loss_after": ' "$B" --json --profile srv -m sm-xor step 1 1 --target 0
     check 0 "PASS" "$B" --profile srv -m sm-xor gradcheck 1 0 --target 1
     check 0 '"passed": true' "$B" --json --profile srv -m sm-xor gradcheck 1 0 --target 1
-    check 0 "Training config: .*lr 0.25" "$B" --profile srv -m sm-xor set --lr 0.25
+    check 0 "^Training: lr 0.25, loss mse (stored with the model on " "$B" --profile srv -m sm-xor set lr 0.25 loss mse
     check 0 "lr 0.25" "$B" --profile srv -m sm-xor show
+    check 0 '"lr": "0.25"' "$B" --json --profile srv -m sm-xor set lr 0.25
+    check 1 "lr needs a positive number" "$B" --profile srv -m sm-xor set lr 0
     check 0 "^  sm-xor  *server  *$SMV " "$B" --profile srv models list       # set: in place too
-    check 1 "set --device on its own" "$B" --profile srv -m sm-xor set --device cpu --lr 0.1
-    check 1 "unknown setting '--frob'" "$B" --profile srv -m sm-xor set --frob 1
+    check 1 "set device on its own" "$B" --profile srv -m sm-xor set device cpu lr 0.1
+    check 1 "unknown setting 'frob'" "$B" --profile srv -m sm-xor set frob 1
     check 0 "New random weights (seed 9).*version" "$B" --profile srv -m sm-xor reinit 9
     check_not 0 "^  sm-xor  *server  *$SMV " "$B" --profile srv models list   # reinit: a new version
     check 0 "^step [0-9]* done in " "$B" --profile srv -m sm-names step --text "Anna"
@@ -1286,7 +1298,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         check 130 "detached: job $RJ goes on" timeout -s INT --preserve-status 3 "$B" --profile srv jobs wait "$RJ"
         check 0 "running\|queued\|preparing" "$B" --profile srv jobs show "$RJ"
     fi
-    check 1 "has a training job queued or running" "$B" --profile srv -m sm-names set --lr 0.1
+    check 1 "has a training job queued or running" "$B" --profile srv -m sm-names set lr 0.1
     check 1 "has a training job queued or running" "$B" --profile srv -m sm-names reinit 3
     "$B" --profile srv jobs cancel "$RJ" >/dev/null 2>&1
     "$B" --profile srv jobs wait "$RJ" >/dev/null 2>&1

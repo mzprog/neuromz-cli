@@ -168,7 +168,8 @@ session); several (`--count`): `texts` (`seed`, `text`); a line-per-item
 model: `items` (`text`, `known`). `chat --say`: the turns (`user`, `agent`).
 `set` and `show` of a text model: `chat` (`user`, `agent`: the turn format, `""` = none).
 `preset list`: `presets` (`name`, `summary`: the file's first comment, `args`); `preset show`: `summary`,
-`args`; `preset restore`: `restored` (the names written).
+`args`, `training` (the model's training settings, as `show`'s); `preset restore`: `restored` (the names written).
+`show`: `training`, every training setting by name (`{"optimizer": "adam", "lr": "0.001", ...}`).
 
 ```json
 {"step": "generate", "ok": true, "items": [{"text": "ubJRisYxAMNPRRaKYKtFugNhJstgkqBzHzWaDOHHhrvR", "known": false}, "..."]}
@@ -185,7 +186,8 @@ gradient at the first step).
 * `pack`: `file`, `bytes`, `in`, `rows`, `cols`, `bytes_in`, `columns`,
   `f64_columns`, `version`
 * `import`: `params`, `context`
-* `set`: `config` (the training settings in one line), or `device`
+* `set`: `training` (every training setting by name, its value as `set` takes it: `{"lr": "0.005", ...}`)
+  when one changed, `generate`, `chat`, or `device`
 * `reinit`: `seed`
 * `version`: `version`; with `--full`: `build`, `library`,
   `library_build`, `protocol`, `protocol_build`

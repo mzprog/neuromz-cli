@@ -81,7 +81,7 @@ The first six rules are the same in every NeuroMZ repository.
   `--token`, `--user`, `-m`, `-o`, `--device`, `--cpu-kernels`, `--gpu-driver`, `--marker`,
   `--echo`, `--quiet`, `--no-compress`, ...), except names a command owns with another meaning
   (`quota`/`retention`/`settings` `--user`, `--project`; `token --user`; `grant`/`revoke --project`;
-  `train --quiet`; `set --device`).
+  `train --quiet`; `set device`).
 - **`--json` is global only**, so files are written with `--out FILE`, format by extension (`trace
   --out t.json`, `show weights --out w.csv`, `pack --out`; `-o` saves a model).
 - **Three detail flags on every command**, shell lines too (`cli_take_flags`): `--verbose` adds
@@ -238,7 +238,7 @@ The first six rules are the same in every NeuroMZ repository.
   <GPU>, 6144 MiB: a usable GPU was found (--device cpu for the CPU)`), among new's choices and in
   train's header; a fallback prints the library's reason; an unusable explicit `--device cuda` is an
   error with the reason, never a silent fallback.
-- **The device is the session's,** not the model's (files record none): `set --device D` changes it
+- **The device is the session's,** not the model's (files record none): `set device D` changes it
   without a network and checks it at once, keeping the old one if unusable; `new --device D` sets
   it; `train --device D` or a one-shot `--device D` (not after `set`) applies to one command. A GPU
   is initialised only by commands that compute (`new`, `train`, `test`, `predict`, `trace`, `step`,
@@ -521,10 +521,16 @@ In local mode they say they need a server.
   its newest version's weights (writable; with none left the model goes). Refused while a job uses
   the target. The line counts versions (`--verbose` names them); JSON `deleted`, `restored`. An
   older server deletes the name only; `--latest` needs `model-delete`.
+- **Training settings are words, like the generation settings:** `set NAME VALUE` (lr, batch,
+  shuffle on|off, loss SPEC, ...) changes what the model stores and `train --NAME VALUE` one run, so
+  the two cannot be confused; the names, values and checks are the library's
+  (`nmz_net_set_train_setting`), shared with the server, and `show`, `preset show` and the JSON list
+  them the same way (the main six on one line, `--full` all). A refused value changes nothing.
 - **Model operations:** `step` sends `models.step` with `trace`'s sample and training options as
   `args` (events only with `--verbose`, `--full`, `--out`) and updates the current version in place,
-  as a version per step would make `models list` a log. `set` sends training options, `--normalize`
-  and generation settings to `models.set`, in place; `set --device` stays the session's and is
+  as a version per step would make `models list` a log. `set` sends the training settings by name
+  (`settings`, capability `training-settings`), `normalize` and the generation settings to
+  `models.set`, in place; `set device` stays the session's and is
   refused alongside a model setting, so neither is dropped silently. `reinit SEED` is
   `models.reinit` (new version), `gradcheck` `models.gradcheck`; `compare A B ...` takes each
   model's structure and last-position pass (`models.trace`, `last_only`) and computes the gradient's

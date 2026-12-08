@@ -62,7 +62,7 @@ typedef struct cli_state {
     int oneshot;        /* running a single command from the shell argv   */
     const char *output; /* -o FILE in one-shot mode (saved after success) */
     char device[8];     /* requested: "auto" (the default), "cpu", "cuda" */
-    int device_set;     /* given with --device / set --device             */
+    int device_set;     /* given with --device / set device               */
     int device_ready;   /* the library has selected it                    */
     cli_remote remote;  /* remote mode (remote.c)                          */
 } cli_state;
@@ -115,6 +115,12 @@ char *cli_strdup(const char *s);
 void cli_set_path(cli_state *st, const char *path);
 void cli_replace_net(cli_state *st, nmz_net *net, const char *path);
 void cli_print_train_config(const nmz_train_opts *o);
+/* the training settings by name (the library's list): the main ones on one line, or all one per line; and --json's
+ * "training" object */
+void cli_print_train_settings(const nmz_net *net, int all);
+void cli_json_train_settings(const nmz_net *net);
+/* set's arguments are NAME VALUE pairs of words: 0, or 1 with the message printed */
+int cli_set_pairs(int argc, char **argv);
 int cli_train_option(int argc, char **argv, int *i, nmz_train_opts *o, unsigned *mask);
 /* seq_len: for sequence nets, time steps per sample (0 = the model's setting) */
 int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int header, int seq_len,

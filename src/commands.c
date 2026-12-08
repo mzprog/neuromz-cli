@@ -856,7 +856,7 @@ static int cmd_clear(cli_state *st, int argc, char **argv) {
     return 0;
 }
 
-/* set --device D: the session's device, checked now (no network needed) */
+/* set device D: the session's device, checked now (no network needed) */
 static int set_device(cli_state *st, const char *d) {
     char old[sizeof st->device], value[16], why[320];
     const char *tag;
@@ -977,75 +977,138 @@ void cli_print_gen_settings(int length, double temperature, const char *end) {
     }
 }
 
+/* set NAME VALUE ...: a setting is a word and its value. "-" before a name: said with the word to write */
+int cli_set_pairs(int argc, char **argv) {
+    int i;
+    if (argc < 2) return cli_fail("usage: set NAME VALUE ... (see `help set`)%s", NULL);
+    for (i = 1; i < argc; i += 2) {
+        if (argv[i][0] == '-') {
+            char msg[300];
+            snprintf(msg, sizeof msg, "'%.60s' is not a setting: a setting is a word and its value, e.g. set %.60s VALUE "
+                                      "(see `help set`)",
+                     argv[i], argv[i] + strspn(argv[i], "-"));
+            return cli_fail("%s", msg);
+        }
+        if (i + 1 >= argc) return cli_fail("set %s needs a value (see `help set`)", argv[i]);
+    }
+    return 0;
+}
+
+/* the training settings, as `set` writes them: the main ones on one line, or (all) one per line */
+void cli_print_train_settings(const nmz_net *net, int all) {
+    int i, n = nmz_train_setting_count(), first = 1;
+    char v[256];
+    for (i = 0; i < n; i++) {
+        if (!all && !nmz_train_setting_main(i)) continue;
+        nmz_net_train_setting(net, i, v, sizeof v);
+        if (all) printf("%s%-13s %s\n", first ? "" : "               ", nmz_train_setting_name(i), v);
+        else printf("%s%s %s", first ? "" : ", ", nmz_train_setting_name(i), v);
+        first = 0;
+    }
+    if (!all) printf("\n               (--full: all %d; `set NAME VALUE` changes one)\n", n);
+    cli_json_train_settings(net);
+}
+
+/* --json: "training", every setting as `set` takes it */
+void cli_json_train_settings(const nmz_net *net) {
+    int i;
+    char v[256];
+    cli_json_begin_obj("training");
+    for (i = 0; i < nmz_train_setting_count(); i++) {
+        nmz_net_train_setting(net, i, v, sizeof v);
+        cli_json_str(nmz_train_setting_name(i), v);
+    }
+    cli_json_end_obj();
+}
+
+/* set NAME VALUE ...: a text model's generation settings and chat format, the training settings and the input
+ * normalization (stored with the model), and the session's device. Nothing changes when one is refused. */
 static int cmd_set(cli_state *st, int argc, char **argv) {
-    nmz_train_opts o;
-    unsigned mask = 0;
-    int i, others = 0, gen = 0;
+    nmz_train_opts old;
+    char old_loss[256], changed[600] = "";
+    int i, others = 0, gen = 0, loss_set = 0;
+    size_t w = 0;
+    const char *norm = NULL;
+    nmz_norm nk = NMZ_NORM_NONE;
     cli_gen_set gs;
     memset(&gs, 0, sizeof gs);
-    if (argc < 2) return fail("usage: set OPTION VALUE ... (see `help set`)%s", NULL);
-    for (i = 1; i < argc; i++) { /* the device first: it needs no network */
-        const char *d = NULL;
-        int r = device_option(argc, argv, &i, &d);
-        if (r < 0 || (r > 0 && set_device(st, d))) return 1;
-        if (r == 0) others = 1;
+    if (cli_set_pairs(argc, argv)) return 1;
+    for (i = 1; i < argc; i += 2) { /* the device first: it needs no network */
+        if (!strcmp(argv[i], "device")) {
+            if (set_device(st, argv[i + 1])) return 1;
+        } else {
+            others = 1;
+        }
     }
     if (!others) return 0;
     if (!need_net(st)) return 1;
-    o = *nmz_net_train_config(st->net);
-    for (i = 1; i < argc; i++) {
-        int r;
-        const char *d;
-        if (device_option(argc, argv, &i, &d)) continue;
-        r = cli_gen_setting(argc, argv, &i, &gs);
-        if (r < 0) return 1;
+    old = *nmz_net_train_config(st->net);
+    nmz_net_loss_spec(st->net, old_loss, sizeof old_loss);
+    for (i = 1; i < argc; i += 2) {
+        const char *a = argv[i], *v = argv[i + 1];
+        int j = i, r;
+        if (!strcmp(a, "device")) continue;
+        if ((r = cli_gen_setting(argc, argv, &j, &gs)) < 0) goto undo;
         if (r > 0) {
             gen = 1;
             continue;
         }
-        if (!strcmp(argv[i], "--normalize")) {
-            nmz_norm n;
-            const char *v = cli_opt_value(argc, argv, &i);
-            if (!v || nmz_norm_parse(v, &n) != NMZ_OK) return v ? lib_fail("--normalize") : 1;
-            if (nmz_net_set_normalization(st->net, n) != NMZ_OK) return lib_fail("--normalize");
-            printf("Normalization: %s%s\n", nmz_norm_name(n), n ? " (fitted at the next train)" : "");
+        if (!strcmp(a, "normalize")) {
+            if (nmz_norm_parse(v, &nk) != NMZ_OK) {
+                lib_fail("set normalize");
+                goto undo;
+            }
+            norm = v;
             continue;
         }
-        r = cli_train_option(argc, argv, &i, &o, &mask);
-        if (r < 0) return 1;
-        if (r == 0) return fail("unknown setting '%s' (see `help set`)", argv[i]);
-    }
-    if (gen) { /* stored with the model */
-        if (!nmz_net_vocab(st->net) && !nmz_net_tokenizer(st->net))
-            return fail("length, temperature, end, chat-user and chat-agent are a text model's generation settings%s", NULL);
-        if ((gs.has_length && nmz_net_set_gen_length(st->net, gs.length) != NMZ_OK) ||
-            (gs.has_temperature && nmz_net_set_gen_temperature(st->net, (float)gs.temperature) != NMZ_OK) ||
-            (gs.has_end && nmz_net_set_gen_end(st->net, gs.end) != NMZ_OK) ||
-            (gs.has_chat_user && nmz_net_set_chat_user(st->net, gs.chat_user) != NMZ_OK) ||
-            (gs.has_chat_agent && nmz_net_set_chat_agent(st->net, gs.chat_agent) != NMZ_OK))
-            return lib_fail("set");
-        st->dirty = 1;
-        if (gs.has_length || gs.has_temperature || gs.has_end) {
-            printf("Generation: ");
-            cli_print_gen_settings(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net), nmz_net_gen_end(st->net));
-            cli_json_gen(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net), nmz_net_gen_end(st->net));
+        if (nmz_train_setting_index(a) < 0) {
+            fail("unknown setting '%s' (see `help set`)", a);
+            goto undo;
         }
-        if (gs.has_chat_user || gs.has_chat_agent) {
-            printf("Chat: ");
-            cli_print_chat_format(st->net);
+        if (nmz_net_set_train_setting(st->net, a, v) != NMZ_OK) {
+            lib_fail("set");
+            goto undo;
         }
-        if (!mask) return 0;
+        loss_set |= !strcmp(a, "loss");
+        if (w < sizeof changed)
+            w += (size_t)snprintf(changed + w, sizeof changed - w, "%s%s %s", w ? ", " : "", a, v);
     }
-    *nmz_net_train_config(st->net) = o;
+    if (gen && !nmz_net_vocab(st->net) && !nmz_net_tokenizer(st->net)) {
+        fail("length, temperature, end, chat-user and chat-agent are a text model's generation settings%s", NULL);
+        goto undo;
+    }
+    if (gen && ((gs.has_length && nmz_net_set_gen_length(st->net, gs.length) != NMZ_OK) ||
+                (gs.has_temperature && nmz_net_set_gen_temperature(st->net, (float)gs.temperature) != NMZ_OK) ||
+                (gs.has_end && nmz_net_set_gen_end(st->net, gs.end) != NMZ_OK) ||
+                (gs.has_chat_user && nmz_net_set_chat_user(st->net, gs.chat_user) != NMZ_OK) ||
+                (gs.has_chat_agent && nmz_net_set_chat_agent(st->net, gs.chat_agent) != NMZ_OK))) {
+        lib_fail("set");
+        goto undo;
+    }
+    if (norm && nmz_net_set_normalization(st->net, nk) != NMZ_OK) {
+        lib_fail("set normalize");
+        goto undo;
+    }
     st->dirty = 1;
-    printf("Training config: ");
-    cli_print_train_config(&o);
-    {
-        char cfg[512];
-        nmz_train_describe(&o, cfg, sizeof cfg);
-        cli_json_str("config", cfg);
+    if (norm) printf("Normalization: %s%s\n", nmz_norm_name(nk), nk ? " (fitted at the next train)" : "");
+    if (gs.has_length || gs.has_temperature || gs.has_end) {
+        printf("Generation: ");
+        cli_print_gen_settings(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net), nmz_net_gen_end(st->net));
+        cli_json_gen(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net), nmz_net_gen_end(st->net));
+    }
+    if (gs.has_chat_user || gs.has_chat_agent) {
+        printf("Chat: ");
+        cli_print_chat_format(st->net);
+    }
+    if (w) {
+        printf("Training: %s (stored with the model; `train --NAME VALUE` changes one run only)\n", changed);
+        cli_json_train_settings(st->net);
     }
     return 0;
+undo: /* as it was */
+    *nmz_net_train_config(st->net) = old;
+    if (loss_set) nmz_net_set_loss_spec(st->net, old_loss);
+    return 1;
 }
 
 static int cmd_reinit(cli_state *st, int argc, char **argv) {
@@ -1312,14 +1375,21 @@ static const cmd k_cmds[] = {
      "  the architecture is read from config.json beside the weights, or from the GGUF file; the model\n"
      "  gets the same arithmetic and its tokenizer. A .bin is read without running any of its code.\n"
      "  Then generate, chat, train, save. --verbose shows the format, the settings and each step."},
-    {"set", cmd_set, "set OPTION VALUE ...  |  set length N|none  temperature X|none  end TEXT  chat-user TEXT  chat-agent TEXT",
-     "A text model's generation settings: set length 150, set temperature 0.5, set end \"_done_\"\n"
-     "  (several at once; none, or end \"\", removes one); generate and chat use them. chat's turn format:\n"
-     "  set chat-user \"User said:\\n\" chat-agent \"Agent said:\\n\" (\\n is a newline; \"\" removes one).\n"
-     "  Change the stored training configuration (--lr, --optimizer, --schedule, --batch, --epochs, ...)\n"
-     "  or the input normalization (--normalize none|minmax|zscore; refitted at the next train).\n"
-     "  set --device auto|cpu|cuda: where this session's networks compute from now on (no network needed;\n"
-     "  not stored in the model: model files are the same on every device)."},
+    {"set", cmd_set, "set NAME VALUE [NAME VALUE ...]",
+     "Change a setting stored with the model (save to keep it; on a server, in place). Every setting is a word\n"
+     "  and its value:\n"
+     "  training     optimizer sgd|adam|adamw, lr X, schedule constant|step|cosine|warmup-cosine|steps, batch N,\n"
+     "               epochs N, loss mse|ce|huber|bce|...|SPEC (heads: mse:0-1,bce:2), and momentum, beta1, beta2,\n"
+     "               eps, weight-decay, decay-all on|off, warmup N, step-size N, gamma X, min-lr X,\n"
+     "               lr-steps 1e-3x3,3e-4, target-loss X, shuffle on|off, val F, patience N, clip X, seq-len N,\n"
+     "               carry on|off. `show` lists the main ones (--full: all). `train ... --lr X` and the other\n"
+     "               options of train change one run only.\n"
+     "  generation   length N|none, temperature X|none, end TEXT (a text model; generate and chat use them)\n"
+     "  chat         chat-user TEXT, chat-agent TEXT: chat's turn format (\\n is a newline; \"\" removes one)\n"
+     "  normalize    none|minmax|zscore (refitted at the next train)\n"
+     "  device       auto|cpu|cuda: where this session's networks compute from now on (no network needed;\n"
+     "               not stored in the model; on a server, the device asked of it)\n"
+     "  e.g. set lr 0.005 batch 16, set temperature 0.5 end \"_done_\"."},
     {"reinit", cmd_reinit, "reinit [SEED]", "Start over with new random weights (without SEED, a random seed; printed, so the weights can be made again)."},
     {"clear", cmd_clear, "clear", "Unload the current network."},
     {"help", cmd_help, "help [COMMAND]", "Show help."},
@@ -1489,7 +1559,7 @@ static const char k_options_help[] =
     "  --ascii           plain ASCII formulas      --quiet   no provenance line, no progress line\n"
     "  --echo            a piped shell prints each line it reads\n"
     "  --marker TEXT     a piped shell prints TEXT after each command (for a program driving it)\n"
-    "In the shell: `load FILE` for -m, `save FILE` for -o, `project use NAME` for --project, `set --device D`.\n";
+    "In the shell: `load FILE` for -m, `save FILE` for -o, `project use NAME` for --project, `set device D`.\n";
 
 void cli_print_help(const char *topic) {
     size_t i;

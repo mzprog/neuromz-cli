@@ -155,7 +155,7 @@ computer (mode 0644) ...`), and keeps the files it writes beside it,
 
 ```
 $ neuromz show device
-Device on server 127.0.0.1:6769: cpu (the server's default; --device or `set --device` asks for another)
+Device on server 127.0.0.1:6769: cpu (the server's default; --device or `set device` asks for another)
   cpu    ready: host CPU (1 thread), CPU kernels fast (avx2+fma)
   cuda   not usable: not built in (configure with -DNMZ_CUDA=ON)
 Server: neuromz-server 2.0.0, protocol 1.0, library 2.0.0; you are admin (session c1)
@@ -859,7 +859,7 @@ From the client:
 $ neuromz --keep-alive 30m --device cuda -m iris predict 5.1 3.5 1.4 0.2
 …
 $ neuromz show device
-Device on server 127.0.0.1:6769: cuda (the server's default; --device or `set --device` asks for another)
+Device on server 127.0.0.1:6769: cuda (the server's default; --device or `set device` asks for another)
   cpu    ready: host CPU (6 threads), CPU kernels fast (avx2+fma)
   cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6143 MiB (5118 free; jobs hold 4.0 MiB, may hold 5132)
          per-thread GPU states: 1 (0 held by a thread now), 4.0 MiB of the 4.0 MiB held

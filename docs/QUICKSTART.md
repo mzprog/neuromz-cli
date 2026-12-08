@@ -200,15 +200,17 @@ Network my-iris.nmz
   [layer 1]  activation tanh
   [layer 2]  dense 8->3 (xavier init)                                   27 params
   [layer 3]  activation softmax
-  loss         cross_entropy
   parameters   67
   steps        2372 backward pass(es) so far
   optimizer    SGD velocity stored: training continues where it stopped
-  training     sgd lr 0.02, momentum 0.9, batch 32, max epochs 5000, target loss 0.07, shuffle on
+  training     optimizer sgd, lr 0.02, schedule constant, batch 32, epochs 5000, loss cross_entropy
+               (--full: all 24; `set NAME VALUE` changes one)
   classes      1=setosa 2=versicolor 3=virginica
 ```
 
 (2372 steps: 593 epochs of 4 mini-batches, 32 + 32 + 32 + 24 flowers.)
+`training` lists the settings the next `train` starts from; `set lr 0.01`
+changes one in the model, `train ... --lr 0.01` only that run.
 
 Without a command, `neuromz` starts an interactive shell with the same
 commands; `load` loads a model there. A shell also reads commands from a

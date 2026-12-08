@@ -361,6 +361,15 @@ int cmd_preset(cli_state *st, int argc, char **argv) {
             while (f && fgets(line, sizeof line, f)) fputs(line, stdout);
             if (f) fclose(f);
         }
+        { /* the training settings the model gets: built here, quietly (a preset's data file must be at hand) */
+            nmz_model_env env;
+            nmz_net *net = NULL;
+            memset(&env, 0, sizeof env);
+            printf("  training     ");
+            if (nmz_model_new(n, v, &env, &net) == NMZ_OK) cli_print_train_settings(net, cli_full());
+            else printf("not shown: the model cannot be built here (%s)\n", nmz_last_error());
+            nmz_net_free(net);
+        }
         cli_json_str("summary", summary);
         cli_json_begin_arr("args");
         for (k = 0; k < n; k++) cli_json_str(NULL, v[k]);

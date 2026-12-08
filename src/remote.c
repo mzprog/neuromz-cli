@@ -1507,52 +1507,51 @@ static int r_reinit(cli_state *st, int argc, char **argv) {
     return 0;
 }
 
-/* set on a server: the training settings stored with the model, in place */
+/* set on a server: the settings stored with the model, in place (models.set) */
 static int r_set(cli_state *st, int argc, char **argv) {
     req r;
     reply rp;
-    int i, n = 0, rc, gen = 0;
-    const char *norm = NULL, *cfg;
+    int i, rc, gen = 0, train = 0;
+    char changed[600] = "";
+    size_t w = 0;
+    const char *norm = NULL;
     cli_gen_set gs;
     memset(&gs, 0, sizeof gs);
+    if (cli_set_pairs(argc, argv)) return 1;
     if (!need_model(st) || need_cap(st, "model-ops", "set")) return 1;
-    for (i = 1; i < argc; i++) { /* length, temperature, end */
+    for (i = 1; i < argc; i += 2) {
         int j = i, g2 = cli_gen_setting(argc, argv, &j, &gs);
         if (g2 < 0) return 1;
-        if (g2 > 0) gen = 1, i = j;
+        if (g2 > 0) {
+            gen = 1;
+        } else if (!strcmp(argv[i], "normalize")) {
+            norm = argv[i + 1];
+        } else if (nmz_train_setting_index(argv[i]) >= 0) {
+            train = 1;
+            if (w < sizeof changed)
+                w += (size_t)snprintf(changed + w, sizeof changed - w, "%s%s %s", w ? ", " : "", argv[i], argv[i + 1]);
+        } else {
+            return cli_fail("unknown setting '%s' (see `help set`)", argv[i]);
+        }
     }
     if (gs.has_chat_user || gs.has_chat_agent)
         return cli_fail("chat-user and chat-agent are set on a model file on this computer, where chat runs (`save "
                         "FILE` downloads this model)%s",
                         "");
     if (gen && need_cap(st, "generate-settings", "set length, temperature or end")) return 1;
+    if (train && need_cap(st, "training-settings", "set a training setting")) return 1;
     begin(&r, "models.set");
     nmzp_mw_kstr(&r.w, "name", st->remote.model);
-    for (i = 1; i < argc; i++)
-        if (!strcmp(argv[i], "--normalize") && i + 1 < argc) norm = argv[++i];
     if (norm) nmzp_mw_kstr(&r.w, "normalize", norm);
     if (gs.has_length) nmzp_mw_kint(&r.w, "length", gs.length); /* 0: none */
     if (gs.has_temperature) nmzp_mw_kfloat(&r.w, "temperature", gs.temperature);
     if (gs.has_end) nmzp_mw_kstr(&r.w, "end", gs.end);
-    if (train_args(argc, argv, &r.w, &n)) {
-        nmzp_buf_free(&r.b);
-        return 1;
-    }
-    for (i = 1; i < argc; i++) { /* anything else is not a setting */
-        nmz_train_opts o = nmz_train_defaults();
-        unsigned mask = 0;
-        int j = i;
-        if (!strcmp(argv[i], "--normalize") || !strcmp(argv[i], "length") || !strcmp(argv[i], "temperature") ||
-            !strcmp(argv[i], "end")) {
-            i++; /* read above */
-            continue;
-        }
-        if (nmz_train_option(argc, argv, &j, &o, &mask) > 0) {
-            i = j;
-            continue;
-        }
-        nmzp_buf_free(&r.b);
-        return cli_fail("unknown setting '%s' (see `help set`)", argv[i]);
+    if (train) { /* {"lr": "0.005", ...}: the words and values as `set` takes them */
+        nmzp_mw_key(&r.w, "settings");
+        nmzp_mw_map(&r.w);
+        for (i = 1; i < argc; i += 2)
+            if (nmz_train_setting_index(argv[i]) >= 0) nmzp_mw_kstr(&r.w, argv[i], argv[i + 1]);
+        nmzp_mw_end_map(&r.w);
     }
     if (remote_call(st, &r, &rp) != 0) {
         rc = server_error(st, &rp);
@@ -1560,7 +1559,6 @@ static int r_set(cli_state *st, int argc, char **argv) {
         return rc;
     }
     if (norm) printf("Normalization: %s (fitted at the next train)\n", nmzp_get_str(rp.v, "normalize") ? nmzp_get_str(rp.v, "normalize") : norm);
-    cfg = nmzp_get_str(rp.v, "config");
     if (gen) {
         const nmzp_val *gv = nmzp_get(rp.v, "generate");
         long long gl = 0;
@@ -1571,9 +1569,19 @@ static int r_set(cli_state *st, int argc, char **argv) {
         cli_print_gen_settings((int)gl, gt, nmzp_get_str(gv, "end"));
         cli_json_gen((int)gl, gt, nmzp_get_str(gv, "end"));
     }
-    if (n) printf("Training config: %s\n", cfg ? cfg : "?");
-    cli_json_str("config", cfg ? cfg : "");
-    st->remote.fetched = 0; /* the stored config changed: fetched again for show */
+    if (train) {
+        const nmzp_val *tv = nmzp_get(rp.v, "training");
+        int k;
+        printf("Training: %s (stored with the model on %s; `train --NAME VALUE` changes one run only)\n", changed,
+               cli_remote_where(st));
+        cli_json_begin_obj("training");
+        for (k = 0; k < nmz_train_setting_count(); k++) {
+            const char *v = nmzp_get_str(tv, nmz_train_setting_name(k));
+            if (v) cli_json_str(nmz_train_setting_name(k), v);
+        }
+        cli_json_end_obj();
+    }
+    st->remote.fetched = 0; /* the stored settings changed: fetched again for show */
     reply_free(&rp);
     return 0;
 }
@@ -1638,7 +1646,7 @@ static int show_device_remote(cli_state *st) {
         reply_free(&rp);
         return 0;
     }
-    printf("Device on %s: %s (the server's default; --device or `set --device` asks for another)\n",
+    printf("Device on %s: %s (the server's default; --device or `set device` asks for another)\n",
            cli_remote_where(st), nmzp_get_str(rp.v, "default_device"));
     for (i = 0; b && i < b->n; i++) {
         const nmzp_val *x = b->items[i];
@@ -2166,17 +2174,14 @@ int cli_remote_run(cli_state *st, int argc, char **argv, int *handled) {
         *handled = 0; /* the program's own views (show sample predicts on the server: remote_predict_one) */
         return 0;
     }
-    if (!strcmp(c, "set")) { /* set --device: the device asked of the server from now on; else the model's settings */
+    if (!strcmp(c, "set")) { /* set device: the device asked of the server from now on; else the model's settings */
         int k, device = 0, other = 0;
-        for (k = 1; k < argc; k++) {
-            if (!strncmp(argv[k], "--device", 8)) {
-                device = 1;
-                if (!strchr(argv[k], '=')) k++;
-            } else {
-                other = 1;
-            }
+        if (cli_set_pairs(argc, argv)) return 1;
+        for (k = 1; k < argc; k += 2) {
+            if (!strcmp(argv[k], "device")) device = 1;
+            else other = 1;
         }
-        if (device && other) return cli_fail("set --device on its own, then set the model's training settings%s", NULL);
+        if (device && other) return cli_fail("set device on its own, then the model's settings%s", NULL);
         if (device) {
             *handled = 0;
             return 0;

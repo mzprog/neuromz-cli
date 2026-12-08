@@ -445,7 +445,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
         cli_data_opts dn = d;
         dn.limit = 0;
         if (nmz_net_normalization(st->net, NULL, NULL, NULL, NULL) == NMZ_NORM_NONE) {
-            fail("--normalize-from: this model has no input normalization (set --normalize zscore or minmax)%s", NULL);
+            fail("--normalize-from: this model has no input normalization (set normalize zscore or minmax)%s", NULL);
             goto out;
         }
         if (cli_load_data_ex(st, norm_from, 1, &dn, &nd)) goto out;

@@ -496,9 +496,11 @@ fitted on fewer than 1,000 rows. Fit it on a representative file
 
 **One-shot commands keep nothing unless told**: `neuromz -m F train ...`
 without `-o F` trains, prints the result and exits with the file unchanged.
-Options given to `train` apply **to that run only**; `set OPTION VALUE`
-(in the shell, or `neuromz -m F set --lr 0.01 -o F`) changes the stored
-configuration. `-o FILE` saves after training; the optimizer state is saved
+Options given to `train` apply **to that run only**; `set NAME VALUE`
+(in the shell, or `neuromz -m F set lr 0.01 -o F`) changes the stored
+settings, which `show` lists: the main ones on one line (optimizer, lr,
+schedule, batch, epochs, loss), all 24 with `--full`, and `preset show NAME`
+the ones a preset's model gets. The same words work on a server's model. `-o FILE` saves after training; the optimizer state is saved
 too, so a later `train` continues where it stopped (`save --no-optimizer`
 omits it). Out of GPU memory is an error suggesting a smaller `--batch`.
 

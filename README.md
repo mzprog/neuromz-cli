@@ -158,7 +158,7 @@ usable GPU are there, otherwise on the CPU — `new` and `train` say which and w
 ```
 
 `--device cpu|cuda` chooses (`neuromz --device cpu train ...`, or when
-starting the shell); in the shell `set --device cuda` switches, `train ...
+starting the shell); in the shell `set device cuda` switches, `train ...
 --device cpu` uses another device for one run, and `show device` shows the
 GPU's memory. Without a GPU to use (no module, no NVIDIA driver, no GPU) the
 program computes on the CPU and notes only `device cpu [auto] no usable
@@ -227,7 +227,7 @@ the path could pose as it); without a token it uses such a server as
 
 ```
 $ neuromz --profile gpu show device
-Device on server 192.168.1.20:6769: cuda (the server's default; --device or `set --device` asks for another)
+Device on server 192.168.1.20:6769: cuda (the server's default; --device or `set device` asks for another)
   cpu    ready: host CPU (1 thread), CPU kernels fast (avx2+fma)
   cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6143 MiB (5132 free; jobs hold 0.0 MiB, may hold 5132)
          ...
@@ -1383,7 +1383,8 @@ is marked `[yours]`; the rest is still explained.
 | time-series blocks | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|relu][:dropout=R]` (pre-LN block, one head by default; needs `N:proj` first), e.g. `new 64x4 32:proj 32:heads=4 32:last 1`; text presets `char-gpt`, `arabic-gpt` |
 
 * `train DATA [options]` overrides the stored settings for one run;
-  `set --optimizer adam --lr 0.001 ...` changes the settings saved with the model.
+  `set optimizer adam lr 0.001 ...` changes the settings saved with the model,
+  and `show` lists them (`--full`: all 24).
   `DATA` is a CSV file, a `.nmzd` file (`pack FILE.csv`), `mnist` (training
   set for `train`, test set for `test`), `mnist:train`/`mnist:test`,
   `cifar10` (likewise), an IDX images file, or for `train` several files,

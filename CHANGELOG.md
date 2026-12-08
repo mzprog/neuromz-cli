@@ -12,6 +12,13 @@ and `--explain`.
 
 ### Changed
 
+- **Training settings are visible and editable:** `show` lists the main ones
+  (optimizer, lr, schedule, batch, epochs, loss) and `show --full` all 24;
+  `set lr 0.005 batch 16` stores them with the model (locally and on a
+  server), while `train ... --lr 0.005` changes that run only; `preset show
+  NAME` lists the settings its model gets. Every setting of `set` is a word
+  and its value: `set device cuda`, `set normalize zscore`, `set lr 0.005`
+  (the `set --lr` forms are gone). `--json`: `training`.
 - **Every layer is written `NUMBER:type:option=value`:** `64:embed`,
   `8:conv:k=3:stride=2:pad=same:relu`, `8:pool:k=2[:avg]`, `64:bn`,
   `64:dropout:rate=0.1`, `'16:res(16:relu,16)'`. The number is what the

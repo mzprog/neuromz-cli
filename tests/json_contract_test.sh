@@ -131,8 +131,8 @@ run ok -m gpt.nmz set length 5 end x
 run ok -m lstm.nmz compare lstm.nmz --text anna
 run ok pack xor.csv --out x.nmzd
 run ok -m xor.nmz save copy.nmz
-run ok -m xor.nmz set --lr 0.1
-run ok set --device cpu
+run ok -m xor.nmz set lr 0.1
+run ok set device cpu
 run ok -m xor.nmz reinit 3
 run ok -m xor.nmz clear
 run ok load xor.nmz
@@ -232,7 +232,7 @@ EOF
     run ok --profile srv -m names.nmz generate --count 2
     run ok --profile srv -m xor.nmz gradcheck 1 0 --target 1     # on the server
     run ok --profile srv -m jx step 1 1 --target 0
-    run ok --profile srv -m jx set --lr 0.1
+    run ok --profile srv -m jx set lr 0.1
     run ok --profile srv -m jx reinit 3
     run ok --profile srv -m names.nmz compare names --text anna
     run fail --profile srv chat --say Hi                         # refused before anything is sent

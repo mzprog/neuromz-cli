@@ -99,7 +99,7 @@ int cli_shell_refuses(int argc, char **argv) {
             continue; /* every command's */
         if (!strcmp(a, "--device") || !strncmp(a, "--device=", 9)) {
             if (!strcmp(argv[0], "train") || !strcmp(argv[0], "new")) continue; /* this run's device */
-            how = "in the shell use `set --device D`";
+            how = "in the shell use `set device D`";
         } else if (!strcmp(a, "-m") || !strcmp(a, "--model")) {
             how = "in the shell use `load FILE`";
         } else if (!strcmp(a, "-o") || !strcmp(a, "--output")) {

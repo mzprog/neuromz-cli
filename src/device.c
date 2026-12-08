@@ -1,5 +1,5 @@
 /* device.c — where the program's networks compute: --device auto|cpu|cuda,
- * `set --device`, `show device` and the device line of `new` and `train`.
+ * `set device`, `show device` and the device line of `new` and `train`.
  *
  * The library selects one backend for the whole process (a device is a
  * property of the process: one CUDA context). The program asks for the selected one only when a command
@@ -130,7 +130,7 @@ int cli_show_device(cli_state *st) {
     backend_line("cpu");
     backend_line("cuda");
     if (cli_explain())
-        printf("Change it with --device auto|cpu|cuda (for one command, or when starting the shell) or `set --device D`.\n"
+        printf("Change it with --device auto|cpu|cuda (for one command, or when starting the shell) or `set device D`.\n"
                "Model files are the same on every device: train on one, load on the other.\n");
     return 0;
 }

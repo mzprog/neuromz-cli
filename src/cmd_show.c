@@ -749,7 +749,6 @@ int cmd_show(cli_state *st, int argc, char **argv) {
     cli_json_int("params", (long long)nmz_net_param_count(st->net));
     cli_json_int("steps", nmz_net_step(st->net));
     if (norm != NMZ_NORM_NONE) cli_json_str("normalization", nmz_norm_name(norm));
-    printf("  loss         %s\n", nmz_loss_name(nmz_net_loss_kind(st->net)));
     printf("  parameters   %zu\n", nmz_net_param_count(st->net));
     printf("  steps        %ld backward pass(es) so far\n", nmz_net_step(st->net));
     {
@@ -760,8 +759,8 @@ int cmd_show(cli_state *st, int argc, char **argv) {
         else if (k == NMZ_OPT_SGD)
             printf("  optimizer    SGD velocity stored: training continues where it stopped\n");
     }
-    printf("  training     ");
-    cli_print_train_config(nmz_net_train_config(st->net));
+    printf("  training     "); /* the settings `train` starts from: optimizer, lr, ..., loss */
+    cli_print_train_settings(st->net, cli_full());
     n_cls = nmz_net_class_count(st->net);
     if (n_cls) {
         printf("  classes     ");
