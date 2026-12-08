@@ -27,7 +27,7 @@ if(NOT NMZ_CLI_VERSION_STRING MATCHES "^${PROJECT_VERSION}(-|$)")
   message(FATAL_ERROR "NMZ_CLI_VERSION_STRING (${NMZ_CLI_VERSION_STRING}) does not match VERSION ${PROJECT_VERSION}")
 endif()
 
-set(NMZ_LIBRARY_REF "216f03e508dc23fed410d9f71d94445c9b7ea287" CACHE STRING
+set(NMZ_LIBRARY_REF "9313156ffb39aea7a227fcbc5f7e34eb3087456b" CACHE STRING
     "Commit of the NeuroMZ library fetched from GitHub (a full SHA on its 2.1.0-dev; a branch or tag to try one)")
 set(NMZ_LIBRARY_REPO "https://github.com/mzprog/neuromz.git" CACHE STRING "Git URL of the NeuroMZ library")
 set(NMZ_LOCAL_PATH "" CACHE PATH "Use a local checkout of the library instead of fetching it (e.g. ../neuromz)")
