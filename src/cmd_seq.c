@@ -14,6 +14,7 @@
  *               over any text
  *   show params      parameters per layer and per component */
 #include "cli.h"
+#include "nmzp.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -145,70 +146,6 @@ static int text_src_load(text_src *ts, long default_chars, const nmz_net *net, l
 
 /* ---------------------------------------------------------- show gates */
 
-static void print_gate_block(const nmz_gate_layer *a, const nmz_net *net) {
-    static const char *const lnames[4] = {"i  input gate ", "f  forget gate", "", "o  output gate"};
-    static const char *const gnames[3] = {"z  update gate", "r  reset gate ", ""};
-    int H = a->units, k, j, keep = a->lstm ? 1 : 0, open = 0, closed = 0, top[5], nt = 0;
-    long total = a->steps * H;
-    char desc[160];
-    nmz_layer_describe(nmz_net_layer((nmz_net *)net, a->layer), desc, sizeof desc);
-    printf("\nlayer %d: %s\n", a->layer, desc);
-    printf("  %-16s %7s   %8s %8s %8s %8s    (share of all %ld values)\n", "gate", "mean", "< 0.1", "0.1-0.5",
-           "0.5-0.9", "> 0.9", total);
-    for (k = 0; k < (a->lstm ? 4 : 3); k++) {
-        double sum = 0;
-        if (k == 2) continue;
-        for (j = 0; j < H; j++) sum += a->unit_sum[(size_t)k * H + j];
-        printf("  %-16s %7.3f   %7.1f%% %7.1f%% %7.1f%% %7.1f%%\n", a->lstm ? lnames[k] : gnames[k], sum / (double)total,
-               100.0 * a->hist[k][0] / total, 100.0 * a->hist[k][1] / total, 100.0 * a->hist[k][2] / total,
-               100.0 * a->hist[k][3] / total);
-    }
-    /* per-unit mean of the keep gate (f, or z) */
-    {
-        long bins[10] = {0}, mx = 1;
-        double *m = malloc((size_t)H * sizeof *m);
-        if (!m) return;
-        for (j = 0; j < H; j++) {
-            int b;
-            m[j] = a->unit_sum[(size_t)keep * H + j] / (double)a->steps;
-            b = (int)(m[j] * 10);
-            if (b > 9) b = 9;
-            if (b < 0) b = 0;
-            if (++bins[b] > mx) mx = bins[b];
-            open += m[j] > 0.9;
-            closed += m[j] < 0.1;
-        }
-        printf("\n  mean %s per %s (%d %ss): how much of its state each one keeps per step\n",
-               a->lstm ? "forget gate f" : "update gate z", a->lstm ? "cell" : "unit", H, a->lstm ? "cell" : "unit");
-        for (k = 0; k < 10; k++) {
-            int n = (int)(40.0 * bins[k] / mx + 0.5), q;
-            printf("    %.1f-%.1f %4ld ", k / 10.0, (k + 1) / 10.0, bins[k]);
-            for (q = 0; q < n; q++) fputs(sym("█", "#"), stdout);
-            if (k == 0 && bins[k]) printf("  <- reset at almost every step");
-            if (k == 9 && bins[k]) printf("  <- long memory");
-            printf("\n");
-        }
-        printf("  mostly open (mean > 0.9): %d of %d; mostly closed (mean < 0.1): %d of %d\n", open, H, closed, H);
-        /* the five most open */
-        for (k = 0; k < 5 && k < H; k++) {
-            int best = -1;
-            for (j = 0; j < H; j++) {
-                int used = 0, q;
-                for (q = 0; q < nt; q++) used |= top[q] == j;
-                if (!used && (best < 0 || m[j] > m[best])) best = j;
-            }
-            top[nt++] = best;
-        }
-        printf("  longest memory (a state that is only multiplied by %s halves after ln 0.5 / ln %s steps):\n",
-               a->lstm ? "f" : "z", a->lstm ? "f" : "z");
-        for (k = 0; k < nt; k++) {
-            double f = m[top[k]], half = f > 0 && f < 1 ? log(0.5) / log(f) : INFINITY;
-            printf("    %s %4d   mean %s = %.3f   half-life ~ %s%.1f steps\n", a->lstm ? "cell" : "unit", top[k] + 1,
-                   a->lstm ? "f" : "z", f, isinf(half) ? ">" : "", isinf(half) ? 1e6 : half);
-        }
-        free(m);
-    }
-}
 
 /* a server's model is examined there: the server computes the numbers (structure here, values there) */
 static int on_server(const cli_state *st) { return st->remote.active && nmz_net_is_structure_only(st->net); }
@@ -275,9 +212,15 @@ int show_gates(cli_state *st, int argc, char **argv) {
     printf("Gate activity over %d characters%s%s (evaluation mode, state carried through the text, %.1fs)\n", n,
            source ? " of " : "", source ? source : "", cli_now() - t0);
     printf("A gate value is a fraction: 0 = closed (blocks), 1 = open (passes everything).\n");
+    {
+        nmz_explain_opts eo = cli_explain_opts();
+        if (nmz_explain_gates(&gs, st->net, &eo, cli_print_line, NULL) != NMZ_OK) {
+            cli_lib_fail("show gates");
+            goto out;
+        }
+    }
     cli_json_begin_arr("gated_layers");
     for (i = 0; i < gs.n; i++) {
-        print_gate_block(&gs.layers[i], st->net);
         cli_json_begin_obj(NULL);
         cli_json_int("layer", gs.layers[i].layer);
         cli_json_str("type", gs.layers[i].lstm ? "lstm" : "gru");
@@ -299,95 +242,55 @@ out:
 typedef struct cmp_model {
     const char *path;
     nmz_net *net;
-    seq_survival sv;
+    nmz_survival sv;
     double loss;
     char desc[96];
     char letter;
 } cmp_model;
 
-/* the trace of a last-step-only backward pass of one model */
+/* a comparison's numbers for one model: here (the library's nmz_net_survival), or computed by the server */
 static int survival_of(cmp_model *m, const int *ids, int T, int layer_n) {
-    const nmz_vocab *v = nmz_net_vocab(m->net);
-    nmz_trace_recorder *rec = NULL;
-    nmz_tensor x = NMZ_TENSOR_EMPTY, t = NMZ_TENSOR_EMPTY;
-    int xs[2], ts[3], k, V = v->size, layer = seq_recurrent_layer(m->net, layer_n), rc = 1,
-                                       ctx = nmz_net_context_length(m->net);
-    if (layer < 0 && !net_has_attention(m->net)) {
-        fprintf(stderr, "error: %s has no recurrent layer number %d\n", m->path, layer_n);
-        return 1;
-    }
-    if (ctx > 0 && T > ctx) {
-        fprintf(stderr, "error: the text has %d steps but %s sees at most %d positions (a shorter --text, or --chars %d with --data)\n", T, m->path,
-                ctx, ctx + 1);
-        return 1;
-    }
-    xs[0] = ts[0] = 1;
-    xs[1] = ts[1] = T;
-    ts[2] = V;
-    if (nmz_tensor_init(&x, 2, xs) != NMZ_OK || nmz_tensor_init(&t, 3, ts) != NMZ_OK ||
-        nmz_trace_recorder_create(&rec) != NMZ_OK)
-        goto lib;
-    for (k = 0; k < T; k++) x.data[k] = (float)ids[k];
-    t.data[(size_t)(T - 1) * V + ids[T]] = 1.0f; /* the loss of the LAST prediction only */
-    nmz_net_reset_state(m->net);
-    nmz_net_set_trace(m->net, nmz_trace_recorder_fn, rec);
-    if (nmz_net_forward_mode(m->net, &x, 0, NULL) != NMZ_OK || nmz_net_backward(m->net, &t, &m->loss) != NMZ_OK) {
-        nmz_net_set_trace(m->net, NULL, NULL);
-        goto lib;
-    }
-    nmz_net_set_trace(m->net, NULL, NULL);
-    m->loss *= T; /* the mean over T rows, of which only the last has a target */
-    if (nmz_trace_recorder_status(rec) != NMZ_OK || seq_survival_collect(rec, layer, T, &m->sv)) {
-        cli_fail("out of memory while recording the trace%s", NULL);
-        goto out;
-    }
-    rc = 0;
-    goto out;
-lib:
-    cli_lib_fail(m->path);
-out:
-    nmz_trace_recorder_free(rec);
-    nmz_tensor_free(&x);
-    nmz_tensor_free(&t);
-    return rc;
+    if (nmz_net_survival(m->net, ids, T, layer_n, &m->sv, &m->loss) == NMZ_OK) return 0;
+    return cli_lib_fail(m->path);
 }
 
-/* the same from a server: the model's last-position-only pass over the text (models.trace, last_only) */
-static int survival_remote(cli_state *st, cmp_model *m, const char *text, size_t len, int T, int layer_n) {
-    nmz_trace_recorder *rec = NULL;
-    char *t = malloc(len + 1);
-    int layer = seq_recurrent_layer(m->net, layer_n), rc = 1, ctx = nmz_net_context_length(m->net);
-    size_t k;
-    if (!t) return cli_fail("out of memory%s", NULL);
-    memcpy(t, text, len);
-    t[len] = '\0';
-    if (layer < 0 && !net_has_attention(m->net)) {
-        fprintf(stderr, "error: %s has no recurrent layer number %d\n", m->path, layer_n);
-        goto out;
+static int doubles_of(const nmzp_val *a, int T, double **out) {
+    int i;
+    *out = NULL;
+    if (!a || nmzp_is_nil(a)) return 0;
+    if (a->type != NMZP_ARRAY || (int)a->n != T || !(*out = calloc((size_t)T, sizeof **out))) return 1;
+    for (i = 0; i < T; i++) nmzp_num(a->items[i], &(*out)[i]);
+    return 0;
+}
+
+static int survival_remote(cli_state *st, cmp_model *m, const int *ids, int T, int layer_n) {
+    nmzp_val *v = NULL;
+    const nmzp_val *nk;
+    long long x = 0;
+    int i, bad;
+    if (cli_remote_survival(st, m->path, ids, T + 1, layer_n, &v)) return 1;
+    nmzp_get_int(v, "steps", &x);
+    m->sv.T = (int)x;
+    nmzp_get_int(v, "layer", &x);
+    m->sv.layer = (int)x;
+    nmzp_get_int(v, "units", &x);
+    m->sv.units = (int)x;
+    nmzp_get_num(v, "loss", &m->loss);
+    snprintf(m->sv.kind, sizeof m->sv.kind, "%s", nmzp_get_str(v, "kind") ? nmzp_get_str(v, "kind") : "");
+    bad = m->sv.T != T || doubles_of(nmzp_get(v, "h"), T, &m->sv.h) || doubles_of(nmzp_get(v, "c"), T, &m->sv.c) ||
+          doubles_of(nmzp_get(v, "gate_prod"), T, &m->sv.gate_prod) || doubles_of(nmzp_get(v, "x"), T, &m->sv.x) ||
+          !m->sv.h;
+    nk = nmzp_get(v, "n_keep");
+    if (!bad && nk && nk->type == NMZP_ARRAY && (int)nk->n == T && (m->sv.n_keep = calloc((size_t)T, sizeof(int)))) {
+        for (i = 0; i < T; i++) {
+            long long q = 0;
+            nmzp_int(nk->items[i], &q);
+            m->sv.n_keep[i] = (int)q;
+        }
     }
-    if (ctx > 0 && T > ctx) {
-        fprintf(stderr, "error: the text has %d steps but %s sees at most %d positions\n", T, m->path, ctx);
-        goto out;
-    }
-    if (nmz_trace_recorder_create(&rec) != NMZ_OK) {
-        cli_fail("out of memory%s", NULL);
-        goto out;
-    }
-    if (cli_remote_trace_last(st, m->path, t, rec)) goto out;
-    for (k = 0; k < nmz_trace_recorder_count(rec); k++)
-        if (nmz_trace_recorder_get(rec, k)->phase == NMZ_TRACE_LOSS &&
-            nmz_trace_scalar_get(nmz_trace_recorder_get(rec, k), "L", &m->loss))
-            break;
-    m->loss *= T; /* the mean over T rows, of which only the last has a target */
-    if (seq_survival_collect(rec, layer, T, &m->sv)) {
-        cli_fail("out of memory while reading the trace%s", NULL);
-        goto out;
-    }
-    rc = 0;
-out:
-    nmz_trace_recorder_free(rec);
-    free(t);
-    return rc;
+    nmzp_val_free(v);
+    if (bad) return cli_fail("the server's numbers for %s cannot be read", m->path);
+    return 0;
 }
 
 /* print s left-aligned in w display columns (UTF-8 aware) */
@@ -511,7 +414,7 @@ int cmd_compare(cli_state *st, int argc, char **argv) {
             goto out;
         }
         T = n - 1;
-        k = remote ? survival_remote(st, &ms[i], ts.s, ts.len, T, (int)layer_n) : survival_of(&ms[i], ids, T, (int)layer_n);
+        k = remote ? survival_remote(st, &ms[i], ids, T, (int)layer_n) : survival_of(&ms[i], ids, T, (int)layer_n);
         if (i) free(ids);
         if (k) goto out;
         li = ms[i].sv.layer;
@@ -625,7 +528,7 @@ int cmd_compare(cli_state *st, int argc, char **argv) {
                "< 1% after");
         printf("  %-10s %12s %13d %13s %13s %13s\n", "", "(all)", k0, "k=10", "k=end", "");
         for (k = 0; k < ns; k++) {
-            double left, per = seq_survival_rate(se[k].v, T, &left), far, a = rel(&se[k], T - 1 - k0, T);
+            double left, per = nmz_survival_rate(se[k].v, T, &left), far, a = rel(&se[k], T - 1 - k0, T);
             int u = steps_until(&se[k], T, 0.01);
             char b1[24], b2[24], b3[24], b4[24], b5[24];
             if (se[k].is_prod) {
@@ -668,7 +571,7 @@ int cmd_compare(cli_state *st, int argc, char **argv) {
     rc = 0;
 out:
     for (i = 0; i < 6; i++) {
-        seq_survival_free(&ms[i].sv);
+        nmz_survival_free(&ms[i].sv);
         nmz_net_free(ms[i].net);
     }
     free(ids0);
@@ -683,7 +586,7 @@ int show_attention(cli_state *st, int argc, char **argv) {
     nmz_attn_stats as;
     nmz_tensor w = NMZ_TENSOR_EMPTY;
     const nmz_vocab *v;
-    int i, n = 0, *ids = NULL, *first = NULL, rc = 1, full = cli_full(), layer, remote, W;
+    int i, n = 0, *ids = NULL, *first = NULL, rc = 1, layer, remote, W;
     long layer_n = 1, head_n = 1;
     char dataset[80] = "", *t = NULL;
     const char *source;
@@ -750,19 +653,13 @@ int show_attention(cli_state *st, int argc, char **argv) {
     cli_json_int("window", W);
     cli_json_int("layer", layer_n);
     cli_json_int("head", head_n);
-    printf("\nHEATMAP   layer %ld, head %ld, the first window\n", layer_n, head_n);
     {
-        int shape[4] = {1, 1, as.T, as.T}, T = as.T;
-        if (!as.weights || nmz_tensor_init(&w, 4, shape) != NMZ_OK) {
-            cli_fail("out of memory%s", NULL);
+        nmz_explain_opts eo = cli_explain_opts();
+        if (nmz_explain_attention(&as, first, (int)layer_n, (int)head_n, st->net, &eo, cli_print_line, NULL) != NMZ_OK) {
+            cli_lib_fail("show attention");
             goto out;
         }
-        memcpy(w.data, as.weights, (size_t)T * (size_t)T * sizeof *w.data);
-        attn_heatmap(&w, 0, 0, first, v, 0, !full && T > 64 ? 64 : T);
-        if (!full && T > 64) printf("  (the first 64 of %d positions; --full shows all)\n", T);
     }
-    printf("\nWHAT EACH HEAD ATTENDS TO   measured over the whole text\n");
-    attn_stats_print(&as, st->net);
     rc = 0;
 out:
     nmz_attn_stats_free(&as);

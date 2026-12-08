@@ -225,6 +225,7 @@ int cli_open_to_others(const char *path, unsigned *mode);    /* group/other perm
 int cli_file_exists(const char *path);               /* a regular file */
 int cli_replace_file(const char *tmp, const char *path); /* tmp becomes path, in one step; 0 = ok */
 int cli_remove_file(const char *path);               /* 0 = removed */
+long long cli_file_size(const char *path);           /* -1 when it is not a file */
 int cli_fseek64(FILE *f, long long offset);         /* from the start, past 2 GiB too; 0 = ok */
 /* a file's size and modification time (ns), for the client's hash cache; 0 = ok */
 int cli_file_stamp(const char *path, long long *size, long long *mtime);
@@ -299,7 +300,14 @@ int cli_remote_setup(cli_state *st, const char *profile, const char *host, const
 int cli_remote_run(cli_state *st, int argc, char **argv, int *handled);
 /* compare in remote mode: a model's structure, and its last-position-only pass over text as trace events */
 int cli_remote_structure(cli_state *st, const char *name, nmz_net **out);
-int cli_remote_trace_last(cli_state *st, const char *name, const char *text, nmz_trace_recorder *rec);
+/* a comparison's numbers for one model of the server ("ids": the text, n ids; layer_n from 1): its answer */
+struct nmzp_val;
+int cli_remote_survival(cli_state *st, const char *name, const int *ids, int n, int layer_n, struct nmzp_val **out);
+/* trace and step of a server's model: the program's sample and view choices go there; the pass and its view are
+ * made there and the view's lines are printed here (seq NULL: a model of one sample) */
+int cli_remote_view(cli_state *st, int apply, const nmz_tensor *x, const nmz_tensor *t, int argc, char **argv,
+                    const nmz_explain_opts *eo, const nmz_explain_seq *seq, double *loss, long *step, char **lines,
+                    size_t *n_lines);
 /* show gates, show attention of a server's model: the statistics computed by the server (text NULL: of the
  * model's training data there, chars from character `from`, 0 = its default); dataset gets the training
  * data's name */
@@ -367,85 +375,15 @@ int cli_run(cli_state *st, int argc, char **argv);
 void cli_state_free(cli_state *st);
 void cli_print_help(const char *topic);
 
-/* print.c */
-typedef struct print_opts {
-    int max_rows;  /* table rows before eliding (0 = unlimited) */
-    int max_terms; /* Σ terms written out before eliding        */
-    int full;      /* --full: no eliding at all                 */
-    int at_set;    /* --at C,Y,X given (stored 0-based)         */
-    int at_c, at_y, at_x;
-} print_opts;
-
+/* print.c: the symbols, the rule, and the library's views (nmz_explain_*) to standard output */
+typedef nmz_explain_opts print_opts; /* the views' choices (rows, terms, --full, --at C,Y,X) */
 void print_set_ascii(int ascii);
 int print_is_ascii(void);
 /* Pick the UTF-8 or the ASCII spelling of a symbol. */
 const char *sym(const char *utf8, const char *ascii);
-/* Format a number for tables (fixed width ~10). */
-const char *fmt_num(char *buf, size_t n, double v);
-/* Print a recorded forward/backward(/update) pass with formulas.
- * `applied`: whether the update was really applied (step) or a preview. */
-void print_trace_all(const nmz_trace_recorder *rec, const print_opts *o, int applied);
-void print_matrix(const char *title, const nmz_tensor *t, int max_rows);
-void print_matrix_cols(const char *title, const nmz_tensor *t, int max_rows, int max_cols);
-
-/* print_conv.c */
-char heat_char(double v, double lo, double hi);
-/* h × w values (row stride stride_row) as an ASCII heatmap scaled to their own
- * min..max; each value printed `cell` characters wide. */
-void print_heatmap(const float *v, int h, int w, int stride_row, const char *indent, int cell);
-void fmt_index(char *buf, size_t n, const nmz_tensor *t, size_t e);
-int is_map(const nmz_tensor *t);
-void pr_focus_reset(void);
-void pr_normalize(const nmz_trace_event *ev, const print_opts *o);
-void pr_conv_forward(const nmz_trace_event *ev, const print_opts *o);
-void pr_conv_backward(const nmz_trace_event *ev, const print_opts *o);
-void pr_pool_forward(const nmz_trace_event *ev, const print_opts *o);
-void pr_pool_backward(const nmz_trace_event *ev, const print_opts *o);
-void pr_flatten(const nmz_trace_event *ev, int backward);
-void pr_dropout(const nmz_trace_event *ev, int backward);
-void pr_act_map_forward(const nmz_trace_event *ev, const print_opts *o);
-void pr_act_map_backward(const nmz_trace_event *ev, const print_opts *o);
-void pr_adam_header(const nmz_trace_event *ev);
-void pr_adam_update(const nmz_trace_event *ev, const print_opts *o);
-void print_sgd_update(const nmz_trace_event *ev, const print_opts *o);
-
-/* print_seq.c: the unrolled view of a character model (rnn, lstm, gru). */
-/* How much of the LAST step's loss gradient reaches every step t, for one
- * recurrent layer (from a backward pass with only the last step's loss). */
-typedef struct seq_survival {
-    int T, layer;    /* steps; net layer index of the recurrent layer   */
-    char kind[8];    /* "rnn", "lstm", "gru"                            */
-    double *h;       /* |dL/dh_t|                                        */
-    double *c;       /* lstm: |dL/dc_t|, else NULL                       */
-    double *gate_prod; /* lstm: mean over cells of Π_{s>t} f_s; gru: of z */
-    double *x;       /* |dL/de_t| at the embedding output (the input)    */
-    int *n_keep;     /* lstm/gru: units whose Π f (Π z) from t on is >= 0.5 */
-    int units;       /* H */
-} seq_survival;
-int seq_is_recurrent_type(const char *type);
-/* layer: net layer index, < 0 = the first recurrent layer. 0 = ok. */
-int seq_survival_collect(const nmz_trace_recorder *rec, int layer, int T, seq_survival *sv);
-void seq_survival_free(seq_survival *sv);
-/* geometric-mean factor per step of v[T-1] -> v[0]; *left = v[0]/v[T-1] */
-double seq_survival_rate(const double *v, int T, double *left);
-/* unit < 0 = automatic; layer = net layer index (< 0: the first recurrent
- * layer); sv (may be NULL) = the vanishing-gradient view */
-void print_seq_trace(const nmz_trace_recorder *rec, const nmz_vocab *v, const print_opts *o, int applied, int unit,
-                     int layer, const seq_survival *sv);
-/* print.c: summary line + the rows of an update table (malloc'd indices) */
-size_t *update_rows(const nmz_tensor *w, const nmz_tensor *delta, const print_opts *o, size_t *n_rows);
-void print_update_section(const nmz_trace_recorder *rec, const print_opts *o, int applied);
-/* print_attn.c: the Transformer's attention, step by step */
-/* what every head attends to (the library's nmz_net_attention_stats, here or a server's) */
-void attn_stats_print(const nmz_attn_stats *ap, const nmz_net *net);
-void attn_heatmap(const nmz_tensor *w, int b, int h, const int *ids, const nmz_vocab *v, int from, int to);
-void attn_put_char(const nmz_vocab *v, int id); /* one display column, RTL-safe */
-void attn_line_start(void);
-/* pos, head: 0-based or -1 (last position / the most decisive head);
- * attn_n: 1-based attention layer; grad_e (may be NULL): |dL/dx_t| of a
- * last-position-only backward pass */
-void print_attn_trace(const nmz_trace_recorder *rec, const nmz_vocab *v, const print_opts *o, int pos, int attn_n,
-                      int head, const double *grad_e, const nmz_net *net);
+void print_rule(void);
+void cli_print_line(const char *line, void *user); /* a view's line to standard output */
+nmz_explain_opts cli_explain_opts(void);          /* --ascii, --explain, --full */
 /* cmd_seq.c: commands for sequence models */
 int cmd_compare(cli_state *st, int argc, char **argv);
 /* cmd_chat.c: a conversation with a text model, here or on a server */

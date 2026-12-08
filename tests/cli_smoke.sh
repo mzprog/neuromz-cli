@@ -1099,6 +1099,16 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "checkpoint: bce@checkpoint (epoch 4)" "$B" --profile srv jobs show "$JC"
     check 0 '"history": \[{"epoch": 1' "$B" --json --profile srv jobs show "$JC"
     check 0 '"val_auc": \[' "$B" --json --profile srv jobs show "$JC"
+    # save streams the model into FILE.part and names it FILE when whole; a part left by a broken download is
+    # resumed, and one of other content is found by the hash and downloaded again from the start
+    check 0 "^Saved model sm-xor to " "$B" --profile srv -m sm-xor save "$T/sx1.nmz"
+    check 1 "" test -e "$T/sx1.nmz.part"
+    head -c 40 "$T/sx1.nmz" >"$T/sx2.nmz.part"
+    check 0 "resuming the download of sm-xor at 0.0 MiB" "$B" --profile srv -m sm-xor save "$T/sx2.nmz"
+    check 0 "" cmp "$T/sx1.nmz" "$T/sx2.nmz"
+    head -c 40 /dev/zero >"$T/sx3.nmz.part"
+    check 0 "held part of another version of the model: downloading it from the start" "$B" --profile srv -m sm-xor save "$T/sx3.nmz"
+    check 0 "" cmp "$T/sx1.nmz" "$T/sx3.nmz"
     # storage against the quota, a user's quota, the same file under another name not uploaded again
     check 0 "^Storage of admin on server .*: .* (no quota: the disk is the limit), .* free on the server's disk" "$B" --profile srv show storage
     check 0 "^  models  .*(every version" "$B" --profile srv show storage
@@ -1374,6 +1384,18 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     "$B" --profile srv compare sm-names --text AnnaMaria 2>/dev/null | grep -v "^=> " >"$T/rcmp"
     "$B" --profile local compare "$T/smn.nmz" --text AnnaMaria 2>/dev/null | sed 's/smn.nmz /sm-names/' >"$T/lcmp"
     check 0 "" cmp "$T/rcmp" "$T/lcmp"
+    # trace and step --verbose are made on the server with the library's views: the lines the program prints for the
+    # saved model (only they come back)
+    "$B" --profile srv -m sm-names trace --text Anna 2>/dev/null | grep -v "^=> " >"$T/rtr"
+    "$B" --profile local -m "$T/smn.nmz" trace --text Anna 2>/dev/null >"$T/ltr"
+    check 0 "" cmp "$T/rtr" "$T/ltr"
+    "$B" --profile srv -m sm-xor save "$T/smx.nmz" >/dev/null 2>&1
+    "$B" --profile srv -m sm-xor trace 1 1 --target 0 --explain 2>/dev/null | grep -v "^=> " >"$T/rtr"
+    "$B" --profile local -m "$T/smx.nmz" trace 1 1 --target 0 --explain 2>/dev/null >"$T/ltr"
+    check 0 "" cmp "$T/rtr" "$T/ltr"
+    "$B" --profile srv -m sm-xor step 1 1 --target 0 --full 2>/dev/null | grep -v "^=> " >"$T/rtr"
+    "$B" --profile local -m "$T/smx.nmz" step 1 1 --target 0 --full 2>/dev/null | grep -v "^Saved to" >"$T/ltr"
+    check 0 "" cmp "$T/rtr" "$T/ltr"
     # a step, a set or a reinit waits for a training job of the model
     RJ=$("$B" --profile srv -m sm-names train examples/names_en.txt --epochs 2000 --patience 100000 --detach 2>/dev/null | awk '/^Job / {print $2; exit}')
     check 1 "has a training job queued or running ($RJ)" "$B" --profile srv -m sm-names step --text "Anna"

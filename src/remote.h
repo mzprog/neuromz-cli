@@ -29,6 +29,8 @@ int remote_call(cli_state *st, req *r, reply *rp);
 int upload(cli_state *st, req *r, const void *data, size_t n, reply *rp);
 void remote_json_val(const char *k, const nmzp_val *v); /* --json: a server's value as it is */
 int remote_download(cli_state *st, req *r, nmzp_buf *out, reply *rp);
+/* the same, each piece to write(user, p, n) as it arrives (nothing held in memory) */
+int remote_download_to(cli_state *st, req *r, nmzp_write_fn write, void *user, reply *rp);
 int remote_predict_one(cli_state *st, const float *x, int n_in, float *y, int n_out); /* show sample */
 void reply_free(reply *rp);
 /* the error, with the server, user and project it came from; returns 1 */

@@ -545,16 +545,52 @@ static void step_summary(nmz_net *net, const float *before, double L, double L_a
     cli_json_num("update_max", mx);
 }
 
+/* a server's model: its structure is here, the pass and its view are made there */
+static int on_server(const cli_state *st) { return st->remote.active && nmz_net_is_structure_only(st->net); }
+
+/* the view's choices: the command's rows and terms, --ascii, --explain, --full */
+static nmz_explain_opts view_opts(const print_opts *po) {
+    nmz_explain_opts o = *po;
+    o.ascii = print_is_ascii();
+    o.legend = cli_explain();
+    return o;
+}
+
+static void seq_header(cli_state *st, int apply, int T) {
+    if (net_has_attention(st->net))
+        printf("%s of one sequence (%d positions) through a Transformer: attention step by step\n", apply ? "STEP" : "TRACE",
+               T);
+    else
+        printf("%s of one sequence (%d steps): every value of the forward and backward pass, unrolled through time\n",
+               apply ? "STEP" : "TRACE", T);
+}
+
+static void sample_header(int apply, const sample_args *a) {
+    printf("%s for one sample: every value of the forward and backward pass\n", apply ? "STEP" : "TRACE");
+    if (a->sample) printf("(sample %ld of %s)\n", a->sample, a->data);
+}
+
+/* after a printed view: the step's or the trace's last line */
+static void view_end(int apply, int seq, long step, double L) {
+    printf("\n");
+    print_rule();
+    if (apply) printf("Weights updated (step %ld). Loss before: %.6g\n", step, L);
+    else if (seq) printf("Loss %.6g (perplexity %.3f). Nothing changed; `step` applies the update.\n", L, exp(L));
+    else printf("Loss %.6g. Nothing changed; `step` applies the update.\n", L);
+}
+
 static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
     seq_args a;
-    nmz_trace_recorder *rec = NULL;
+    nmz_trace_pass p;
     nmz_tensor x = NMZ_TENSOR_EMPTY, t = NMZ_TENSOR_EMPTY;
     const nmz_vocab *v = nmz_net_vocab(st->net);
-    seq_survival sv;
-    double L = 0, L_after = 0, *grad_e = NULL, t0 = cli_now();
+    nmz_explain_opts eo;
+    nmz_explain_seq seq;
+    double L = 0, L_after = 0, t0 = cli_now();
     float *before = NULL;
-    int rc = 1, V = nmz_net_output_size(st->net), print;
-    memset(&sv, 0, sizeof sv);
+    long step = 0;
+    int rc = 1, V = nmz_net_output_size(st->net), print, remote = on_server(st);
+    memset(&p, 0, sizeof p);
     if (parse_seq_args(st, argc, argv, &a)) goto out;
     if (!v || v->size != V) {
         fail("this sequence model has no matching vocabulary%s", NULL);
@@ -562,58 +598,39 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
     }
     /* the whole trace on the screen: trace without --out, step with --verbose */
     print = apply ? cli_verbose() || cli_full() : !a.out || cli_verbose();
-    if (nmz_trace_recorder_create(&rec) != NMZ_OK) goto lib;
-    if (print) { /* 1. the loss of the last step alone, followed back through time: a view, not a step */
-    if (seq_tensors(&a, V, 1, &x, &t)) goto lib;
-    nmz_net_set_trace(st->net, nmz_trace_recorder_fn, rec);
-    if (nmz_net_forward_mode(st->net, &x, 0, NULL) != NMZ_OK || nmz_net_backward_view(st->net, &t, NULL) != NMZ_OK) goto lib;
-    if (seq_survival_collect(rec, a.layer, a.T, &sv)) seq_survival_free(&sv); /* (no recurrent layer: no view) */
-    if (net_has_attention(st->net)) { /* |dL/dx_t| at the embedding output */
-        size_t i;
-        free(grad_e);
-        grad_e = calloc((size_t)a.T, sizeof *grad_e);
-        for (i = 0; grad_e && i < nmz_trace_recorder_count(rec); i++) {
-            const nmz_trace_event *ev = nmz_trace_recorder_get(rec, i);
-            const nmz_tensor *de = nmz_trace_find(ev, "dL/de");
-            int k, d;
-            if (ev->phase != NMZ_TRACE_BACKWARD || strcmp(ev->layer_type, "embedding") || !de || de->rank != 3) continue;
-            for (k = 0; k < a.T; k++) {
-                double sq = 0;
-                for (d = 0; d < de->shape[2]; d++) sq += (double)de->data[(size_t)k * de->shape[2] + d] * de->data[(size_t)k * de->shape[2] + d];
-                grad_e[k] = sqrt(sq);
-            }
-        }
-    }
-    nmz_trace_recorder_clear(rec);
-    }
-    /* 2. the real pass: every step's loss (recorded for the screen or --out) */
     if (seq_tensors(&a, V, 0, &x, &t)) goto lib;
-    if (apply && !print && !(before = params_copy(st->net))) goto lib;
-    if (print || a.out) nmz_net_set_trace(st->net, nmz_trace_recorder_fn, rec);
-    if (nmz_net_forward_mode(st->net, &x, apply, NULL) != NMZ_OK || nmz_net_backward(st->net, &t, &L) != NMZ_OK) goto lib;
-    if (a.o.clip_norm > 0 && nmz_net_clip_gradients(st->net, a.o.clip_norm, NULL, NULL) != NMZ_OK) goto lib;
-    if (apply ? nmz_net_optimizer_step(st->net, &a.o, a.o.learning_rate) != NMZ_OK
-              : nmz_net_optimizer_preview(st->net, &a.o, a.o.learning_rate) != NMZ_OK)
-        goto lib;
-    nmz_net_set_trace(st->net, NULL, NULL);
-    if (nmz_trace_recorder_status(rec) != NMZ_OK) {
-        fail("out of memory while recording the trace%s", NULL);
+    eo = view_opts(&a.po);
+    memset(&seq, 0, sizeof seq);
+    seq.unit = a.unit;
+    seq.layer = a.layer;
+    seq.pos = a.pos;
+    seq.head = a.head;
+    seq.attn_n = a.attn_n;
+    if (remote) { /* (remote mode hands over only a printed view: --out and a step's two lines are its own) */
+        char *lines = NULL;
+        size_t n = 0;
+        if (cli_remote_view(st, apply, &x, &t, argc, argv, &eo, &seq, &L, &step, &lines, &n)) goto out;
+        seq_header(st, apply, a.T);
+        fwrite(lines ? lines : "", 1, n, stdout);
+        free(lines);
+        view_end(apply, 1, step, L);
+        cli_json_num("loss", L);
+        cli_json_bool("applied", apply);
+        rc = 0;
         goto out;
     }
-    if (print) { /* --out: the file, and one line here */
-        if (net_has_attention(st->net)) {
-            printf("%s of one sequence (%d positions) through a Transformer: attention step by step\n",
-                   apply ? "STEP" : "TRACE", a.T);
-            print_attn_trace(rec, v, &a.po, a.pos, a.attn_n, a.head, grad_e, st->net);
-            print_update_section(rec, &a.po, apply);
-        } else {
-            printf("%s of one sequence (%d steps): every value of the forward and backward pass, unrolled through time\n",
-                   apply ? "STEP" : "TRACE", a.T);
-            print_seq_trace(rec, v, &a.po, apply, a.unit, a.layer, &sv);
-        }
-        printf("\n");
-        print_rule();
-    }
+    if (apply && !print && !(before = params_copy(st->net))) goto lib;
+    /* the pass (a trace previews the update, a step applies it), and when printed first the last step's loss
+     * alone, followed back through time: the library's, as a server makes it */
+    if (nmz_net_trace_pass(st->net, &x, &t, &a.o, apply, (print || a.out ? NMZ_PASS_RECORD : 0u) |
+                                                             (print ? NMZ_PASS_VIEWS : 0u),
+                           a.layer, &p) != NMZ_OK)
+        goto lib;
+    L = p.loss;
+    seq.sv = p.sv.T ? &p.sv : NULL;
+    seq.grad_e = p.grad_e;
+    if (print) seq_header(st, apply, a.T);
+    if (print && nmz_explain_trace(p.rec, st->net, &eo, apply, &seq, cli_print_line, NULL) != NMZ_OK) goto lib;
     if (apply) st->dirty = 1;
     if (a.out) {
         float *xf = malloc(sizeof(float) * (size_t)a.T), *tf = malloc(sizeof(float) * (size_t)a.T);
@@ -622,33 +639,37 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
             xf[k] = (float)a.ids[k];
             tf[k] = (float)a.tgt[k];
         }
-        w = xf && tf ? cli_write_trace(a.out, rec, st->path, xf, a.T, a.text, tf, a.T) : fail("out of memory%s", NULL);
+        if (print) {
+            printf("\n");
+            print_rule();
+        }
+        w = xf && tf ? cli_write_trace(a.out, p.rec, st->path, xf, a.T, a.text, tf, a.T) : fail("out of memory%s", NULL);
         free(xf);
         free(tf);
         if (w) goto out;
         if (!cli_verbose()) cli_wrote_file(apply ? "step" : "trace", a.out);
+        if (print) {
+            if (apply) printf("Weights updated (step %ld). Loss before: %.6g\n", nmz_net_step(st->net), L);
+            else printf("Loss %.6g (perplexity %.3f). Nothing changed; `step` applies the update.\n", L, exp(L));
+        }
+    } else if (print) {
+        view_end(apply, 1, nmz_net_step(st->net), L);
     }
     if (apply && !print) { /* the step in two lines */
         if (nmz_net_forward_mode(st->net, &x, 0, NULL) != NMZ_OK || nmz_net_compute_loss(st->net, &t, &L_after) != NMZ_OK)
             goto lib;
         step_summary(st->net, before, L, L_after, cli_now() - t0);
-    } else if (print) {
-        if (apply) printf("Weights updated (step %ld). Loss before: %.6g\n", nmz_net_step(st->net), L);
-        else printf("Loss %.6g (perplexity %.3f). Nothing changed; `step` applies the update.\n", L, exp(L));
     }
     cli_json_num("loss", L);
     cli_json_bool("applied", apply);
     rc = 0;
     goto out;
 lib:
-    nmz_net_set_trace(st->net, NULL, NULL);
     lib_fail(apply ? "step" : "trace");
 out:
-    nmz_trace_recorder_free(rec);
+    nmz_trace_pass_free(&p);
     nmz_tensor_free(&x);
     nmz_tensor_free(&t);
-    seq_survival_free(&sv);
-    free(grad_e);
     free(before);
     free(a.ids);
     free(a.tgt);
@@ -657,63 +678,71 @@ out:
 
 static int run_trace(cli_state *st, int argc, char **argv, int apply) {
     sample_args a;
-    nmz_trace_recorder *rec = NULL;
+    nmz_trace_pass p;
     nmz_tensor x = NMZ_TENSOR_EMPTY, t = NMZ_TENSOR_EMPTY;
+    nmz_explain_opts eo;
     int rc = 1, print;
-    double L, L_after = 0, t0 = cli_now();
+    double L = 0, L_after = 0, t0 = cli_now();
     float *before = NULL;
+    long step = 0;
+    memset(&p, 0, sizeof p);
     if (!need_net(st)) return 1;
     if (nmz_net_layer_count(st->net) == 0) return fail("the network has no layers%s", NULL);
     if (nmz_net_is_sequence(st->net)) return run_trace_seq(st, argc, argv, apply);
     if (parse_sample(st, argc, argv, &a, 1, 1)) goto out;
     print = apply ? cli_verbose() || cli_full() : !a.out || cli_verbose(); /* step: two lines unless --verbose */
     if (sample_tensors(st, &a, &x, &t)) goto lib;
-    if (nmz_trace_recorder_create(&rec) != NMZ_OK) goto lib;
-    if (apply && !print && !(before = params_copy(st->net))) goto lib;
-    if (print || a.out) nmz_net_set_trace(st->net, nmz_trace_recorder_fn, rec);
-    /* trace = evaluation-mode pass + preview (changes nothing); step = a real training step */
-    if (nmz_net_forward_mode(st->net, &x, apply, NULL) != NMZ_OK || nmz_net_backward(st->net, &t, &L) != NMZ_OK)
-        goto lib;
-    if (a.o.clip_norm > 0 && nmz_net_clip_gradients(st->net, a.o.clip_norm, NULL, NULL) != NMZ_OK) goto lib;
-    if (apply ? nmz_net_optimizer_step(st->net, &a.o, a.o.learning_rate) != NMZ_OK
-              : nmz_net_optimizer_preview(st->net, &a.o, a.o.learning_rate) != NMZ_OK)
-        goto lib;
-    nmz_net_set_trace(st->net, NULL, NULL);
-    if (nmz_trace_recorder_status(rec) != NMZ_OK) {
-        fail("out of memory while recording the trace%s", NULL);
+    eo = view_opts(&a.po);
+    if (on_server(st)) { /* (remote mode hands over only a printed view) */
+        char *lines = NULL;
+        size_t n = 0;
+        if (cli_remote_view(st, apply, &x, &t, argc, argv, &eo, NULL, &L, &step, &lines, &n)) goto out;
+        sample_header(apply, &a);
+        fwrite(lines ? lines : "", 1, n, stdout);
+        free(lines);
+        view_end(apply, 0, step, L);
+        cli_json_num("loss", L);
+        cli_json_bool("applied", apply);
+        rc = 0;
         goto out;
     }
-    if (print) { /* --out: the file, and one line here */
-        printf("%s for one sample: every value of the forward and backward pass\n", apply ? "STEP" : "TRACE");
-        if (a.sample) printf("(sample %ld of %s)\n", a.sample, a.data);
-        print_trace_all(rec, &a.po, apply);
-        printf("\n");
-        print_rule();
-    }
+    if (apply && !print && !(before = params_copy(st->net))) goto lib;
+    /* trace = evaluation-mode pass + preview (changes nothing); step = a real training step */
+    if (nmz_net_trace_pass(st->net, &x, &t, &a.o, apply, print || a.out ? NMZ_PASS_RECORD : 0u, -1, &p) != NMZ_OK)
+        goto lib;
+    L = p.loss;
+    if (print) sample_header(apply, &a);
+    if (print && nmz_explain_trace(p.rec, st->net, &eo, apply, NULL, cli_print_line, NULL) != NMZ_OK) goto lib;
     if (apply) st->dirty = 1;
     if (a.out) {
-        if (cli_write_trace(a.out, rec, st->path, a.x, nmz_net_input_size(st->net), NULL, a.t,
+        if (print) {
+            printf("\n");
+            print_rule();
+        }
+        if (cli_write_trace(a.out, p.rec, st->path, a.x, nmz_net_input_size(st->net), NULL, a.t,
                             nmz_net_target_size(st->net)))
             goto out;
         if (!cli_verbose()) cli_wrote_file(apply ? "step" : "trace", a.out);
+        if (print) {
+            if (apply) printf("Weights updated (step %ld). Loss before: %.6g\n", nmz_net_step(st->net), L);
+            else printf("Loss %.6g. Nothing changed; `step` applies the update.\n", L);
+        }
+    } else if (print) {
+        view_end(apply, 0, nmz_net_step(st->net), L);
     }
     if (apply && !print) { /* the step in two lines */
         if (nmz_net_forward_mode(st->net, &x, 0, NULL) != NMZ_OK || nmz_net_compute_loss(st->net, &t, &L_after) != NMZ_OK)
             goto lib;
         step_summary(st->net, before, L, L_after, cli_now() - t0);
-    } else if (print) {
-        if (apply) printf("Weights updated (step %ld). Loss before: %.6g\n", nmz_net_step(st->net), L);
-        else printf("Loss %.6g. Nothing changed; `step` applies the update.\n", L);
     }
     cli_json_num("loss", L);
     cli_json_bool("applied", apply);
     rc = 0;
     goto out;
 lib:
-    nmz_net_set_trace(st->net, NULL, NULL);
     lib_fail(apply ? "step" : "trace");
 out:
-    nmz_trace_recorder_free(rec);
+    nmz_trace_pass_free(&p);
     nmz_tensor_free(&x);
     nmz_tensor_free(&t);
     sample_free(&a);

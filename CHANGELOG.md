@@ -12,6 +12,26 @@ and `--explain`.
 
 ### Changed
 
+- **`trace`, `step --verbose` and `compare` of a server's model are made
+  there:** the program sends its sample and choices, the server makes the
+  pass and the library's views, and only the printed lines come back (a
+  256-unit LSTM over 4 characters: 18 KB instead of 49.7 MB); `compare`'s
+  numbers are computed there too. The output is the same as for a local
+  model, and the remote trace now has what the local one had (how far the
+  gradient reaches, the attention's input gradient). The views are the
+  library's, here and there: `show gates`, `show attention` and `show
+  weights` print through them too. `--out FILE` still writes every value.
+- **`save` from a server streams the file:** the model is written to
+  `FILE.part` as its pieces arrive (the program's memory does not grow with
+  the model) and named `FILE` once its SHA-256 matches. A download that
+  broke off goes on from `FILE.part`, in the same run or a later `save`; a
+  part of another version is found by the hash and the model downloaded
+  again from the start.
+- **No fixed memory limits:** a model, training or a dataset that does not
+  fit in the memory available is refused before anything is allocated,
+  saying what it needs and what is available (locally and on a server);
+  `show server` gives the server's memory available instead of a job's
+  dataset limit.
 - **Work runs where the model is:** `show gates` and `show attention` of a
   server's model are computed on the server (its device) and only the
   numbers come back, printed as for a local model; without `--text` or

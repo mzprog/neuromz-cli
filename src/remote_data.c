@@ -227,6 +227,15 @@ int remote_download(cli_state *st, req *r, nmzp_buf *out, reply *rp) {
     return rp->status;
 }
 
+int remote_download_to(cli_state *st, req *r, nmzp_write_fn write, void *user, reply *rp) {
+    nmzp_client *c = remote_client(st);
+    memset(rp, 0, sizeof *rp);
+    nmzp_mw_end_map(&r->w);
+    rp->status = c ? nmzp_call_download(c, &r->b, &rp->v, write, user, &rp->e) : -1;
+    nmzp_buf_free(&r->b);
+    return rp->status;
+}
+
 int need_model(cli_state *st) {
     if (st->remote.model[0]) return 1;
     fprintf(stderr, "error: no model selected on %s\nhint: -m FILE or `load FILE` uploads one, `load NAME` picks one there, "

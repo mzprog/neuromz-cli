@@ -56,7 +56,7 @@ static void show_filters(cli_state *st) {
                         }
                         putchar('|');
                         for (x = 0; x < kw; x++) {
-                            char ch = heat_char(k[y * kw + x], lo, hi);
+                            char ch = nmz_explain_heat(k[y * kw + x], lo, hi);
                             putchar(ch);
                             putchar(ch);
                         }
@@ -110,7 +110,7 @@ static int show_sample(cli_state *st, long idx, const char *spec, int header) {
             for (y = 0; y < ds->sample_shape[1]; y++) {
                 printf("  |");
                 for (xx = 0; xx < w; xx++) {
-                    char ch = heat_char(x[y * w + xx], 0.0, 255.0);
+                    char ch = nmz_explain_heat(x[y * w + xx], 0.0, 255.0);
                     putchar(ch);
                     putchar(ch);
                 }
@@ -593,6 +593,7 @@ static int write_weights_csv(cli_state *st, const char *path) {
 
 int cmd_show(cli_state *st, int argc, char **argv) {
     int i, j, weights = 0, filters = 0, n_cls, fitted = 0, groups = 0, header = -1, full = cli_full();
+    nmz_explain_opts eo = cli_explain_opts();
     long sample = 0;
     const char *data = "mnist:test", *csv = NULL;
     char desc[160];
@@ -798,7 +799,7 @@ int cmd_show(cli_state *st, int argc, char **argv) {
                 }
                 snprintf(name, sizeof name, "[layer %d] %s", i, nmz_layer_param_name(l, j));
                 if (v->rank <= 2)
-                    print_matrix_cols(name, v, 0, full ? 0 : 12);
+                    nmz_explain_matrix(name, v, 0, full ? 0 : 12, &eo, cli_print_line, NULL);
                 else {
                     /* conv kernels [F,C,KH,KW]: one KH x KW matrix per filter and channel */
                     nmz_tensor view = *v;
@@ -807,7 +808,7 @@ int cmd_show(cli_state *st, int argc, char **argv) {
                     view.shape[1] = v->shape[3];
                     printf("  %s  (%d filters x %d channels, rows grouped by filter/channel, %d rows each)\n", name,
                            v->shape[0], v->shape[1], v->shape[2]);
-                    print_matrix_cols(NULL, &view, 0, full ? 0 : 12);
+                    nmz_explain_matrix(NULL, &view, 0, full ? 0 : 12, &eo, cli_print_line, NULL);
                 }
             }
         }

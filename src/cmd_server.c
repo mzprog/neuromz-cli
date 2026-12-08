@@ -1299,16 +1299,17 @@ static int show_server_full(cli_state *st) {
         long long v;
         if (nmzp_int(lim->items[i], &v)) printf("  %-24s %lld\n", lim->items[i]->key, v);
     }
-    { /* the datasets its jobs and requests hold, and the limit for one job's */
+    { /* the datasets its jobs and requests hold, and the memory available for more */
         const nmzp_val *dm = nmzp_get(rp.v, "datasets");
         if (dm && dm->type == NMZP_MAP) {
-            double mb = 0, peak = 0;
+            double mb = 0, peak = 0, avail = 0;
             long long held = int_or(dm, "held", 0);
             nmzp_get_num(dm, "mb", &mb);
             nmzp_get_num(dm, "peak_mb", &peak);
-            printf("Datasets in memory: %.1f MiB in %lld job%s or request%s now (at most %.1f MiB so far); a job's at most "
-                   "%lld MiB (windows: the series and their targets; each batch's windows are cut when needed)\n",
-                   mb, held, CLI_S(held), CLI_S(held), peak, int_or(dm, "limit_mb", 0));
+            nmzp_get_num(dm, "available_mb", &avail);
+            printf("Datasets in memory: %.1f MiB in %lld job%s or request%s now (at most %.1f MiB so far); %.1f MiB "
+                   "available for more (a model or a dataset is measured against it before it is made)\n",
+                   mb, held, CLI_S(held), CLI_S(held), peak, avail);
             cli_json_num("datasets_mb", mb);
         }
     }

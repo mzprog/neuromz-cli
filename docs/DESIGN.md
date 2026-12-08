@@ -133,8 +133,9 @@ The first six rules are the same in every NeuroMZ repository.
 - **Remote mode** keeps the current model on a neuromz-server, by name: `new` builds it there
   (explained with the library's lines), `load FILE` uploads, `load NAME` picks a server model, `save
   FILE` downloads (`-m`/`-o` likewise). `train`, `test`, `predict`, `generate` and `trace` compute
-  there; views print the model's structure, and traces the server's events, with the program's own
-  printers, so remote output reads like local. `show gates` and `show attention` print the numbers
+  there; views print the model's structure with the program's own printers, and the views of a
+  pass (trace, step, compare) are the library's (`nmz_explain_*`), made on the server from the
+  program's sample, so remote output is local output and only the lines travel. `show gates` and `show attention` print the numbers
   the server computes with the library's statistics (`models.gates`, `models.attention`), over the
   given text or, without one, the model's training data on the server. The shell's prompt names the server and the model.
   Without client.conf, or with a local profile, the program is exactly the local one (same output,

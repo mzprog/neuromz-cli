@@ -100,7 +100,9 @@ How remote work is organised:
   of the server; `retention show`); training a stored model with
   `save=client` gives the result a new name, `NAME.jID`, and leaves the
   stored one unchanged. `save=server` keeps models in the server's store.
-* `save FILE` downloads the current model: the same `.nmz` works locally on
+* `save FILE` downloads the current model, written to `FILE.part` as it
+  arrives and named `FILE` once whole (a broken download goes on from there,
+  also in a later `save`): the same `.nmz` works locally on
   any device (`neuromz -m FILE ...`). `save FILE --no-optimizer` downloads
   it without the optimizer state, as the local `save` does (smaller; the
   server leaves the state out, or the program does with an older server).
@@ -316,8 +318,8 @@ copy of the columns the windows read, and cut each mini-batch's windows
 when it is needed, with the same numbers as
 windows made at once. Memory is the series plus one batch: a 5-minute series of
 2,000,000 bars × 72 features is about 549 MiB, where its 200-bar windows
-would take 107 GiB. A server bounds a job's series and targets with
-`max_dataset_memory_mb` (`show server`).
+would take 107 GiB. The series and targets are measured before they are
+made, against the memory available (`show server` says how much).
 
 ### Images (IDX, CIFAR-10)
 
@@ -684,6 +686,7 @@ output a group matters for. Remotely it is a job too.
 | `show device` | the server's devices and memory |
 | `show server`, `show progress-status`, `jobs`, `models`, `datasets`, `project`, `user`, `token`, `grant`, `revoke`, `quota`, `retention`, `settings` | the server's own (above) |
 | `show`, `show params`, `show vocab`, `show weights`, `show filters`, `show sample N` | shown here from the model's structure (its layers, shapes and vocabulary, no weights: 1.1 MiB for GPT-2 small instead of 476) and only the values the view prints; `show sample` predicts on the server |
+| `trace`, `step --verbose`, `compare` | the program's sample (and text) goes to the server, which makes the pass and the library's views (capability `trace-views`); only the printed lines come back (a 256-unit LSTM over 4 characters: 18 KB, not the 50 MB of every value), and `compare`'s numbers are computed there: the same output as locally. `--out FILE` writes every value, so those come back |
 | `show gates`, `show attention` | computed on the server (capability `model-inspect`) over `--text`, `--data FILE` (the excerpt is sent) or, without either, the model's training data on the server (the dataset its job trained on); only the numbers come back, printed as locally: the same output |
 | `step`, `gradcheck`, `compare NAME...`, `reinit`, `set` | on the server: `step` changes the model's current version in place, with no new version per step, and keeps its optimizer state, so the next step goes on from it; `set` (the training settings) is in place too, `reinit` makes a new version. The three are refused while a training job of the model is queued or running (`jobs wait ID` first). `gradcheck` and `compare` only read |
 | `chat` | a chat session on the server (capability `chat`): the same turns and answers as locally, streamed; the session computes on its device (`--device` or `set device`, else the server's default: its GPU where it has one) and keeps the model and its cache there between turns, until the chat ends (a session on the GPU holds it until then: `show device` counts them) |
@@ -949,8 +952,8 @@ Stated as they are in 2.0.0:
   not.
 * **CSV**: comma only (or another delimiter for `pack --delimiter`), no
   quoted commas, numeric class ids are a regression target, at most 10 000
-  classes. Windows are cut from the series per batch; a server bounds a
-  job's series with `max_dataset_memory_mb`.
+  classes. Windows are cut from the series per batch; a dataset that does
+  not fit in the memory available is refused before it is made.
 * **Float32 only.**
 * **Speed**: the GPU backend is im2col + cuBLAS: about 3× slower than
   PyTorch/cuDNN on a VGG-sized CNN, 1.4× slower on a small Transformer,

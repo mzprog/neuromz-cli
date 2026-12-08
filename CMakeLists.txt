@@ -136,7 +136,7 @@ string(APPEND _presets_c "    {NULL, NULL}};\n")
 file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shipped_presets.c CONTENT "${_presets_c}" @ONLY)
 add_executable(neuromz_cli
     src/main.c src/options.c src/commands.c src/cmd_show.c src/cmd_generate.c src/cmd_train.c src/cmd_new.c src/cmd_seq.c src/cmd_chat.c src/device.c src/remote.c src/remote_config.c src/remote_data.c src/remote_run.c src/cmd_server.c src/util.c src/line.c src/edit.c src/platform.c src/json.c
-    src/print.c src/print_conv.c src/print_seq.c src/print_attn.c src/build.c ${CMAKE_CURRENT_BINARY_DIR}/shipped_presets.c)
+    src/print.c src/build.c ${CMAKE_CURRENT_BINARY_DIR}/shipped_presets.c)
 set_target_properties(neuromz_cli PROPERTIES OUTPUT_NAME neuromz C_STANDARD 11 C_STANDARD_REQUIRED ON
                                              C_EXTENSIONS OFF)
 target_include_directories(neuromz_cli PRIVATE ${PROJECT_SOURCE_DIR}/src) # for the generated shipped_presets.c

@@ -272,6 +272,26 @@ int cli_fseek64(FILE *f, long long offset) { /* from the start; past 2 GiB too *
 #endif
 }
 
+long long cli_file_size(const char *path) { /* -1 when it is not a file */
+#if defined(_WIN32)
+    struct _stati64 st;
+    wchar_t *wp = widen(path);
+    int ok = wp && _wstati64(wp, &st) == 0 && (st.st_mode & _S_IFREG);
+    free(wp);
+    return ok ? (long long)st.st_size : -1;
+#elif defined(NMZ_POSIX)
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode) ? (long long)st.st_size : -1;
+#else
+    FILE *f = fopen(path, "rb");
+    long n;
+    if (!f) return -1;
+    n = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    fclose(f);
+    return n;
+#endif
+}
+
 int cli_remove_file(const char *path) { /* UTF-8; 0 = removed */
 #if defined(_WIN32)
     wchar_t *wp = widen(path);

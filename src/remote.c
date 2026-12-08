@@ -277,13 +277,47 @@ static int r_load(cli_state *st, int argc, char **argv) {
     return 0;
 }
 
+/* save: the model downloaded into FILE.part as its pieces arrive (the program's memory does not grow with the
+ * model), then checked whole (the SHA-256 the server gave) and named FILE. A download that broke off goes on from
+ * what FILE.part holds, now (up to three times) or in a later save of the same model; a part of another version
+ * is found by the hash, and the model is downloaded again from its start. */
+typedef struct part_sink {
+    FILE *f;
+    long long n;
+} part_sink;
+
+static int part_write(void *user, const void *p, size_t n) {
+    part_sink *s = user;
+    if (fwrite(p, 1, n, s->f) != n) return -1;
+    s->n += (long long)n;
+    return 0;
+}
+
+/* the SHA-256 of a file as it is now, read whole (not through the hash cache: a part is rewritten within a
+ * second, with the same size); 0 = read */
+static int part_sha256(const char *path, char hex[65]) {
+    unsigned char buf[1 << 16], d[32];
+    nmzp_sha256 sh;
+    size_t got;
+    int bad;
+    FILE *f = cli_fopen(path, "rb");
+    if (!f) return -1;
+    nmzp_sha256_init(&sh);
+    while ((got = fread(buf, 1, sizeof buf, f)) > 0) nmzp_sha256_update(&sh, buf, got);
+    bad = ferror(f);
+    fclose(f);
+    nmzp_sha256_final(&sh, d);
+    nmzp_hex(d, 32, hex);
+    return bad ? -1 : 0;
+}
+
 static int r_save(cli_state *st, int argc, char **argv) {
-    char file[1024];
+    char file[1024], part[1100], sha[65] = "", got[65];
     req r;
     reply rp;
-    nmzp_buf data;
-    FILE *f;
-    int i, slim = 0, stripped_here = 0, got_slim = 0;
+    part_sink sink;
+    int i, slim = 0, attempt, restarted = 0, resume;
+    long long size = 0;
     const char *path = NULL;
     if (!need_model(st)) return 1;
     for (i = 1; i < argc; i++) { /* save [FILE] [--no-optimizer], in any order */
@@ -293,83 +327,60 @@ static int r_save(cli_state *st, int argc, char **argv) {
     }
     if (path) snprintf(file, sizeof file, "%s", path);
     else snprintf(file, sizeof file, "%s.nmz", st->remote.model);
-    nmzp_buf_init(&data);
-    { /* a download that broke off asks for the rest, at most three times, the same version */
-        int attempt, resume = nmzp_client_has(remote_client(st), "download-resume");
-        long long version = -1;
-        char sha[65] = "";
-        for (attempt = 0;; attempt++) {
-            begin(&r, "models.download");
-            nmzp_mw_kstr(&r.w, "name", st->remote.model);
-            if (slim) nmzp_mw_kbool(&r.w, "optimizer", 0); /* the server leaves the optimizer state out */
-            if (data.len) nmzp_mw_kint(&r.w, "offset", (long long)data.len);
-            if (remote_download(st, &r, &data, &rp) == 0) break;
-            if (rp.v && !sha[0] && nmzp_get_str(rp.v, "sha256")) { /* the first head: what the whole file is */
-                snprintf(sha, sizeof sha, "%s", nmzp_get_str(rp.v, "sha256"));
-                nmzp_get_int(rp.v, "version", &version);
-            }
-            if (rp.status >= 0 || !resume || attempt == 3 || !sha[0]) {
-                int rc = server_error(st, &rp);
+    snprintf(part, sizeof part, "%s.part", file);
+    if (fetch_caps(st)) return 1;
+    resume = nmzp_client_has(remote_client(st), "download-resume");
+    memset(&rp, 0, sizeof rp);
+    for (attempt = 0;; attempt++) {
+        long long have = resume ? cli_file_size(part) : -1;
+        sink.n = have > 0 ? have : 0;
+        if (!(sink.f = cli_fopen(part, sink.n ? "ab" : "wb"))) return cli_fail("cannot write %s", part);
+        begin(&r, "models.download");
+        nmzp_mw_kstr(&r.w, "name", st->remote.model);
+        if (slim) nmzp_mw_kbool(&r.w, "optimizer", 0); /* the server leaves the optimizer state out */
+        if (sink.n) nmzp_mw_kint(&r.w, "offset", sink.n); /* the rest of what a download began */
+        if (sink.n) printf("(resuming the download of %s at %.1f MiB)\n", st->remote.model, sink.n / 1048576.0);
+        reply_free(&rp);
+        i = remote_download_to(st, &r, part_write, &sink, &rp);
+        if (fclose(sink.f)) i = -1;
+        if (rp.v && nmzp_get_str(rp.v, "sha256")) snprintf(sha, sizeof sha, "%s", nmzp_get_str(rp.v, "sha256"));
+        if (rp.v) nmzp_get_int(rp.v, "size", &size);
+        if (i == 0) {
+            if (!part_sha256(part, got) && !strcmp(got, sha) && cli_file_size(part) == size) break; /* whole */
+            if (restarted) { /* the second time from the start: not a part of another version */
                 reply_free(&rp);
-                nmzp_buf_free(&data);
-                return rc;
+                return cli_fail("the downloaded model is not the one the server described (its SHA-256 differs): "
+                                "`save` again%s", NULL);
             }
-            fprintf(stderr, "(the download of %s broke off at %.1f MiB: %s; asking for the rest)\n", st->remote.model,
-                    data.len / 1048576.0, rp.e.message);
+            cli_remove_file(part); /* a part of another version: from the start */
+            printf("(%s held part of another version of the model: downloading it from the start)\n", part);
+            restarted = 1;
+            continue;
+        }
+        if (rp.status == 1 && sink.n && !strcmp(rp.e.name, "bad_request") && strstr(rp.e.message, "offset")) {
+            cli_remove_file(part); /* a part longer than this version's file: from the start */
+            printf("(%s held part of another version of the model: downloading it from the start)\n", part);
+            if (!restarted++) continue;
+        }
+        if (rp.status >= 0 || !resume || attempt == 3) { /* the server's answer, or no more tries: the part stays */
+            int rc = server_error(st, &rp);
             reply_free(&rp);
-            cli_sleep_ms(2000 * (attempt + 1));
+            return rc;
         }
-        if (sha[0]) { /* a resumed download: the same version, and the whole file's hash */
-            char got[65];
-            long long v2 = version;
-            nmzp_get_int(rp.v, "version", &v2);
-            nmzp_sha256_hex(data.data, data.len, got);
-            if (v2 != version || strcmp(got, sha)) {
-                reply_free(&rp);
-                nmzp_buf_free(&data);
-                return cli_fail("the model changed on the server while it downloaded (or its bytes differ): `save` "
-                                "again%s", NULL);
-            }
-        }
-    }
-    { /* an older server ignores "optimizer": it says nothing, and the file has the state */
-        int has = 1;
-        got_slim = nmzp_get_bool(rp.v, "optimizer", &has) && !has;
+        fprintf(stderr, "(the download of %s broke off at %.1f MiB: %s; asking for the rest)\n", st->remote.model,
+                sink.n / 1048576.0, rp.e.message);
+        cli_sleep_ms(2000 * (attempt + 1));
     }
     reply_free(&rp);
-    f = cli_fopen(file, "wb");
-    if (!f || fwrite(data.data, 1, data.len, f) != data.len) {
-        if (f) fclose(f);
-        nmzp_buf_free(&data);
-        return cli_fail("cannot write %s", file);
-    }
-    fclose(f);
-    if (slim && !got_slim) { /* leave it out here, then */
-        nmz_net *net = NULL;
-        if (nmz_net_load(&net, file) != NMZ_OK || nmz_net_save_ex(net, file, NMZ_SAVE_NO_OPTIMIZER) != NMZ_OK) {
-            nmz_net_free(net);
-            nmzp_buf_free(&data);
-            return cli_fail("cannot write %s without the optimizer state", file);
-        }
-        nmz_net_free(net);
-        stripped_here = 1;
-    }
+    if (cli_replace_file(part, file)) return cli_fail("cannot write %s", file);
     {
-        long long size = 0;
-        FILE *g = cli_fopen(file, "rb");
-        if (g) {
-            fseek(g, 0, SEEK_END);
-            size = ftell(g);
-            fclose(g);
-        }
         char sz[32];
         printf("Saved model %s to %s (%s%s)\n", st->remote.model, file, cli_fmt_size(size, sz, sizeof sz),
-               !slim ? "" : stripped_here ? ", without the optimizer state (left out here)" : ", without the optimizer state");
+               slim ? ", without the optimizer state" : "");
         cli_json_str("name", st->remote.model);
         cli_json_file(file);
         cli_json_bool("optimizer", !slim);
     }
-    nmzp_buf_free(&data);
     return 0;
 }
 
@@ -1322,15 +1333,90 @@ static int r_trace(cli_state *st, int argc, char **argv) {
     }
     if (seq) printf("TRACE of one sequence: every value of the forward and backward pass\n");
     else printf("TRACE for one sample: every value of the forward and backward pass\n");
-    if (seq && net_has_attention(st->net)) print_attn_trace(rec, nmz_net_vocab(st->net), &po, -1, 1, -1, NULL, st->net);
-    else if (seq) print_seq_trace(rec, nmz_net_vocab(st->net), &po, 0, -1, -1, NULL);
-    else print_trace_all(rec, &po, 0);
+    po.ascii = print_is_ascii();
+    po.legend = cli_explain();
+    nmz_explain_trace(rec, st->net, &po, 0, NULL, cli_print_line, NULL); /* the events of the file, shown here */
     rc = 0;
 out:
     nmz_trace_recorder_free(rec);
     reply_free(&rp);
     nmzp_buf_free(&lines);
     return rc;
+}
+
+static void tensor_arg(nmzp_mw *w, const char *k, const nmz_tensor *t) {
+    int i;
+    nmzp_mw_key(w, k);
+    nmzp_mw_map(w);
+    nmzp_mw_key(w, "shape");
+    nmzp_mw_arr(w);
+    for (i = 0; i < t->rank; i++) nmzp_mw_int(w, t->shape[i]);
+    nmzp_mw_end_arr(w);
+    nmzp_mw_key(w, "data");
+    nmzp_mw_f32(w, t->data, t->size);
+    nmzp_mw_end_map(w);
+}
+
+static int train_args(int argc, char **argv, nmzp_mw *w, int *n_out);
+
+int cli_remote_view(cli_state *st, int apply, const nmz_tensor *x, const nmz_tensor *t, int argc, char **argv,
+                    const nmz_explain_opts *eo, const nmz_explain_seq *seq, double *loss, long *step, char **lines,
+                    size_t *n_lines) {
+    req r;
+    reply rp;
+    nmzp_buf text;
+    long long v = 0;
+    begin(&r, apply ? "models.step" : "models.trace");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    nmzp_mw_key(&r.w, "view");
+    nmzp_mw_map(&r.w);
+    nmzp_mw_kbool(&r.w, "ascii", eo->ascii);
+    nmzp_mw_kbool(&r.w, "legend", eo->legend);
+    nmzp_mw_kbool(&r.w, "full", eo->full);
+    nmzp_mw_kint(&r.w, "max_rows", eo->max_rows);
+    nmzp_mw_kint(&r.w, "max_terms", eo->max_terms);
+    if (eo->at_set) {
+        nmzp_mw_key(&r.w, "at");
+        nmzp_mw_arr(&r.w);
+        nmzp_mw_int(&r.w, eo->at_c);
+        nmzp_mw_int(&r.w, eo->at_y);
+        nmzp_mw_int(&r.w, eo->at_x);
+        nmzp_mw_end_arr(&r.w);
+    }
+    if (seq) {
+        nmzp_mw_kint(&r.w, "unit", seq->unit);
+        nmzp_mw_kint(&r.w, "layer", seq->layer);
+        nmzp_mw_kint(&r.w, "pos", seq->pos);
+        nmzp_mw_kint(&r.w, "head", seq->head);
+        nmzp_mw_kint(&r.w, "attn_n", seq->attn_n);
+    }
+    nmzp_mw_end_map(&r.w);
+    tensor_arg(&r.w, "x", x); /* the program's own sample, as its trace reads it */
+    tensor_arg(&r.w, "t", t);
+    if (train_args(argc, argv, &r.w, NULL)) {
+        nmzp_buf_free(&r.b);
+        return 1;
+    }
+    device_arg(st, &r.w);
+    nmzp_buf_init(&text);
+    if (remote_download(st, &r, &text, &rp) != 0) {
+        int rc = server_error(st, &rp);
+        reply_free(&rp);
+        nmzp_buf_free(&text);
+        return rc ? rc : 1;
+    }
+    nmzp_get_num(rp.v, "loss", loss);
+    nmzp_get_int(rp.v, "step", &v);
+    *step = (long)v;
+    if (cli_verbose()) {
+        const char *dev = nmzp_get_str(rp.v, "device");
+        printf("(computed on %s, device %s%s)\n", cli_remote_where(st), dev ? dev : "?",
+               apply ? "; the model's version changed in place" : "");
+    }
+    *lines = text.data; /* the view's lines, as the library wrote them: the caller's */
+    *n_lines = text.len;
+    reply_free(&rp);
+    return 0;
 }
 
 /* the options of a step or a set that are training options (--lr X, --optimizer adam, ...): "args" */
@@ -1411,9 +1497,9 @@ static int r_step(cli_state *st, int argc, char **argv) {
         }
         if (seq) printf("STEP of one sequence: every value of the forward and backward pass\n");
         else printf("STEP for one sample: every value of the forward and backward pass\n");
-        if (seq && net_has_attention(st->net)) print_attn_trace(rec, nmz_net_vocab(st->net), &po, -1, 1, -1, NULL, st->net);
-        else if (seq) print_seq_trace(rec, nmz_net_vocab(st->net), &po, 1, -1, -1, NULL);
-        else print_trace_all(rec, &po, 1);
+        po.ascii = print_is_ascii();
+        po.legend = cli_explain();
+        nmz_explain_trace(rec, st->net, &po, 1, NULL, cli_print_line, NULL); /* the events of the file, shown here */
         printf("Weights updated (step %lld). Loss before: %.6g\n", step, L);
     } else {
         printf("step %lld done in %.2f s, loss %.4g -> %.4g\n", step, cli_now() - t0, L, L_after); /* one line */
@@ -1840,28 +1926,29 @@ void cli_remote_chat_close(cli_state *st, const char *sid) {
 
 /* compare in remote mode: model `name`'s last-position-only pass over text, as trace events (models.trace
  * with last_only) */
-int cli_remote_trace_last(cli_state *st, const char *name, const char *text, nmz_trace_recorder *rec) {
+int cli_remote_survival(cli_state *st, const char *name, const int *ids, int n, int layer_n, nmzp_val **out) {
     req r;
     reply rp;
-    nmzp_buf lines;
-    int rc;
-    if (need_cap(st, "model-ops", "compare")) return 1;
-    begin(&r, "models.trace");
+    int i;
+    *out = NULL;
+    if (need_cap(st, "trace-views", "compare")) return 1;
+    begin(&r, "models.survival");
     nmzp_mw_kstr(&r.w, "name", name);
-    nmzp_mw_kstr(&r.w, "text", text);
-    nmzp_mw_kbool(&r.w, "last_only", 1);
+    nmzp_mw_key(&r.w, "ids"); /* the text as the program encoded it */
+    nmzp_mw_arr(&r.w);
+    for (i = 0; i < n; i++) nmzp_mw_int(&r.w, ids[i]);
+    nmzp_mw_end_arr(&r.w);
+    nmzp_mw_kint(&r.w, "layer", layer_n);
     device_arg(st, &r.w);
-    nmzp_buf_init(&lines);
-    if (remote_download(st, &r, &lines, &rp) != 0) {
-        rc = server_error(st, &rp);
+    if (remote_call(st, &r, &rp) != 0) {
+        int rc = server_error(st, &rp);
         reply_free(&rp);
-        nmzp_buf_free(&lines);
-        return rc;
+        return rc ? rc : 1;
     }
-    rc = lines_to_rec(&lines, rec);
+    *out = rp.v; /* the caller's */
+    rp.v = NULL;
     reply_free(&rp);
-    nmzp_buf_free(&lines);
-    return rc;
+    return 0;
 }
 
 /* --------------------------------------------------------------- show */
@@ -2373,8 +2460,15 @@ int cli_remote_run(cli_state *st, int argc, char **argv, int *handled) {
     if (!strcmp(c, "test")) return r_test(st, argc, argv);
     if (!strcmp(c, "predict")) return r_predict(st, argc, argv);
     if (!strcmp(c, "generate")) return r_generate(st, argc, argv);
-    if (!strcmp(c, "trace")) return r_trace(st, argc, argv);
-    if (!strcmp(c, "step")) return r_step(st, argc, argv);
+    if (!strcmp(c, "trace") || !strcmp(c, "step")) { /* the views are made there (trace, step --verbose); a file of
+                                                        * every value (--out) and a step's two lines come back here */
+        int i, out = 0, print = !strcmp(c, "trace") || cli_verbose() || cli_full();
+        for (i = 1; i < argc; i++) out |= !strcmp(argv[i], "--out");
+        if (out || !print) return c[0] == 't' ? r_trace(st, argc, argv) : r_step(st, argc, argv);
+        if (!need_model(st) || need_cap(st, "trace-views", c) || fetch(st)) return 1; /* the structure: the sample */
+        *handled = 0;
+        return 0;
+    }
     if (!strcmp(c, "gradcheck")) return r_gradcheck(st, argc, argv);
     if (!strcmp(c, "reinit")) return r_reinit(st, argc, argv);
     if (!strcmp(c, "release")) return r_release(st, argc, argv);
