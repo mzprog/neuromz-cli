@@ -327,9 +327,12 @@ The first six rules are the same in every NeuroMZ repository.
   tests stay isolated): `new`'s arguments one per line, `#` lines comments (the first is the summary
   `preset list` shows; the others give the reason for each choice, since `--explain` gives the
   general one). The six shipped presets (`presets/` in this repository) are built into the program
-  at build time and copied into the folder the first time a preset is needed; a marker file records
-  that, so a preset the user deleted stays deleted; `preset restore` writes them again (replacing
-  files of the same names). `new --preset NAME [more]` puts the preset's arguments first and the
+  at build time and copied into the folder the first time a preset is needed. A marker file records
+  the SHA-256 of each shipped preset as last written there: a copy that still hashes to it was not
+  edited, so it is updated when a newer program ships another version (one line says so); an
+  edited copy is kept, and `preset show`, `preset list` and `new --preset` say in one line that
+  another version ships; a preset the user deleted stays deleted (it has a record but no file).
+  `preset restore [NAME]` writes them (or one) again, replacing files of the same names. `new --preset NAME [more]` puts the preset's arguments first and the
   command's options after them; a value that follows no option (a layer) is refused, since the
   preset brings the input and the layers. Remote `new` sends the expanded arguments: a server has
   no presets. Every preset writes a number on every layer, the output's matching its data's

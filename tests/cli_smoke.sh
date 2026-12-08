@@ -356,6 +356,26 @@ check 1 "no preset named 'mnist-mlp'" "$B" new --preset mnist-mlp
 check_not 0 "mnist-mlp" "$B" preset list
 check 0 "^Restored 6 shipped presets" "$B" preset restore
 check 0 "^  mnist-mlp " "$B" preset list
+# the folder follows the program: an unedited copy of an older shipped version is updated, an edited one kept
+# (one line when the program ships another version), a deleted one stays deleted; the marker holds the hashes
+PD="$(dirname "$NEUROMZ_CLIENT_CONFIG")/presets"
+check 0 "^mnist-mlp [0-9a-f]\{64\}$" cat "$PD/.shipped"
+printf '# an older version\n784\n10:softmax\n' >"$PD/mnist-mlp.preset"
+OLDH=$(sha256sum "$PD/mnist-mlp.preset" | cut -d' ' -f1)
+sed "s/^mnist-mlp .*/mnist-mlp $OLDH/" "$PD/.shipped" >"$PD/.shipped.new" && mv "$PD/.shipped.new" "$PD/.shipped"
+check 0 "^Updated preset mnist-mlp to the program's version (you had not edited it)$" "$B" preset list
+check 0 "^128:relu$" cat "$PD/mnist-mlp.preset"
+check_not 0 "Updated preset" "$B" preset list                              # once
+echo "# mine" >>"$PD/names-lstm.preset"                                   # edited: kept, nothing said (same version)
+check_not 0 "note: preset names-lstm" "$B" preset show names-lstm
+sed "s/^names-lstm .*/names-lstm $OLDH/" "$PD/.shipped" >"$PD/.shipped.new" && mv "$PD/.shipped.new" "$PD/.shipped"
+check 0 "^note: preset names-lstm is your edited copy; the program ships another version" "$B" preset show names-lstm
+check 0 "^# mine$" cat "$PD/names-lstm.preset"                            # kept
+check 0 "^  names-lstm .*(edited; the program ships another version)$" "$B" preset list
+check 0 '"newer_shipped": true' "$B" --json preset list
+check 0 "^Restored 1 shipped preset in .*: names-lstm$" "$B" preset restore names-lstm
+check_not 0 "^# mine$" cat "$PD/names-lstm.preset"
+check 1 "'nope' is not a preset shipped with the program" "$B" preset restore nope
 check 1 "not a preset name" "$B" preset save "a b" 2 1
 # importance on a sample; stopped (Ctrl-C) it keeps the repeats it finished
 awk 'BEGIN { for (i = 0; i < 30000; i++) { a = (i * 37 % 1000) / 1000; b = (i * 61 % 1000) / 1000; c = (i * 17 % 1000) / 1000; printf "%f,%f,%f,%f\n", a, b, c, a * 2 + b } }' > "$T/imp.csv"

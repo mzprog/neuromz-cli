@@ -431,8 +431,10 @@ presets folder next to client.conf. Six ship with the program — `mnist-mlp`,
 `mnist-cnn`, `cifar10-cnn`, `names-lstm`, `char-gpt`, `arabic-gpt` — and are
 copied there the first time a preset is needed; from then on the folder is
 yours: `preset list`, `preset show NAME` (`--verbose`: the file), `preset save
-NAME ARGS...`, `preset delete NAME`, and `preset restore` (the shipped ones
-again). `new --preset NAME [options]` builds one; options after it add to it
+NAME ARGS...`, `preset delete NAME`, and `preset restore [NAME]` (the shipped
+ones, or one, again). A shipped preset you never edited is updated with the
+program; an edited one is kept, and the program says in one line when it
+ships another version. `new --preset NAME [options]` builds one; options after it add to it
 or change it. With a server, the program sends the preset's arguments.
 
 **Options of `new`** (stored in the model as its training configuration):

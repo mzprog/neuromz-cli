@@ -462,7 +462,7 @@ neuromz preset show char-gpt                # its arguments (--verbose: the file
 neuromz preset save tiny 2 8:relu 1 --loss bce
 neuromz new --preset tiny --epochs 50       # options after the preset add to it or change it
 neuromz preset delete tiny
-neuromz preset restore                      # the shipped ones again
+neuromz preset restore                      # the shipped ones again (or: preset restore NAME)
 ```
 
 ### CIFAR-10: colour images

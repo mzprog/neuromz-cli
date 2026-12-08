@@ -12,6 +12,13 @@ and `--explain`.
 
 ### Changed
 
+- **A shipped preset you never edited follows the program:** the presets
+  folder's marker records the SHA-256 of each shipped preset as written
+  there, so an unedited copy is updated when a newer program ships another
+  version (one line says so), an edited one is kept (`preset show`, `preset
+  list` and `new --preset` say in one line that another version ships), and
+  a deleted one stays deleted. `preset restore NAME` restores one. `--json`
+  `preset list`: `newer_shipped`.
 - **`chat` works on a server too,** the same conversation as on this
   computer: `set chat-user`/`chat-agent` store the format with the
   server's model, and the turns run in a chat session there that keeps

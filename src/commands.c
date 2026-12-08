@@ -1302,13 +1302,15 @@ static const cmd k_cmds[] = {
      "  the step's number, its time, the loss before and after it on the same input (--json: also the update's size);\n"
      "  --verbose prints every value as trace does (--full: every row of it), --out FILE.json writes them as one\n"
      "  JSON object."},
-    {"preset", cmd_preset, "preset list | preset show NAME | preset save NAME ARGS... | preset delete NAME | preset restore",
+    {"preset", cmd_preset, "preset list | preset show NAME | preset save NAME ARGS... | preset delete NAME | preset restore [NAME]",
      "Presets are files of `new`'s arguments, one per line ('#' lines are comments: what the preset is for and\n"
      "  why each choice), in the presets folder next to client.conf (presets/NAME.preset); `new --preset NAME\n"
      "  [more options]` builds one. The program ships six (mnist-mlp, mnist-cnn, cifar10-cnn, names-lstm,\n"
      "  char-gpt, arabic-gpt), copied into the folder the first time a preset is needed; from then on the folder\n"
-     "  is yours: edit, delete or add presets. `preset save NAME ARGS...` writes one (e.g. `preset save tiny 2\n"
-     "  8:relu 1 --loss bce`); `preset restore` writes the shipped ones again (replacing files of the same names)."},
+     "  is yours: edit, delete or add presets. A shipped preset you did not edit follows a newer program (one\n"
+     "  line says so); an edited one is kept, and `preset show`, `preset list` and `new --preset` say when the\n"
+     "  program ships another version. `preset save NAME ARGS...` writes one (e.g. `preset save tiny 2 8:relu 1\n"
+     "  --loss bce`); `preset restore [NAME]` writes the shipped ones (or one) again, replacing yours."},
     {"generate", cmd_generate,
      "generate [TEXT | --file FILE] [--length N] [--temperature X] [--end TEXT] [--stop TEXT ...] [--top-k K] [--top-p P] [--repetition-penalty R] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--continuation] [--escape]",
      "Continue TEXT (generate \"hello\"; --file FILE: the text of a file). The model stores its length,\n"

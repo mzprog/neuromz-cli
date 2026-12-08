@@ -7,6 +7,7 @@
  * the program: --device, the device line, and the note about -o. The
  * grammar is listed in `help new` and in the library's docs/FORMATS.md. */
 #include "cli.h"
+#include "nmzp.h" /* nmzp_sha256_hex: the presets' hashes */
 
 #include <stdlib.h>
 #include <string.h>
@@ -111,14 +112,15 @@ static void device_line(void *user) {
  * A preset is a file of `new`'s arguments, one per line ('#' lines are comments: what the preset is for, and why
  * each choice), NAME.preset in the presets folder next to client.conf. The presets shipped with the program
  * (presets/NAME.preset, built in: cli_shipped_presets) are copied there the first time a preset is needed; from then
- * on the folder is the user's: edit, delete or add presets; `preset restore` writes the shipped ones again. */
+ * on the folder is the user's: edit, delete or add presets. A copy the user did not edit follows a newer program;
+ * an edited one is kept, and a line says when another version ships; `preset restore [NAME]` writes them again. */
 
 #if defined(_WIN32)
 #define PRESET_SEP '\\'
 #else
 #define PRESET_SEP '/'
 #endif
-#define PRESET_MARKER ".shipped" /* the shipped presets were copied into this folder once */
+#define PRESET_MARKER ".shipped" /* the shipped presets as last written here: NAME SHA-256 */
 
 /* the folder of the presets: "presets" next to client.conf (NEUROMZ_CLIENT_CONFIG's when set) */
 static void presets_dir(char *out, size_t n) {
@@ -170,33 +172,159 @@ static int write_text(const char *path, const char *text) {
     return fclose(f) != 0;
 }
 
-/* the shipped presets into the folder: all of them (replacing files of the same names), or, the first time, the
- * ones not there yet; *n_written of them. 0 = done */
-static int presets_ship(int all, int *n_written) {
-    char dir[1100], path[1200];
-    int i;
-    *n_written = 0;
+/* The marker file records, for each shipped preset, the SHA-256 of the text the program last wrote here
+ * ("NAME SHA256" lines). With it a copy is known unedited (its text hashes to the record), so it follows the
+ * program's newer version; an edited copy is kept; a preset deleted after it was written stays deleted. */
+#define MAX_SHIPPED 64
+typedef struct shipped_rec {
+    char name[80], sha[65];
+} shipped_rec;
+
+static void marker_path(char *out, size_t n) {
+    char dir[1100];
     presets_dir(dir, sizeof dir);
-    if (presets_mkdir()) return cli_fail("cannot make the presets folder %s", dir);
-    for (i = 0; cli_shipped_presets[i].name; i++) {
-        preset_path(cli_shipped_presets[i].name, path, sizeof path);
-        if (!all && cli_file_exists(path)) continue;
-        if (write_text(path, cli_shipped_presets[i].text)) return cli_fail("cannot write %s", path);
-        ++*n_written;
+    snprintf(out, n, "%s%c%s", dir, PRESET_SEP, PRESET_MARKER);
+}
+
+/* the records (0 when the marker has none); -1: no marker */
+static int marker_read(shipped_rec *r, int max) {
+    char path[1200], line[256];
+    FILE *f;
+    int n = 0;
+    marker_path(path, sizeof path);
+    if (!(f = cli_fopen(path, "rb"))) return -1;
+    while (n < max && fgets(line, sizeof line, f))
+        if (line[0] != '#' && sscanf(line, "%79s %64s", r[n].name, r[n].sha) == 2 && strlen(r[n].sha) == 64) n++;
+    fclose(f);
+    return n;
+}
+
+static int marker_write(const shipped_rec *r, int n) {
+    char path[1200];
+    FILE *f;
+    int i;
+    marker_path(path, sizeof path);
+    if (!(f = cli_fopen(path, "wb"))) return cli_fail("cannot write %s", path);
+    fputs("# The presets shipped with neuromz, as last written here (NAME SHA-256): an unedited copy follows a newer\n"
+          "# program; `neuromz preset restore [NAME]` writes them again.\n",
+          f);
+    for (i = 0; i < n; i++) fprintf(f, "%s %s\n", r[i].name, r[i].sha);
+    return fclose(f) != 0 ? cli_fail("cannot write %s", path) : 0;
+}
+
+static shipped_rec *record_of(shipped_rec *r, int n, const char *name) {
+    int i;
+    for (i = 0; i < n; i++)
+        if (!strcmp(r[i].name, name)) return &r[i];
+    return NULL;
+}
+
+/* the SHA-256 of a file's bytes; 1 when it cannot be read */
+static int file_sha(const char *path, char hex[65]) {
+    FILE *f = cli_fopen(path, "rb");
+    char *buf = NULL;
+    size_t len = 0, cap = 0, m;
+    if (!f) return 1;
+    for (;;) {
+        if (len + 4096 > cap) {
+            char *g = realloc(buf, cap = cap ? 2 * cap : 8192);
+            if (!g) {
+                free(buf);
+                fclose(f);
+                return 1;
+            }
+            buf = g;
+        }
+        m = fread(buf + len, 1, 4096, f);
+        len += m;
+        if (m < 4096) break;
     }
-    snprintf(path, sizeof path, "%s%c%s", dir, PRESET_SEP, PRESET_MARKER);
-    if (write_text(path, "The presets shipped with neuromz were copied here; `neuromz preset restore` copies them again.\n"))
-        return cli_fail("cannot write %s", path);
+    fclose(f);
+    nmzp_sha256_hex(buf, len, hex);
+    free(buf);
     return 0;
 }
 
-/* the first time a preset is needed: the shipped ones into the folder (a preset deleted later stays deleted) */
-static int presets_ready(void) {
-    char dir[1100], marker[1200];
-    int n;
+/* the index of a shipped preset, or -1 (the user's own) */
+static int shipped_index(const char *name) {
+    int i;
+    for (i = 0; cli_shipped_presets[i].name; i++)
+        if (!strcmp(cli_shipped_presets[i].name, name)) return i;
+    return -1;
+}
+
+/* an edited copy of a shipped preset while the program ships another version: 1 */
+static int newer_shipped(const char *name) {
+    shipped_rec r[MAX_SHIPPED];
+    char path[1200], have[65], now[65];
+    int i = shipped_index(name), n = marker_read(r, MAX_SHIPPED);
+    const shipped_rec *rec;
+    if (i < 0) return 0;
+    preset_path(name, path, sizeof path);
+    if (file_sha(path, have)) return 0;
+    nmzp_sha256_hex(cli_shipped_presets[i].text, strlen(cli_shipped_presets[i].text), now);
+    rec = n > 0 ? record_of(r, n, name) : NULL;
+    return strcmp(have, now) && (!rec || strcmp(rec->sha, now));
+}
+
+/* the one line said where an edited preset is used while a newer shipped version exists */
+static void say_newer_shipped(const char *name) {
+    if (newer_shipped(name))
+        fprintf(stderr, "note: preset %s is your edited copy; the program ships another version (`preset restore %s` "
+                        "writes it, replacing yours)\n",
+                name, name);
+}
+
+/* The folder in step with the program's presets, before any preset command: a shipped preset that is not here
+ * and was never written here is written (all of them the first time); an unedited copy of an older shipped
+ * version is updated (said in one line); an edited copy is kept. restore: every shipped preset (or `only`) is
+ * written whatever is there. *n_written: how many were written. */
+static int presets_sync(int restore, const char *only, int *n_written) {
+    shipped_rec r[MAX_SHIPPED];
+    char dir[1100], path[1200], have[65], now[65];
+    int i, n, changed = 0;
+    *n_written = 0;
     presets_dir(dir, sizeof dir);
-    snprintf(marker, sizeof marker, "%s%c%s", dir, PRESET_SEP, PRESET_MARKER);
-    return cli_file_exists(marker) ? 0 : presets_ship(0, &n);
+    if (presets_mkdir()) return cli_fail("cannot make the presets folder %s", dir);
+    n = marker_read(r, MAX_SHIPPED);
+    if (n < 0) { /* the first time: every shipped preset */
+        n = 0;
+        restore = 1;
+        changed = 1;
+    }
+    for (i = 0; cli_shipped_presets[i].name; i++) {
+        const char *name = cli_shipped_presets[i].name, *text = cli_shipped_presets[i].text;
+        shipped_rec *rec = record_of(r, n, name);
+        int here, write;
+        if (only && strcmp(only, name)) continue;
+        preset_path(name, path, sizeof path);
+        nmzp_sha256_hex(text, strlen(text), now);
+        here = !file_sha(path, have);
+        if (restore) write = 1;
+        else if (!here) write = !rec; /* new in this program; else deleted by the user */
+        else write = rec && !strcmp(have, rec->sha) && strcmp(have, now); /* unedited, shipped differently now */
+        if (write) {
+            if (write_text(path, text)) return cli_fail("cannot write %s", path);
+            ++*n_written;
+            if (!restore && here) printf("Updated preset %s to the program's version (you had not edited it)\n", name);
+        }
+        if ((write || (here && !strcmp(have, now))) && (!rec || strcmp(rec->sha, now))) { /* what is here now */
+            if (!rec) {
+                if (n == MAX_SHIPPED) continue;
+                rec = &r[n++];
+                snprintf(rec->name, sizeof rec->name, "%s", name);
+            }
+            snprintf(rec->sha, sizeof rec->sha, "%s", now);
+            changed = 1;
+        }
+    }
+    return changed ? marker_write(r, n) : 0;
+}
+
+/* before a preset command: the folder in step with the program */
+static int presets_ready(void) {
+    int n;
+    return presets_sync(0, NULL, &n);
 }
 
 /* a preset's arguments, one per line, without the comments (malloc'd; *n of them) and its first comment (the
@@ -263,6 +391,7 @@ int cli_preset_args(int argc, char **argv, cli_args *out) {
         if (!preset_name_ok(argv[at + 1]))
             return cli_fail("'%s' is not a preset name (letters, digits, . _ -; at most 64)", argv[at + 1]);
         if (presets_ready()) return 1;
+        say_newer_shipped(argv[at + 1]);
         if (!(out->own = preset_read(argv[at + 1], &out->n_own, NULL, 0))) {
             char msg[1400];
             snprintf(msg, sizeof msg, "no preset named '%s' in %s", argv[at + 1], dir);
@@ -291,20 +420,24 @@ int cli_preset_args(int argc, char **argv, cli_args *out) {
     return 0;
 }
 
-#define PRESET_USAGE "usage: preset list | preset show NAME | preset save NAME ARGS... | preset delete NAME | preset restore"
+#define PRESET_USAGE "usage: preset list | preset show NAME | preset save NAME ARGS... | preset delete NAME | preset restore [NAME]"
 
 int cmd_preset(cli_state *st, int argc, char **argv) {
     const char *sub = argc > 1 ? argv[1] : "list";
     char path[1200], dir[1100], summary[300];
     (void)st;
     presets_dir(dir, sizeof dir);
-    if (!strcmp(sub, "restore")) {
+    if (!strcmp(sub, "restore")) { /* every shipped preset, or one, written again */
         int n = 0, i;
-        if (argc > 2) return cli_fail("usage: preset restore  (writes every shipped preset again)%s", "");
-        if (presets_ship(1, &n)) return 1;
+        const char *only = argc > 2 ? argv[2] : NULL;
+        if (argc > 3) return cli_fail("usage: preset restore [NAME]  (writes the shipped presets, or one, again)%s", "");
+        if (only && shipped_index(only) < 0)
+            return cli_fail("'%s' is not a preset shipped with the program (`preset list`)", only);
+        if (presets_sync(1, only, &n)) return 1;
         printf("Restored %d shipped preset%s in %s:", n, n == 1 ? "" : "s", dir);
         cli_json_begin_arr("restored");
         for (i = 0; cli_shipped_presets[i].name; i++) {
+            if (only && strcmp(only, cli_shipped_presets[i].name)) continue;
             printf(" %s", cli_shipped_presets[i].name);
             cli_json_str(NULL, cli_shipped_presets[i].name);
         }
@@ -329,11 +462,16 @@ int cmd_preset(cli_state *st, int argc, char **argv) {
             v = preset_read(name, &n, summary, sizeof summary);
             for (k = 0; k < n && strlen(line) < 500; k++)
                 snprintf(line + strlen(line), sizeof line - strlen(line), "%s%s", k ? " " : "", v[k]);
-            printf("  %-20s %s\n", name, summary[0] ? summary : line);
-            cli_json_begin_obj(NULL);
-            cli_json_str("name", name);
-            cli_json_str("summary", summary);
-            cli_json_str("args", line);
+            {
+                int newer = newer_shipped(name);
+                printf("  %-20s %s%s\n", name, summary[0] ? summary : line,
+                       newer ? "  (edited; the program ships another version)" : "");
+                cli_json_begin_obj(NULL);
+                cli_json_str("name", name);
+                cli_json_str("summary", summary);
+                cli_json_str("args", line);
+                cli_json_bool("newer_shipped", newer);
+            }
             cli_json_end_obj();
             preset_free(v, n);
             free(files[i]);
@@ -350,6 +488,7 @@ int cmd_preset(cli_state *st, int argc, char **argv) {
         int n = 0, k;
         char **v = preset_read(argv[2], &n, summary, sizeof summary);
         if (!v) return cli_fail("no preset named '%s' (`preset list`)", argv[2]);
+        say_newer_shipped(argv[2]);
         if (summary[0]) printf("%s: %s\n", argv[2], summary);
         printf("new --preset %s =", argv[2]);
         for (k = 0; k < n; k++) printf(strpbrk(v[k], " \t\"") ? " \"%s\"" : " %s", v[k]);
