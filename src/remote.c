@@ -1511,7 +1511,7 @@ static int r_reinit(cli_state *st, int argc, char **argv) {
 static int r_set(cli_state *st, int argc, char **argv) {
     req r;
     reply rp;
-    int i, rc, gen = 0, train = 0;
+    int i, rc, train = 0;
     char changed[600] = "";
     size_t w = 0;
     const char *norm = NULL;
@@ -1523,7 +1523,7 @@ static int r_set(cli_state *st, int argc, char **argv) {
         int j = i, g2 = cli_gen_setting(argc, argv, &j, &gs);
         if (g2 < 0) return 1;
         if (g2 > 0) {
-            gen = 1;
+            continue; /* in gs */
         } else if (!strcmp(argv[i], "normalize")) {
             norm = argv[i + 1];
         } else if (nmz_train_setting_index(argv[i]) >= 0) {
@@ -1534,11 +1534,10 @@ static int r_set(cli_state *st, int argc, char **argv) {
             return cli_fail("unknown setting '%s' (see `help set`)", argv[i]);
         }
     }
-    if (gs.has_chat_user || gs.has_chat_agent)
-        return cli_fail("chat-user and chat-agent are set on a model file on this computer, where chat runs (`save "
-                        "FILE` downloads this model)%s",
-                        "");
-    if (gen && need_cap(st, "generate-settings", "set length, temperature or end")) return 1;
+    if ((gs.has_chat_user || gs.has_chat_agent) && need_cap(st, "chat", "set chat-user or chat-agent")) return 1;
+    if ((gs.has_length || gs.has_temperature || gs.has_end) &&
+        need_cap(st, "generate-settings", "set length, temperature or end"))
+        return 1;
     if (train && need_cap(st, "training-settings", "set a training setting")) return 1;
     begin(&r, "models.set");
     nmzp_mw_kstr(&r.w, "name", st->remote.model);
@@ -1546,6 +1545,8 @@ static int r_set(cli_state *st, int argc, char **argv) {
     if (gs.has_length) nmzp_mw_kint(&r.w, "length", gs.length); /* 0: none */
     if (gs.has_temperature) nmzp_mw_kfloat(&r.w, "temperature", gs.temperature);
     if (gs.has_end) nmzp_mw_kstr(&r.w, "end", gs.end);
+    if (gs.has_chat_user) nmzp_mw_kstr(&r.w, "chat_user", gs.chat_user); /* "": none */
+    if (gs.has_chat_agent) nmzp_mw_kstr(&r.w, "chat_agent", gs.chat_agent);
     if (train) { /* {"lr": "0.005", ...}: the words and values as `set` takes them */
         nmzp_mw_key(&r.w, "settings");
         nmzp_mw_map(&r.w);
@@ -1559,7 +1560,13 @@ static int r_set(cli_state *st, int argc, char **argv) {
         return rc;
     }
     if (norm) printf("Normalization: %s (fitted at the next train)\n", nmzp_get_str(rp.v, "normalize") ? nmzp_get_str(rp.v, "normalize") : norm);
-    if (gen) {
+    if (gs.has_chat_user || gs.has_chat_agent) {
+        const nmzp_val *cv = nmzp_get(rp.v, "chat");
+        const char *u = nmzp_get_str(cv, "user"), *ag = nmzp_get_str(cv, "agent");
+        printf("Chat: ");
+        cli_print_chat_text(u && *u ? u : NULL, ag && *ag ? ag : NULL);
+    }
+    if (gs.has_length || gs.has_temperature || gs.has_end) {
         const nmzp_val *gv = nmzp_get(rp.v, "generate");
         long long gl = 0;
         double gt = 0;
@@ -1584,6 +1591,78 @@ static int r_set(cli_state *st, int argc, char **argv) {
     st->remote.fetched = 0; /* the stored settings changed: fetched again for show */
     reply_free(&rp);
     return 0;
+}
+
+/* ------------------------------------------------------------------ chat */
+
+int cli_remote_chat_open(cli_state *st, char *sid, size_t n) {
+    req r;
+    reply rp;
+    int rc;
+    if (!need_model(st) || need_cap(st, "chat", "chat")) return 1;
+    begin(&r, "chat.open");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    if (remote_call(st, &r, &rp) != 0) {
+        rc = server_error(st, &rp);
+        reply_free(&rp);
+        return rc;
+    }
+    snprintf(sid, n, "%s", nmzp_get_str(rp.v, "session") ? nmzp_get_str(rp.v, "session") : "");
+    reply_free(&rp);
+    if (!sid[0]) return cli_fail("chat: %s gave no session", cli_remote_where(st));
+    cli_timing("chat: session %s on the server", sid);
+    return 0;
+}
+
+static int chat_piece(void *user, const void *p, size_t n) { return cli_chat_piece(user, (const char *)p, n); }
+
+int cli_remote_chat_turn(cli_state *st, const char *sid, const nmz_gen_opts *g, cli_answer *a, int *reused) {
+    req r;
+    reply rp;
+    nmzp_client *c = remote_client(st);
+    nmzp_val *head = NULL, *end = NULL;
+    nmzp_error e;
+    int k, rc;
+    long long v = 0;
+    *reused = 0;
+    begin(&r, "chat.turn");
+    nmzp_mw_kstr(&r.w, "session", sid);
+    if (nmzp_utf8_valid(g->prime, strlen(g->prime))) nmzp_mw_kstr(&r.w, "prime", g->prime);
+    else nmzp_mw_kbin(&r.w, "prime", g->prime, strlen(g->prime)); /* a byte-level model's answer, as bytes */
+    nmzp_mw_kint(&r.w, "length", g->length);
+    nmzp_mw_kfloat(&r.w, "temperature", g->temperature);
+    nmzp_mw_kint(&r.w, "top_k", g->top_k);
+    nmzp_mw_kint(&r.w, "seed", (long long)g->seed);
+    if (g->context > 0) nmzp_mw_kint(&r.w, "context", g->context);
+    nmzp_mw_key(&r.w, "stop");
+    nmzp_mw_arr(&r.w);
+    for (k = 0; k < g->n_stops; k++) nmzp_mw_str(&r.w, g->stops[k]);
+    nmzp_mw_end_arr(&r.w);
+    nmzp_mw_end_map(&r.w);
+    memset(&rp, 0, sizeof rp);
+    memset(&e, 0, sizeof e);
+    if (!c) snprintf(e.message, sizeof e.message, "%s", st->remote.no_login ? "" : "out of memory");
+    rc = c ? nmzp_call_download_end(c, &r.b, &head, chat_piece, a, &end, &e) : -1;
+    nmzp_buf_free(&r.b);
+    nmzp_val_free(head);
+    if (rc != 0) {
+        printf("\n");
+        rp.status = rc;
+        rp.e = e;
+        return server_error(st, &rp);
+    }
+    if (nmzp_get_int(end, "reused", &v)) *reused = (int)v; /* positions of the prompt the server's cache gave */
+    nmzp_val_free(end);
+    return 0;
+}
+
+void cli_remote_chat_close(cli_state *st, const char *sid) {
+    req r;
+    reply rp;
+    begin(&r, "chat.close");
+    nmzp_mw_kstr(&r.w, "session", sid);
+    remote_call(st, &r, &rp); /* the server ends it with the connection anyway */
+    reply_free(&rp);
 }
 
 /* compare in remote mode: model `name`'s last-position-only pass over text, as trace events (models.trace
@@ -2100,7 +2179,7 @@ static int job_options(cli_state *st, int *argc, char **argv) {
 /* commands that run here only: they follow every number of one pass, or change a model in ways a server's
  * jobs do not */
 int cli_remote_local_only(int argc, char **argv) {
-    static const char *const k[] = {"chat", "import"}; /* step, gradcheck, compare, reinit, set: on the server */
+    static const char *const k[] = {"import"}; /* step, gradcheck, compare, reinit, set, chat: on the server */
     size_t i;
     if (argc < 1) return 0;
     for (i = 0; i < sizeof k / sizeof k[0]; i++)
@@ -2187,6 +2266,11 @@ int cli_remote_run(cli_state *st, int argc, char **argv, int *handled) {
             return 0;
         }
         return r_set(st, argc, argv);
+    }
+    if (!strcmp(c, "chat")) { /* the program's chat, its turns answered by a session on the server */
+        if (!need_model(st) || need_cap(st, "chat", "chat") || fetch(st)) return 1;
+        *handled = 0;
+        return 0;
     }
     if (!strcmp(c, "compare")) {
         *handled = 0; /* the program's compare: each model's structure and its trace from the server */

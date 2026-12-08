@@ -152,10 +152,14 @@ The first six rules are the same in every NeuroMZ repository.
   is a reverse proxy's job.
 - **`-m FILE` uploads only a changed file:** hashed (see the hash cache), checked with
   `models.describe`, uploaded only when `upload_sha256` differs, else each command adds a version.
-- **`chat` and `import` are local only,** refused remotely before any upload with the command to
-  run, built from the user's arguments (`neuromz --profile local -m FILE ...`; `save FILE` first
-  only when the model is not local). A server keeps no conversation cache, so remote chat would
-  re-encode the history every turn; the protocol has no import (import, then `load FILE`).
+- **`import` is local only,** refused remotely before any upload with the command to run, built
+  from the user's arguments (`neuromz --profile local ...`); the protocol has no import (import,
+  then `load FILE`).
+- **`chat` on a server is the local chat with its turns answered there:** the program keeps the
+  history and builds each prompt (one code path, so local and remote conversations are the same
+  text), and a chat session on the server (`chat.open`, `chat.turn`, `chat.close`) keeps the
+  model and its attention cache, so the prompt's common prefix with the last one is not encoded
+  again. The structure is fetched first for the format, the tokenizer and the context.
 - **`--profile local`** needs no `[local]` profile, so a hint can always name it.
 - **Server messages name the user's files**, not the datasets they became.
 
@@ -472,7 +476,9 @@ The first six rules are the same in every NeuroMZ repository.
   history is cut from the oldest turn, whole turns only, so it plus min(length, a third of the
   context) fits (characters or tokens; a recurrent model has no window). Turns are printed as the
   model reads them. It uses the model's stored settings; `--say TEXT` (repeatable) scripts a turn.
-  The prefixes are set on a local file: chat runs locally.
+  The answer is printed as it is generated (spaces and newlines around it held back, as the
+  history keeps it trimmed); a generation session keeps the cache between turns, here and on a
+  server.
 
 ## Server commands
 

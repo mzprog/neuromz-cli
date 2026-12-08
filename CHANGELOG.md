@@ -12,6 +12,12 @@ and `--explain`.
 
 ### Changed
 
+- **`chat` works on a server too,** the same conversation as on this
+  computer: `set chat-user`/`chat-agent` store the format with the
+  server's model, and the turns run in a chat session there that keeps
+  the model's attention cache, so a turn encodes only its new text. Locally
+  too the cache is now kept between turns, and the answer is printed as it
+  is generated. `--json`: each turn's `cached` positions.
 - **Training settings are visible and editable:** `show` lists the main ones
   (optimizer, lr, schedule, batch, epochs, loss) and `show --full` all 24;
   `set lr 0.005 batch 16` stores them with the model (locally and on a

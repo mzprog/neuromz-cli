@@ -387,7 +387,12 @@ Assistant: ...
 ```
 
 Character models and BPE models chat the same way; a model without the two
-prefixes is refused, with the `set` command to run.
+prefixes is refused, with the `set` command to run. The answer is printed
+as it is generated, and the model's attention cache is kept between turns,
+so a turn encodes only its new text. On a server (`--profile srv -m NAME
+chat`) the conversation is the same: the format is stored with the
+server's model (`set chat-user ...` there), and the turns run in a chat
+session on the server that keeps the cache; it ends with the chat.
 
 ## 4. Creating a model
 
@@ -677,7 +682,8 @@ output a group matters for. Remotely it is a job too.
 | `show`, `show params`, `show vocab`, `show weights`, `show filters`, `show sample N` | shown here from the model's structure (its layers, shapes and vocabulary, no weights: 1.1 MiB for GPT-2 small instead of 476) and only the values the view prints; `show sample` predicts on the server |
 | `show gates`, `show attention` | refused: they run every weight over a text here; `save` the model, then show it with `--profile local -m FILE` |
 | `step`, `gradcheck`, `compare NAME...`, `reinit`, `set` | on the server: `step` changes the model's current version in place, with no new version per step, and keeps its optimizer state, so the next step goes on from it; `set` (the training settings) is in place too, `reinit` makes a new version. The three are refused while a training job of the model is queued or running (`jobs wait ID` first). `gradcheck` and `compare` only read |
-| `chat`, `import` | local only: refused before anything is uploaded, with the command to run instead: `chat runs locally: neuromz --profile local chat --say Hi` |
+| `chat` | a chat session on the server (capability `chat`): the same turns and answers as locally, streamed; the session keeps the model's cache between turns and ends with the chat |
+| `import` | local only: refused before anything is uploaded, with the command to run instead: `import runs locally: neuromz --profile local import DIR` |
 | `train FILE.csv` on a text model | the rows, as locally: uploaded as a csv dataset, each row input + output with the output counted |
 
 ### Jobs without waiting, batches

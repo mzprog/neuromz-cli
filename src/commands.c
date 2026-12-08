@@ -926,8 +926,9 @@ static void put_quoted(const char *s) {
     putchar('"');
 }
 
-void cli_print_chat_format(const nmz_net *net) {
-    const char *u = nmz_net_chat_user(net), *a = nmz_net_chat_agent(net);
+void cli_print_chat_format(const nmz_net *net) { cli_print_chat_text(nmz_net_chat_user(net), nmz_net_chat_agent(net)); }
+
+void cli_print_chat_text(const char *u, const char *a) {
     if (!u && !a) {
         printf("none (set chat-user TEXT and chat-agent TEXT)\n");
     } else {
@@ -1342,8 +1343,10 @@ static const cmd k_cmds[] = {
      "  the history as user prefix + line + newline + agent prefix, and the model answers with its length and\n"
      "  temperature until its end text, the next user prefix, or the length (--length N; without one, chat\n"
      "  says so). The turns are printed as the model reads them. The history keeps the newest turns that fit\n"
-     "  the context window. --say TEXT (repeatable) plays scripted turns instead of reading them; /reset\n"
-     "  starts over, /quit ends. Defaults: the model's temperature (0.7 when it has none), top-k 40."},
+     "  the context window. The answer is printed as it is generated; the model's attention cache is kept\n"
+     "  between turns, so a turn encodes only its new text (on a server too: a chat session there, ended with\n"
+     "  the chat). --say TEXT (repeatable) plays scripted turns instead of reading them; /reset starts over,\n"
+     "  /quit ends. Defaults: the model's temperature (0.7 when it has none), top-k 40."},
     {"compare", cmd_compare, "compare MODEL.nmz [MODEL.nmz ...] (--text TEXT | --data FILE [--from K] [--chars N]) [--layer N] [--full]",
      "Gradient survival side by side: for each trained text model (e.g. an rnn, an lstm and a gru\n"
      "  trained on the same data), how much of the LAST character's loss gradient reaches the step k\n"

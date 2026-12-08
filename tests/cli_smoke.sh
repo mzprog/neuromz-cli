@@ -768,6 +768,7 @@ check 0 '^  chat         user "User: ", agent "Assistant: "$' "$B" -m "$T/bc.nmz
 check 0 "^Assistant: " "$B" -m "$T/bc.nmz" chat --say "Hi there" --say "What is two plus two?" --length 12 --seed 1
 check 0 "^User: What is two plus two?$" "$B" -m "$T/bc.nmz" chat --say "Hi there" --say "What is two plus two?" --length 12 --seed 1
 check 0 '"agent": ' "$B" --json -m "$T/bc.nmz" chat --say "Hi" --length 4
+check 0 '"cached": [1-9]' "$B" --json -m "$T/bc.nmz" chat --say "Hi" --say "Again" --length 4   # the second turn reuses the first's cache
 check 1 "temperature must be > 0" "$B" -m "$T/bc.nmz" chat --say "Hi" --temperature 0
 check 1 "unknown option" "$B" -m "$T/bc.nmz" chat --frob
 check 1 "no output length: set length N, or chat ... --length N" "$B" -m "$T/bc.nmz" chat --say "Hi"
@@ -1255,7 +1256,18 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     # generation settings on a server: the stored length, temperature and end; no length refused
     check 1 "no output length: set length N, or generate ... --length N" "$B" --profile srv -m b generate User:
     check 0 "^Generation: length 7, temperature 0.6, end \"x\"$" "$B" --profile srv -m b set length 7 temperature 0.6 end x
-    check 1 "chat-user and chat-agent are set on a model file on this computer" "$B" --profile srv -m b set chat-user "U: "
+    # chat on the server: the format stored there, a session that keeps the cache, the program's own answers
+    check 1 "has no chat format" "$B" --profile srv -m b chat --say "Hi"
+    check 0 '^Chat: user "User: ", agent "Assistant: "$' "$B" --profile srv -m b set chat-user "User: " chat-agent "Assistant: "
+    check 0 '^  chat         user "User: ", agent "Assistant: "$' "$B" --profile srv -m b show
+    "$B" -m "$T/bc.nmz" set length 7 temperature 0.6 end x -o "$T/bc7.nmz" >/dev/null 2>&1
+    "$B" --profile srv -m b chat --say "Hi there" --say "What is two plus two?" --seed 1 2>/dev/null | tr -d '\r' |
+        grep -a -v "^Using model\|^=> " >"$T/rchat"
+    "$B" -m "$T/bc7.nmz" chat --say "Hi there" --say "What is two plus two?" --seed 1 2>/dev/null | tr -d '\r' >"$T/lchat"
+    check 0 "" diff "$T/rchat" "$T/lchat"   # the same conversation, word for word
+    check 0 "^Assistant: " cat "$T/rchat"
+    check 0 '"cached": [1-9]' "$B" --json --profile srv -m b chat --say "Hi there" --say "What is two plus two?" --seed 1
+    check 1 "chat needs a text model" "$B" --profile srv -m sm-xor chat --say "Hi"
     "$B" --profile srv -m b generate User: --seed 2 --continuation 2>/dev/null | tr -d '\r' | grep -a -v "^Using model\|^(generated on\|^=> " >"$T/rgs"
     "$B" -m "$T/b.nmz" generate User: --seed 2 --continuation --length 7 --temperature 0.6 --end x 2>/dev/null | tr -d '\r' >"$T/lgs"
     check 0 "" cmp "$T/rgs" "$T/lgs"
@@ -1302,7 +1314,6 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 1 "has a training job queued or running" "$B" --profile srv -m sm-names reinit 3
     "$B" --profile srv jobs cancel "$RJ" >/dev/null 2>&1
     "$B" --profile srv jobs wait "$RJ" >/dev/null 2>&1
-    check 1 "^error: chat runs locally: neuromz --profile local chat --say Hi$" "$B" --profile srv chat --say "Hi"
     # on the server: a text model's CSV rows, the validation rows taken at random
     check 0 "^text 64 -> embed 16 -> block 16 -> out 35   (" "$B" --profile srv new text 64 16:embed 16:heads=2 35:out --vocab "$T/chat.csv" --seed 42 --name sm-chat
     check 0 "^30 rows: 27 train, 3 validate (taken at random" "$B" --profile srv -m sm-chat train "$T/chat.csv" --epochs 1

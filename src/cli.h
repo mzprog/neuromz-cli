@@ -182,6 +182,7 @@ int cli_gen_setting(int argc, char **argv, int *i, cli_gen_set *gs);
 void cli_print_gen_settings(int length, double temperature, const char *end); /* one line, with its newline */
 void cli_json_gen(int length, double temperature, const char *end);
 void cli_print_chat_format(const nmz_net *net); /* `chat user "..." agent "..."`, or how to set them; --json "chat" */
+void cli_print_chat_text(const char *user, const char *agent); /* the same from the prefixes (NULL: none) */
 void cli_print_text_line(const char *line, long long params); /* after `new text` */           /* --json: "generate": {...} */
 void cli_text_escape(int on);                         /* generate --escape */
 void cli_put_text(const char *p, size_t n);           /* generated text, escaped with --escape */
@@ -444,8 +445,23 @@ void print_attn_trace(const nmz_trace_recorder *rec, const nmz_vocab *v, const p
                       int head, const double *grad_e, const nmz_net *net);
 /* cmd_seq.c: commands for sequence models */
 int cmd_compare(cli_state *st, int argc, char **argv);
-/* cmd_chat.c: a conversation with a BPE text model */
+/* cmd_chat.c: a conversation with a text model, here or on a server */
 int cmd_chat(cli_state *st, int argc, char **argv);
+/* a chat answer as it arrives: printed without the spaces and newlines around it (leading ones skipped, trailing
+ * ones held back until more text follows); text is what was printed, the answer the history keeps */
+typedef struct cli_answer {
+    char *text;
+    size_t len, cap;
+    char *held;
+    size_t n_held, cap_held;
+    int started, oom;
+} cli_answer;
+int cli_chat_piece(void *user, const char *p, size_t n); /* user: a cli_answer; non-zero: out of memory */
+/* a chat session on the server (chat.open, chat.turn, chat.close): 0, or non-zero with the error printed.
+ * The turn sends g's prime, length, temperature, top-k, seed, context and stops and streams the answer to a */
+int cli_remote_chat_open(cli_state *st, char *sid, size_t n);
+int cli_remote_chat_turn(cli_state *st, const char *sid, const nmz_gen_opts *g, cli_answer *a, int *reused);
+void cli_remote_chat_close(cli_state *st, const char *sid);
 int show_gates(cli_state *st, int argc, char **argv);
 int show_attention(cli_state *st, int argc, char **argv);
 int show_params(cli_state *st);

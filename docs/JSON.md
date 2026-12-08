@@ -165,7 +165,7 @@ event with `type`, `layer`, and only what applies (`time_step`, `detail`,
 
 `generate`: one running text: `text` (and `cached_tokens` in a shell
 session); several (`--count`): `texts` (`seed`, `text`); a line-per-item
-model: `items` (`text`, `known`). `chat --say`: the turns (`user`, `agent`).
+model: `items` (`text`, `known`). `chat --say`: the turns (`user`, `agent`, `cached`: positions of the prompt the session's cache gave).
 `set` and `show` of a text model: `chat` (`user`, `agent`: the turn format, `""` = none).
 `preset list`: `presets` (`name`, `summary`: the file's first comment, `args`); `preset show`: `summary`,
 `args`, `training` (the model's training settings, as `show`'s); `preset restore`: `restored` (the names written).
@@ -229,11 +229,11 @@ fields of what each job made. `release`: `freed_mb`, `held_mb`,
  "error": {"message": "cannot read data: no file /home/me/missing.csv"}}
 ```
 
-A local-only command (`chat`, `import`) asked of a server is refused before anything is sent:
+A local-only command (`import`) asked of a server is refused before anything is sent:
 
 ```json
 {"ok": false, "server": {"host": "127.0.0.1:41055", "profile": "srv"}, "model": null, "steps": [],
- "error": {"message": "chat runs locally: neuromz --profile local --json chat --say Hi"}}
+ "error": {"message": "import runs locally: neuromz --profile local --json import gpt2-dir"}}
 ```
 
 `test 1 1` (numbers where a data file goes):

@@ -235,7 +235,7 @@ EOF
     run ok --profile srv -m jx set lr 0.1
     run ok --profile srv -m jx reinit 3
     run ok --profile srv -m names.nmz compare names --text anna
-    run fail --profile srv chat --say Hi                         # refused before anything is sent
+    run fail --profile srv import gpt2-dir                       # local only: refused before anything is sent
     run ok --profile srv models delete jx
 fi
 

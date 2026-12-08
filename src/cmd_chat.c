@@ -1,4 +1,5 @@
-/* cmd_chat.c — `chat`: a conversation with a text model (characters or byte-level BPE tokens), in local mode.
+/* cmd_chat.c — `chat`: a conversation with a text model (characters or byte-level BPE tokens), on this computer
+ * or on a server (the same conversation, the same output).
  *
  * The turn format is data stored with the model: a user prefix and an agent prefix (`new ... --chat-user TEXT
  * --chat-agent TEXT`, or `set chat-user TEXT`, `set chat-agent TEXT`). Every turn the program writes the history,
@@ -9,7 +10,11 @@
  * and the model continues with its length and temperature. Its answer ends at the model's end text, at the next
  * user prefix (cut there), or after the length. An answer is followed by a newline in the history unless it ends
  * with one or the user prefix starts with one. The history keeps the newest turns that fit the context window
- * with room for the answer; older turns are dropped (and said so). */
+ * with room for the answer; older turns are dropped (and said so).
+ *
+ * The answer is printed as it is generated. A generation session keeps the model's attention cache between
+ * turns (here, or on the server: chat.open, chat.turn, chat.close), so a turn encodes only the text that is new
+ * since the last one. */
 #include "cli.h"
 
 #include <stdlib.h>
@@ -64,15 +69,43 @@ static size_t count_units(const nmz_bpe *b, const char *s) {
     return n;
 }
 
-/* the answer without the spaces and newlines around it */
-static char *trim_answer(char *s) {
-    size_t n;
-    char *a = s;
-    while (*a == ' ' || *a == '\n') a++;
-    if (a != s) memmove(s, a, strlen(a) + 1);
-    n = strlen(s);
-    while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == ' ' || s[n - 1] == '\r')) s[--n] = '\0';
-    return s;
+static int append(char **p, size_t *len, size_t *cap, const char *s, size_t n) {
+    if (*len + n + 1 > *cap) {
+        size_t c = *cap ? *cap : 64;
+        char *q;
+        while (c < *len + n + 1) c *= 2;
+        if (!(q = realloc(*p, c))) return 1;
+        *p = q;
+        *cap = c;
+    }
+    memcpy(*p + *len, s, n);
+    *len += n;
+    (*p)[*len] = '\0';
+    return 0;
+}
+
+int cli_chat_piece(void *user, const char *p, size_t n) {
+    cli_answer *a = (cli_answer *)user;
+    size_t i;
+    for (i = 0; i < n && !a->oom; i++) {
+        char c = p[i];
+        int space = c == ' ' || c == '\n' || c == '\r';
+        if (!a->started && (c == ' ' || c == '\n')) continue;
+        a->started = 1;
+        if (space) {
+            a->oom = append(&a->held, &a->n_held, &a->cap_held, &c, 1);
+            continue;
+        }
+        if (a->n_held) {
+            fwrite(a->held, 1, a->n_held, stdout);
+            a->oom = append(&a->text, &a->len, &a->cap, a->held, a->n_held);
+            a->n_held = 0;
+        }
+        putchar(c);
+        a->oom |= append(&a->text, &a->len, &a->cap, &c, 1);
+    }
+    fflush(stdout);
+    return a->oom; /* out of memory: the generation stops */
 }
 
 int cmd_chat(cli_state *st, int argc, char **argv) {
@@ -81,12 +114,13 @@ int cmd_chat(cli_state *st, int argc, char **argv) {
     const nmz_bpe *b;
     format f;
     turn *t = NULL;
-    int n = 0, cap = 0, i, n_say = 0, rc = 0, ctx, turned = 0;
+    int n = 0, cap = 0, i, n_say = 0, rc = 0, ctx, turned = 0, remote = st->remote.active;
     const char **say = NULL;
     uint64_t seed = 1;
     long v;
     double d;
-    if (!cli_need_net(st)) return 1;
+    char sid[40] = ""; /* a server's chat session */
+    if (!cli_need_net(st)) return 1; /* on a server: the model's structure, fetched (its format, tokenizer) */
     b = nmz_net_tokenizer(st->net);
     if ((!b && !nmz_net_vocab(st->net)) || !nmz_net_is_sequence(st->net))
         return cli_fail("chat needs a text model (new text ..., or an imported model)%s", NULL);
@@ -140,14 +174,21 @@ int cmd_chat(cli_state *st, int argc, char **argv) {
         return cli_fail("no output length: set length N, or chat ... --length N%s", "");
     }
     ctx = nmz_net_context_length(st->net); /* 0: no window (a recurrent model) */
+    if (remote ? cli_remote_chat_open(st, sid, sizeof sid) != 0
+               : !st->gen && nmz_gen_session_new(st->net, &st->gen) != NMZ_OK) {
+        if (!remote) cli_lib_fail("chat");
+        free(say);
+        return 1;
+    }
     if (st->interactive && !n_say) {
         printf("Chat with the model (");
         if (ctx > 0) printf("context %d %s, ", ctx, b ? "tokens" : "characters");
         printf("temperature %g, top-k %d). /reset starts over, /quit or Ctrl-D ends.\n", (double)g.temperature, g.top_k);
     }
     for (i = 0;; i++) {
-        char *line = NULL, *prompt = NULL, *answer = NULL;
-        int from = 0;
+        char *line = NULL, *prompt = NULL;
+        int from = 0, reused = 0, failed;
+        cli_answer a;
         if (n_say) {
             if (i >= n_say) break;
             line = cli_strdup(say[i]);
@@ -171,7 +212,7 @@ int cmd_chat(cli_state *st, int argc, char **argv) {
         }
         if (!strcmp(line, "/reset")) {
             turns_free(t, n);
-            n = 0;
+            n = 0; /* the next prompt shares nothing with the cache: it is encoded anew */
             printf("(a new conversation)\n");
             free(line);
             continue;
@@ -203,21 +244,42 @@ int cmd_chat(cli_state *st, int argc, char **argv) {
         g.prime = prompt;
         g.seed = seed + (uint64_t)i;
         if (ctx > 0) g.context = ctx;
-        if (nmz_net_generate(st->net, &g, &answer, NULL) != NMZ_OK) { /* a character the model does not know, say */
-            cli_lib_fail("chat");
+        memset(&a, 0, sizeof a);
+        fputs(f.agent, stdout); /* the answer follows as it is generated */
+        fflush(stdout);
+        if (remote) {
+            failed = cli_remote_chat_turn(st, sid, &g, &a, &reused);
+        } else {
+            char *out = NULL;
+            g.on_text = cli_chat_piece;
+            g.user = &a;
+            failed = nmz_gen_session_generate(st->gen, &g, &out, NULL) != NMZ_OK;
+            free(out);
+            reused = nmz_gen_session_reused(st->gen);
+            if (failed) { /* a character the model does not know, say */
+                printf("\n");
+                cli_lib_fail("chat");
+            }
+        }
+        free(a.held);
+        if (failed || a.oom) {
+            if (!failed) cli_fail("out of memory%s", NULL);
+            free(a.text);
             free(prompt);
             free(line);
             rc = 1;
             if (n_say || !st->interactive) break;
             continue;
         }
-        trim_answer(answer);
-        printf("%s%s\n", f.agent, answer);
+        printf("\n");
         fflush(stdout);
-        if (!turned) cli_json_begin_arr("turns"); /* --json: {user, agent} per turn */
+        if (!a.text) a.text = cli_strdup("");
+        cli_timing("chat: %d positions of the prompt from the session's cache", reused);
+        if (!turned) cli_json_begin_arr("turns"); /* --json: {user, agent, cached} per turn */
         cli_json_begin_obj(NULL);
         cli_json_str("user", line);
-        cli_json_str("agent", answer);
+        cli_json_str("agent", a.text ? a.text : "");
+        cli_json_int("cached", reused);
         cli_json_end_obj();
         turned = 1;
         if (from > 0) { /* forget what no longer fits */
@@ -231,7 +293,7 @@ int cmd_chat(cli_state *st, int argc, char **argv) {
             if (!p) {
                 free(prompt);
                 free(line);
-                free(answer);
+                free(a.text);
                 rc = cli_fail("out of memory%s", NULL);
                 break;
             }
@@ -239,11 +301,12 @@ int cmd_chat(cli_state *st, int argc, char **argv) {
             cap = c2;
         }
         t[n].user = line;
-        t[n].agent = answer;
+        t[n].agent = a.text;
         n++;
         free(prompt);
     }
     if (turned) cli_json_end_arr();
+    if (remote) cli_remote_chat_close(st, sid);
     turns_free(t, n);
     free(t);
     free(say);
