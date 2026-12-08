@@ -27,6 +27,9 @@ and `--explain`.
   broke off goes on from `FILE.part`, in the same run or a later `save`; a
   part of another version is found by the hash and the model downloaded
   again from the start.
+- **`load FILE` on a server streams the file** as it is read, as `import`
+  does with its files: uploading GPT-2's 476 MiB model, the program holds
+  7.6 MiB at most instead of 493 MiB.
 - **A server's model is described without room for its values:** its
   structure is read as a structure-only net (the library's streaming
   reader), and the values `show weights` asks for are given memory as they

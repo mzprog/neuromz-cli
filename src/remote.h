@@ -27,6 +27,8 @@ nmzp_mw *remote_begin(cli_state *st, req *r, const char *op);
 int remote_call(cli_state *st, req *r, reply *rp);
 /* the request with a stream of n bytes (§8.1): "size" added, the map closed (remote_data.c) */
 int upload(cli_state *st, req *r, const void *data, size_t n, reply *rp);
+/* the same, the stream the n bytes of the open file `in` from where it is, read as they are sent */
+int upload_file(cli_state *st, req *r, FILE *in, long long n, reply *rp);
 void remote_json_val(const char *k, const nmzp_val *v); /* --json: a server's value as it is */
 int remote_download(cli_state *st, req *r, nmzp_buf *out, reply *rp);
 /* the same, each piece to write(user, p, n) as it arrives (nothing held in memory) */

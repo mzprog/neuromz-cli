@@ -160,6 +160,23 @@ int upload(cli_state *st, req *r, const void *data, size_t n, reply *rp) {
     return rp->status;
 }
 
+long file_read(void *user, void *buf, size_t max) {
+    size_t k = fread(buf, 1, max, (FILE *)user);
+    return k ? (long)k : (ferror((FILE *)user) ? -1 : 0);
+}
+
+int upload_file(cli_state *st, req *r, FILE *in, long long n, reply *rp) {
+    nmzp_client *c = remote_client(st);
+    memset(rp, 0, sizeof *rp);
+    nmzp_mw_kint(&r->w, "size", n);
+    nmzp_mw_end_map(&r->w);
+    cli_timing("%s: request built", r->op);
+    rp->status = c ? nmzp_call_upload(c, &r->b, (uint64_t)n, file_read, in, &rp->v, &rp->e) : -1;
+    nmzp_buf_free(&r->b);
+    cli_timing("%s: %.1f MiB sent, answered", r->op, (double)n / 1048576.0);
+    return rp->status;
+}
+
 /* a dataset upload's request (§8.1): resumable from offset when the server can, compressed when it takes
  * zstd and the program may; the stream is data[offset .. total) */
 typedef struct memrd {

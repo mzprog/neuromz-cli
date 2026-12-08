@@ -41,6 +41,7 @@ int need_model(cli_state *st);
 void random_name(char *out, size_t n, const char *prefix);
 void name_from_file(const char *file, char *out, size_t n);
 char *read_all(const char *path, size_t *n);
+long file_read(void *user, void *buf, size_t max); /* nmzp_read_fn of a FILE * */
 int remote_file_sha256(const char *file, char hex[65]); /* through client.hashes; 0 = ok */
 int remote_data(cli_state *st, const char *spec, int want_test, int sequence, char *out, size_t n);
 int model_info(cli_state *st, reply *rp);

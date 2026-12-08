@@ -203,16 +203,16 @@ static int r_load_file(cli_state *st, const char *file) {
         }
         reply_free(&rp);
     }
-    {
-        size_t n;
-        char *data = read_all(file, &n);
-        if (!data) return cli_fail_file(NULL, file);
+    { /* the file as it is read: the program never holds it whole */
+        const long long n = cli_file_size(file);
+        FILE *in = n >= 0 ? cli_fopen(file, "rb") : NULL;
+        if (!in) return cli_fail_file(NULL, file);
         begin(&r, "models.upload");
         nmzp_mw_kstr(&r.w, "name", name);
         nmzp_mw_kstr(&r.w, "save", st->remote.save[0] ? st->remote.save : "server");
         nmzp_mw_kbool(&r.w, "overwrite", 1);
-        upload(st, &r, data, n, &rp);
-        free(data);
+        upload_file(st, &r, in, n, &rp);
+        fclose(in);
     }
     if (rp.status != 0) {
         int rc = server_error(st, &rp);
@@ -1680,11 +1680,6 @@ static int r_set(cli_state *st, int argc, char **argv) {
 }
 
 /* ---------------------------------------------------------------- import */
-
-static long file_read(void *user, void *buf, size_t max) {
-    size_t k = fread(buf, 1, max, (FILE *)user);
-    return k ? (long)k : (ferror((FILE *)user) ? -1 : 0);
-}
 
 /* one of an import's files on the server: what it holds already is not sent again (models.import_offset), the
  * rest goes from there, and a lost connection resumes from what arrived. 0, or 1 with the error printed */
