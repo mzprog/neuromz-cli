@@ -188,7 +188,7 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     tk = nmz_net_tokenizer(st->net);
     if ((!v && !tk) || !nmz_net_is_sequence(st->net))
         return fail("generate needs a text model (see `new --preset names-lstm`)%s", NULL);
-    g = nmz_net_gen_opts(st->net); /* the model's length, temperature and end (247) */
+    g = nmz_net_gen_opts(st->net); /* the model's length, temperature and end */
     if (cli_generate_text(argc, argv, &g.prime, &prime_buf)) return 1;
     for (i = 1; i < argc; i++) {
         const char *a = argv[i], *val;
@@ -217,7 +217,7 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
             rc = 1;
             goto out;
         }
-        if (!strcmp(a, "--end")) { /* this run's end text instead of the model's (247) */
+        if (!strcmp(a, "--end")) { /* this run's end text instead of the model's */
             g.stop = *val ? val : NULL;
         } else if (!strcmp(a, "--top-p")) {
             if (!cli_parse_double(val, &d) || d < 0 || d > 1) {
@@ -285,7 +285,7 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     }
     g.stops = (const char *const *)stops;
     g.n_stops = n_stops;
-    if (g.length <= 0) { /* 247: no default length */
+    if (g.length <= 0) { /* no default length */
         rc = fail("no output length: set length N, or generate ... --length N%s", "");
         goto out;
     }
