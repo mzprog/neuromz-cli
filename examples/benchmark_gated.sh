@@ -34,12 +34,16 @@ run() {
         i=$((i + 1))
     done
     # V:out below is the output of a model whose vocabulary is the data's characters: its size, from new's message
-    V=$("$B" new text 8 embed:4 4:rnn 1:out --vocab "$data" 2>&1 | sed -n 's/.*has \([0-9]*\) characters.*/\1/p')
+    norm=""   # the vocabulary after the model's text normalisation, if any
+    case " $newargs " in *" --strip-diacritics "*) norm="$norm --strip-diacritics" ;; esac
+    case " $newargs " in *" --unify-alef "*) norm="$norm --unify-alef" ;; esac
+    # shellcheck disable=SC2086
+    V=$("$B" new text 8 embed:4 4:rnn 1:out --vocab "$data" $norm 2>&1 | sed -n 's/.*has \([0-9]*\) characters.*/\1/p')
     newargs=$(printf '%s' "$newargs" | sed "s/V:out/$V:out/")
     # shellcheck disable=SC2086
-    "$B" new $newargs --vocab "$data" -o "$OUT/$name.nmz" | grep -E "^text "
+    "$B" new $newargs --vocab "$data" --seed 42 -o "$OUT/$name.nmz" | grep -E "^text "   # seed 42: the same run every time
     start=$(date +%s)
-    "$B" -m "$OUT/$name.nmz" train "$data" -o "$OUT/$name.nmz" --quiet | grep -E "Early stop|Finished|validation \\("
+    "$B" -m "$OUT/$name.nmz" train "$data" -o "$OUT/$name.nmz" --quiet | grep -E "Early stop|Trained|Stopped" || true
     end=$(date +%s)
     echo "   wall time for training: $((end - start)) s"
     # shellcheck disable=SC2086

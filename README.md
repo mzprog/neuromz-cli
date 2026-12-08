@@ -481,8 +481,9 @@ The data names are `cifar10` (training set for `train`, test set for
 `test`), `cifar10:train` and `cifar10:test`, read from
 `data/cifar-10-batches-bin/` (or `$NEUROMZ_DATA`). `cifar10-cnn` reaches
 about 65% test accuracy in 10 epochs; the VGG-style net about 82% after 10 of its 15
-epochs (measured on a GTX 1660 Ti: 30 s per epoch; on the CPU, an OpenMP build shares each
-sample's convolutions among the threads: 4.3x on six cores).
+epochs (measured on a GTX 1660 Ti with the earlier code, 30 s per epoch; on the CPU, an
+OpenMP build shares each sample's convolutions among the threads: 4.3x on six cores of the
+Windows machine; both wait for measurements with the current code).
 
 ## Text: a character RNN
 
@@ -1242,27 +1243,28 @@ Attention and the feed-forward net are matrix products; `nmz_matmul`
 computes them cache-blocked, keeping a 1 × 32 tile of the result in
 registers. It gives **bit-identical** results to the three-loop
 reference (same sum order; tested), which is also what makes the KV cache
-exact. `bench_matmul` (a library benchmark: `--target bench` in [neuromz](https://github.com/mzprog/neuromz)), one core of the i7-7500U:
+exact. `bench_matmul` (a library benchmark: `--target bench` in [neuromz](https://github.com/mzprog/neuromz)), one core of the i7-7500U
+(2026-12-08):
 
 | product (M × N × K), as in a D = 64 model | naive loops | blocked, 1 thread | speedup | GFLOP/s | 2 threads (OpenMP) |
 |---|---|---|---|---|---|
-| `x·W_qkv` 4096 × 192 × 64 | 40.5 ms | 5.75 ms | 7.0× | 17.5 | 3.20 ms (31.5 GFLOP/s) |
-| `a·W2` 4096 × 64 × 256 | 71.7 ms | 6.80 ms | 10.5× | 19.8 | 5.97 ms (22.5) |
-| `x·W1` 4096 × 256 × 64 | 59.9 ms | 8.98 ms | 6.7× | 14.9 | 4.71 ms (28.5) |
-| `dW1 = xᵀ·dz` 64 × 256 × 4096 | 488 ms | 13.5 ms | 36× | 9.9 | 7.01 ms (19.1) |
-| `dx = dz·W1ᵀ` 4096 × 64 × 256 | 64.5 ms | 6.93 ms | 9.3× | 19.4 | 3.45 ms (38.9) |
+| `x·W_qkv` 4096 × 192 × 64 | 41.7 ms | 4.39 ms | 9.5× | 22.9 | 3.05 ms (33.1 GFLOP/s) |
+| `a·W2` 4096 × 64 × 256 | 71.3 ms | 5.48 ms | 13.0× | 24.5 | 2.68 ms (50.2) |
+| `x·W1` 4096 × 256 × 64 | 60.4 ms | 6.72 ms | 9.0× | 20.0 | 3.55 ms (37.8) |
+| `dW1 = xᵀ·dz` 64 × 256 × 4096 | 496 ms | 10.8 ms | 46× | 12.5 | 6.54 ms (20.5) |
+| `dx = dz·W1ᵀ` 4096 × 64 × 256 | 64.7 ms | 5.52 ms | 11.7× | 24.3 | 2.71 ms (49.6) |
 
 (The naive weight-gradient loop reads A by columns; the blocked version
-copies Aᵀ once.) A 4 × 8 register tile, the textbook choice, came out at
-4–6 GFLOP/s — GCC kept it on the stack — and the plain row loop at 11–12.
+copies Aᵀ once.)
 
 `NMZ_OPENMP` builds the library with OpenMP (on by default in this
 program's build; the library's own build leaves it off and stays
 dependency-free). In the reference loops the row blocks of each product and the (row, head) pairs
 of attention are shared among threads, each number is still computed by
 one thread in the same order, so results stay bit-identical (all tests
-pass in both builds). One training epoch of a 113 k-weight model: 16.2 s
-on one thread, 11.2 s on 2 threads; 4 threads (hyper-threads) 14.6 s.
+pass in both builds). The library's `bench/run.sh` Transformer trains an epoch
+in 6.29 s on one thread with the reference loops, 4.92 s on 2 threads and 6.73 s on 4
+(hyper-threads); with the fast kernels, the program's default, 1.95 / 1.49 / 1.91 s.
 
 ## Tokens instead of characters: BPE, chat and GPT-2
 
@@ -1516,19 +1518,20 @@ $ ./build/neuromz -m cnn.nmz trace --sample 1
 
 ## Results
 
-The results below were measured with the reference CPU loops, before the
-fast kernels became the default; with the fast kernels the
-times are shorter and the losses differ in the last digits.
+Measured on 2026-12-08 with NeuroMZ 2.1.0-dev (library e363f76, program
+1966254), the fast CPU kernels on one thread (`OMP_NUM_THREADS=1`) of an
+Intel Core i7-7500U (2017 laptop, 2.7 GHz), GCC 12.2 `-O3`, seed 42, one run at
+a time on an otherwise idle machine. Training is deterministic: a run gives
+the same numbers every time on the same build.
 
 **MNIST** (`sh examples/benchmark_mnist.sh`): 60 000 training images, the
-10 000 test images, seed 42, one thread on an Intel Core i7-7500U (2017
-laptop, 2.7 GHz) built with `-O3`. Times include the whole-training-set loss
-measured after every epoch.
+10 000 test images. Times include the whole-training-set loss measured after
+every epoch.
 
 | model | parameters | epochs | test accuracy | training time |
 |---|---|---|---|---|
-| `--preset mnist-cnn` (conv 8 → pool → conv 16 → pool → 64 → 10), Adam, cosine | 27 562 | 3 | **98.8%** | 114 s (38 s/epoch) |
-| `--preset mnist-mlp` (784 → 128 → 10), Adam, cosine | 101 770 | 5 | **97.0%** | 100 s (20 s/epoch) |
+| `--preset mnist-cnn` (conv 8 → pool → conv 16 → pool → 64 → 10), Adam, cosine | 27 562 | 3 | **98.8%** | 31 s (10 s/epoch) |
+| `--preset mnist-mlp` (784 → 128 relu → 10), Adam, cosine | 101 770 | 5 | **97.7%** | 18 s (3.7 s/epoch) |
 
 Convolution is implemented twice: naive loops that mirror the formula, and
 im2col (receptive fields copied into a matrix, then contiguous matrix
@@ -1537,198 +1540,156 @@ products; the default). Both pass the same gradient checks and agree to
 
 | conv implementation | 1 epoch, 10 000 images |
 |---|---|
-| naive loops | 10.3 s |
-| im2col (default) | 5.0 s (2.1× faster; 2.1–2.4× over repeated runs) |
-
-With `-O2` instead of `-O3` im2col was only ~1.1× faster: GCC 12's `-O2` does
-not vectorise the inner loops, so `-O3` is the default.
+| naive loops | 9.35 s |
+| im2col (default) | 4.31 s (2.17× faster) |
 
 **Recurrent text models: RNN vs LSTM vs GRU** (`sh examples/benchmark_gated.sh`,
 part of `--target bench`): the same parameter budget for the three
-architectures (`128:rnn`, `64:lstm`, `75:gru`: ±3 %), seed 42, the same
-machine, one thread. The validation split is the last 10 % of each text;
-early stopping with patience 3. Learning rates are the best of a small sweep
-per architecture: RNN 0.003 (names; 0.006 gave 2.108) and 0.004 (books;
-0.008 was worse), LSTM and GRU 0.01 (better than 0.005 on names and than
-0.004/0.006 on Alice). Validation loss is in nats per character; lower is
-better.
+architectures (`128:rnn`, `64:lstm`, `75:gru`: ±3 %). The validation split is
+10 % of each text (for a list of names, names taken at random); early
+stopping with patience 3. Learning rates: RNN 0.003 (names) and 0.004 (books),
+LSTM and GRU 0.01 — the rates of the earlier sweeps; the library's
+[BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/2.1.0-dev/docs/BENCHMARKS.md)
+has the new sweeps, where the gated layers do better at half that rate.
+Validation loss is in nats per character; lower is better.
 
 | data | RNN (128:rnn) | LSTM (64:lstm) | GRU (75:gru) |
 |---|---|---|---|
-| English names (5163, 36 k chars) | 2.118 · ppl 8.31 · 26 s | **2.028** · ppl 7.60 · 38 s | 2.056 · ppl 7.81 · 19 s |
-| Arabic names (504, 2.7 k chars) | 2.660 · ppl 14.30 · 2 s | **2.460** · ppl 11.70 · 3 s | 2.464 · ppl 11.75 · 2 s |
-| Alice (145 k chars, state carried) | 1.638 · ppl 5.15 · 146 s | 1.614 · ppl 5.03 · 270 s | **1.580** · ppl 4.86 · 187 s |
-| Kalila wa-Dimna (240 k chars, Arabic) | 1.965 · ppl 7.14 · 235 s | 1.951 · ppl 7.03 · 421 s | **1.938** · ppl 6.95 · 160 s |
-| parameters (names / Alice / Kalila) | 26.2 k / 32.7 k / 29.1 k | 25.0 k / 32.1 k / 30.0 k | 25.6 k / 32.4 k / 30.0 k |
+| English names (5163, 36 k chars) | 1.995 · ppl 7.35 · 15 s | **1.974** · ppl 7.20 · 6 s | 1.985 · ppl 7.28 · 8 s |
+| Arabic names (504, 2.7 k chars) | 2.348 · ppl 10.46 · 0.7 s | 2.387 · ppl 10.88 · 0.3 s | **2.323** · ppl 10.21 · 0.5 s |
+| Alice (145 k chars, state carried) | 1.637 · ppl 5.14 · 47 s | **1.586** · ppl 4.88 · 18 s | 1.615 · ppl 5.03 · 20 s |
+| Kalila wa-Dimna (240 k chars, Arabic) | 1.953 · ppl 7.05 · 58 s | **1.909** · ppl 6.74 · 37 s | 1.930 · ppl 6.89 · 57 s |
+| parameters (names / Alice / Kalila) | 26.5 k / 32.9 k / 29.4 k | 25.2 k / 32.2 k / 30.1 k | 25.7 k / 32.6 k / 30.2 k |
 
-Stopping epochs (stopped / best): names 15/12, 17/14, 10/7; Arabic names
-16/13, 19/16, 15/12; Alice 17/14, 30/30 (the limit), 21/18; Kalila 18/15,
-26/23, 12/9. Also on Kalila: the 64-cell LSTM with `--strip-diacritics` 1.935
-(ppl 6.92, 45 instead of 53 characters; a slightly different task, see
+Stopping epochs (stopped / best): names 22/19, 10/7, 9/6; Arabic names
+10/7, 8/5, 9/6; Alice 20/19 (the limit), 12/9, 11/8; Kalila 17/14, 16/13,
+20/17. Also on Kalila: the 64-cell LSTM with `--strip-diacritics` 1.893 (ppl
+6.64, 45 instead of 53 characters; a slightly different task, see
 "Arabic prose" above), and two stacked LSTMs of 96 (`96:lstm dropout:0.1 96:lstm`,
-130 k parameters, 4.3× the others) **1.863** (ppl 6.44, 15 epochs, 865 s): on
+131 k parameters, 4.3× the others) **1.831** (ppl 6.24, 14 epochs, 115 s): on
 the largest text, more capacity helps more than the choice of cell.
 
-Honest summary: **the gated models win everywhere, but by small margins on
-the long texts** (0.01–0.06 nats per character on the books, 0.06–0.09 on
-English names) and by a lot on the small Arabic list (0.2: the gates seem
-to help most when data is scarce). The GRU is the best on both books and the faster of the
-two gated models; the LSTM learns more slowly (Alice: still improving at
-the 30-epoch limit). Orthogonal initialisation changed nothing measurable for
-the RNN (names 2.118 vs 2.112 with Glorot init, Alice 1.638 vs
-1.634). Character-level prediction is dominated by the last few characters,
-which is exactly where a vanilla RNN is fine; the long-range gradient that
-the LSTM keeps (`compare` above) is worth a few hundredths of a nat here.
+Honest summary: **the three cells are close at equal size** — 0.02–0.05
+nats per character on the books, where the LSTM leads, and within the
+spread of seeds (about 0.04) on the names, where the GRU leads on the
+Arabic list. Character-level prediction is dominated by the last few
+characters, which is exactly where a vanilla RNN is fine; the long-range
+gradient that the LSTM keeps (`compare` above) is worth a few hundredths of
+a nat here.
 
-Generated with `--seed 1` (unedited; names marked "(in the training data)"
-were not invented):
+Generated with `--seed 1` (unedited; names marked "(in the data)" were not
+invented):
 
-* **English names** — RNN: Ebron, Corinetta, Shannna, Samarda, Fantta,
-  Karlene *(in the data)*, Sasfita, Jeish, Tamina, Dantor. LSTM: Darrice,
-  Corine *(in the data)*, Shannury, Samard, Elizonda, Janice *(in the
-  data)*, Sara *(in the data)*, Helora, Tamila, Damrus. GRU: Ebmie, Doshing,
-  Thanniah, Sambie, Hantonda, Latiche, Tathawana, Jebria, Tamika *(in the
-  data)*, Eghris.
-* **Arabic names** — RNN: رامم، حنية، نشاد، ماسة، رادية، ضالف، نان، سطام، هؤار، ذارية.
-  LSTM: رالي، حهيد، نفاد، مجرال، زجديل، طبوف، نان، شعال، هؤاف، ذجديفن.
-  GRU: ذالي، حوناء، نصار *(in the data)*، مجراف، زحبيد، ضاقر، نان، ششام، هادر، دجحيرة.
+* **English names** — RNN: Edrie, Clementina *(in the data)*, Shanne, Samera, Hally, Latisha *(in the data)*, Saranna, Jeanna *(in the data)*, Tamika *(in the data)*, Elizor.
+  LSTM: Edmina, Corine *(in the data)*, Shanika *(in the data)*, Regbie,
+  Hantie, Laticha, Sara *(in the data)*, Karole *(in the data)*, Sandra *(in
+  the data)*, Elixio. GRU: Hatlie, Erthero, Shaquine, Selena *(in the data)*,
+  Jamor, Latindreanne, Satharena, Kellie *(in the data)*, Tamekha, Garylo.
+* **Arabic names** — RNN: رامي *(in the data)*، حميم، هجاة، نار، سريى، عبدالحلير، هان، عبدال، هادي *(in the data)*، رافي.
+  LSTM: سالي، ريم *(in the data)*، نصب، نار، صبرة، عبدالليم، نال، عبدالرام، هاد، سعفيء.
+  GRU: زالم، حوفد، هدر، نارر، شاريم، عبدالغلي، هامد، عبدالحسني، هادية، زمرينة.
 * **Alice** (`generate Alice --temperature 0.7`) — GRU:
 
-  > Alice another of cerion, he _chourn_ timid. “Bith on of the botting of
-  > her know put it back—” “I? They a crose to say who been to be all very
-  > enpleeg,” said the Kings weind down all the seating and not to the
-  > Lorybe, said to play would be in a poon, and party, cried the Caterpillar.
+  > Alice as she as make which said while the Queen sat the soon as she was
+  > going and “Come did you have and was brough: I callest very sobse in the
+  > door her is onlion, she was a little distance.
 
-  LSTM: *“…the King, and the Queen was nothing of the Mock Turtle side it
-  would be little miss near-for could her a tall pallent.”* RNN: *“…The
-  March Hare had not they down as you can a little both are no at the
-  dinning the Gryphon.”*
-* **Kalila wa-Dimna** (`generate قال --temperature 0.7`) — GRU:
+* **Kalila wa-Dimna** (`generate قال --temperature 0.7`) — LSTM:
 
-  > قال الملك وأنا الصديق إلى أشراوز في الناس في القول، والفيل الملك لهم إلى
-  > الملك قيل البراه يواعد في أمهاً التي التيت لا أنا بزوجه ونعافه ما يعلم بين
-  > يده، ولا يتم تنطعم وأنا على القتال والحسن في ذلك في الملوك.
-
-  LSTM, tashkeel stripped: *قال الملك وأنا أمر ما أعد أمرهم عنده من حتى إلى
-  ما كان في الملك وفي دمنة من الأسواد من أهلهم وبين العقل؟ قال دمنة: …*
+  > قال : لا تن يصدق به الإنسان كان الملك والاحرار به وعلموا على صاحبه وصاحب
+  > الملك في الماء والناس، والأشياء التي التي أعاد ما سبي لهم كان الأحوال. قال
+  > الملك: فرض ما يعرفته وتتعسل به ذلك من الملك عن الفيلة …
 
 Judged honestly: the **English names** of all three are pronounceable and
-name-like; the LSTM's are the most convincing (Darrice, Elizonda, Helora,
-Tamila) but it also repeats more training names. The **Arabic names** are
-still weak with 504 examples: one real name (ماسة; نصار was in the data),
-a few plausible-looking forms (رادية, هادر, سطام), several non-words that
-break Arabic patterns (ذجديفن, زجديل, مجرال), and نان from all three. **Alice**: book
-style, dialogue punctuation, the right characters (the King, the Queen, the
-Mock Turtle, the Caterpillar), real words, no sense — no visible difference
-in kind between the three. **Kalila**: the most striking output: mostly real
-Arabic words (قال الملك، الصديق، الناس، القول، العقل، العدو، الملوك), the book's
-names (دمنة, الفيل) and its rhetorical rhythm ("قال دمنة: …", "وأنا …"),
-correctly attached prefixes (و، ف، ب، ال), but invented words in between
-(أشراوز، تنطعم) and no syntax beyond a few words. A character model of this
+name-like, and every model repeats several training names (the LSTM five of
+ten). The **Arabic names** are weak with 504 examples: a few real names
+(رامي، هادي، ريم were in the data), the compound prefix عبدال learned and
+completed with invented endings (عبدالحلير، عبدالليم), and non-words.
+**Alice**: book style, dialogue punctuation, the right characters (the
+Queen, the March Hare, the Hatter, the Gryphon), real words, no sense — no
+visible difference in kind between the three. **Kalila**: mostly real Arabic
+words (قال الملك، الإنسان، الناس، الأشياء، الفيلة), the book's frame ("قال
+الملك:"), correctly attached prefixes (و، ف، ب، ال), invented words in between
+(يعرفته، وتتعسل) and no syntax beyond a few words. A character model of this
 size learns spelling and the shape of phrases, not meaning.
 
 **Transformer vs LSTM vs GRU** (`sh examples/benchmark_transformer.sh`,
 part of `--target bench`): the LSTM and GRU above against a Transformer with
 the same number of weights (char-gpt: 2 blocks of 32, 4 heads, context
-128, tied output), seed 42, one core of the same i7-7500U. The LSTM and
-GRU numbers reproduce the gated benchmark's exactly (training is deterministic; the
-times are this run's). Validation loss in nats per character:
+128, tied output; for the names 2 blocks of 32 with dropout 0.1, context 32).
+The LSTM and GRU numbers reproduce the gated benchmark's exactly. Validation
+loss in nats per character:
 
-| data | LSTM (64:lstm) | GRU (75:gru) | Transformer (char-gpt; for names 2 blocks of 32, context 32) |
+| data | LSTM (64:lstm) | GRU (75:gru) | Transformer |
 |---|---|---|---|
-| English names | **2.028** · ppl 7.60 · 28 s | 2.056 · ppl 7.81 · 19 s | 2.097 · ppl 8.14 · 33 s |
-| Arabic names | **2.460** · ppl 11.70 · 3 s | 2.464 · ppl 11.75 · 2 s | 2.770 · ppl 15.96 · 1 s |
-| Alice | 1.614 · ppl 5.03 · 243 s | **1.580** · ppl 4.86 · 174 s | 1.633 · ppl 5.12 · 285 s |
-| Kalila wa-Dimna | 1.951 · ppl 7.03 · 333 s | **1.938** · ppl 6.95 · 149 s | 1.940 · ppl 6.96 · 588 s |
-| parameters (names / Alice / Kalila) | 25.0 k / 32.1 k / 30.0 k | 25.6 k / 32.4 k / 30.0 k | 24.1 k / 32.0 k / 31.3 k |
+| English names | 1.974 · ppl 7.20 · 5 s | 1.985 · ppl 7.28 · 8 s | **1.901** · ppl 6.69 · 25 s |
+| Arabic names | 2.387 · ppl 10.88 · 0.3 s | **2.323** · ppl 10.21 · 0.5 s | 2.479 · ppl 11.92 · 0.7 s |
+| Alice | **1.586** · ppl 4.88 · 18 s | 1.615 · ppl 5.03 · 20 s | 1.637 · ppl 5.14 · 109 s |
+| Kalila wa-Dimna | **1.909** · ppl 6.74 · 38 s | 1.930 · ppl 6.89 · 57 s | 1.954 · ppl 7.06 · 175 s |
+| parameters (names / Alice / Kalila) | 25.2 k / 32.2 k / 30.1 k | 25.7 k / 32.6 k / 30.2 k | 24.1 k / 32.0 k / 31.3 k |
 
-Larger models, each trained once, within about 20–25 minutes of one core:
+Larger models, each trained once:
 
 | model | parameters | validation | time |
 |---|---|---|---|
-| Alice: 4 blocks of 64, 4 heads, dropout 0.2, context 128 | 213 k | **1.564** · ppl 4.78 | 1 346 s (22 min, 30 epochs) |
-| Kalila: `--preset arabic-gpt` (3 blocks of 64, dropout 0.1) | 162 k | **1.883** · ppl 6.57 | 979 s (20 epochs) |
-| Kalila: two LSTMs of 96 (`96:lstm dropout:0.1 96:lstm`) | 130 k | **1.863** · ppl 6.44 | 865 s |
-
-The "best Transformer in reasonable CPU time" budget was about half an
-hour of one core for Alice. Three larger configurations were tried; the
-one above won. 4 blocks of 96 (467 k weights, dropout 0.1, 22 epochs, 27
-min) reached 1.627 but overfitted hard (training loss 1.07 against 1.63
-on validation): Alice's 130 k training characters are too few for it; the
-same size with dropout 0.3 was behind (1.688 after 18 epochs) and was
-stopped.
+| Alice: 4 blocks of 64, 4 heads, dropout 0.2, context 128 | 213 k | **1.565** · ppl 4.78 | 386 s (30 epochs) |
+| Kalila: `--preset arabic-gpt` (3 blocks of 64, dropout 0.1) | 162 k | 1.883 · ppl 6.57 | 306 s (20 epochs) |
+| Kalila: two LSTMs of 96 (`96:lstm dropout:0.1 96:lstm`) | 131 k | **1.831** · ppl 6.24 | 115 s |
 
 Honest summary:
 
-* **At equal size the Transformer does not win.** On the books it lands
-  next to the recurrent models — on Alice behind both (1.633 vs 1.614 /
-  1.580), on Kalila level with the GRU (1.940 vs 1.938) — and it takes
-  1.2–4× longer to train (every position attends to every earlier one, and
-  each epoch also re-evaluates the training set). On the names it is
-  behind, and on the 504 Arabic names clearly worse (2.77 vs 2.46): with
-  2.7 k characters it overfits after 9 epochs, before attention has learned
-  much. A recurrent model's built-in bias — read in order, remember
-  recent things — is worth a lot when data is small.
+* **At equal size the Transformer wins only on the English names** (1.901
+  against 1.974 / 1.985). On the books it is behind both gated models (Alice
+  1.637 against 1.586 / 1.615, Kalila 1.954 against 1.909 / 1.930) and it
+  takes 3–6× longer to train (every position attends to every earlier one).
+  On the 504 Arabic names it is clearly worse (2.48 against 2.32–2.39): with
+  2.7 k characters it overfits early, before attention has learned much. A
+  recurrent model's built-in bias — read in order, remember recent things —
+  is worth a lot when data is small.
 * **With more capacity it wins on Alice**: 213 k weights with dropout give
-  1.564, better than every 32 k model. On Kalila the larger recurrent model
-  is still slightly ahead (two stacked LSTMs, 130 k: 1.863;
-  arabic-gpt, 162 k: 1.883).
+  1.565, better than every 32 k model. On Kalila the larger recurrent model
+  is ahead (two stacked LSTMs, 131 k: 1.831; arabic-gpt, 162 k: 1.883).
 * **Tiny Transformers need large learning rates**, ten times Adam's usual
-  0.001 (the presets' rates were swept), and a warm-up.
+  0.001 (the library's BENCHMARKS.md has the sweep), and a warm-up.
 * What the comparison does show clearly is the *gradient path*
-  ("Attention vs recurrence" above): the Transformer's gradient 63
-  characters back is 120× the LSTM cell's and 18 000× the GRU's. At this
+  ("Attention vs recurrence" above): 63 characters back on Alice the
+  Transformer still receives 0.85 % of the last prediction's gradient,
+  against 2.4·10⁻⁷ along the LSTM's cell and 4.2·10⁻⁷ along the GRU. At this
   scale, next-character prediction does not need that reach.
 
 Generated with `--seed 1`, `--temperature 0.7` for the books (unedited):
 
-* **English names**, the names Transformer: Darria, Corinette, Telenink, Sandie
-  *(in the data)*, Fantter, Lathalin, Tateny, Jeissa, Tamima, Danusta.
-* **Arabic names**, the names Transformer: د، جنى *(in the data)*، نسد، ناسراسسسن، زة،
-  فالك، ن، سغامم، دياماكة، لمسعكياريه — one-letter "names" and runs of س:
-  the weak model of the table above.
+* **English names**, the names Transformer: Edria, Doriella, Shanton, Selena
+  *(in the data)*, Ilene *(in the data)*, Latia *(in the data)*, Sarann,
+  Karola, Samina, Elizena.
+* **Arabic names**, the names Transformer: سامم، ريم *(in the data)*، نسر، نارة، صادي، قالر، نام، عبدالحبدر، ناري، سدري.
 * **Alice**, char-gpt (32 k):
 
   > Alice broud the had grearer again, so not the Queen short the went once
-  > looked of you nead. “Well that way be with tick I urong, this a lef at
-  > sterying in good-assoon to as all course.
+  > looked of you nead. “Yes, that you call, and I’ll you dome to a little put
+  > to see the sole one tone, I had the door got for hear.”
 
   The 213 k model:
 
-  > Alice angoing the exectly, and to little for the hedgehog to dready to
-  > childen they dish as woment had the baby a down a but, and story see at
-  > so sitting to of as something about the could for thing minute were as is
-  > the fancy, and this the was she was she cament her sing had could
-* **Kalila wa-Dimna**, the matched Transformer (31 k):
+  > Alice another the excutione a little this the Queen the should right to
+  > growever over she ways to see quite a what to she was crowded about at so
+  > sitting to sit was she was and began cross …
 
-  > قال الملك وأنا ألا يجد على القيام من التي عن العمري. فلما الملك من غير من
-  > ذلك إليك تعاص، فيه من الأحدية. فأخرج بذلك فلا يدنو من الملك في أحسن من سوء
-  > الصيادانة والملك. … قال كليلة: فإنما ولا على الملك …
+* **Kalila wa-Dimna**, arabic-gpt (162 k):
 
-  arabic-gpt (162 k):
+  > قال : ما أن يصدق علي. فقال الفيل، ولا يدي بيدبا من الثور: إني لا يقدر على من
+  > العيش به المريم والعاقبة، والأديب المنجل المدين والعمل. باب إذا جهد في الصغر …
 
-  > قال إلى الماء والصديق الذي لا يستعمل لي من كان له من الصور به لا يقول له في
-  > الأسود في المخيل ولا يجاءه ولا ينبغي من قد أن يدعه لهم لا يحتاجه لي تكون
-  > على السمك … فلما جماعلم أن يحشر عليه عند سرار الصياده من قد أحسن على
-  > المنزلة، وقال: أيها ال
-
-Judged honestly: the English names are as name-like as the LSTM's
-(Corinette, Lathalin, Jeissa, Tamima) — the loss difference is not
-visible in ten samples. The Arabic names are the worst output of the
-project. The 32 k Alice text has the book's shape (dialogue, "the Queen")
-but more broken words than the GRU's; the 213 k model has fewer broken words and the book's
-vocabulary (the hedgehog, the baby, "sitting", "something about") but
-still no sentence that means anything — 0.07 nats are not a different kind
-of text. On Kalila the
-matched Transformer writes mostly real words (الملك، القيام، فلما، أحسن،
-كليلة), the book's frame ("قال كليلة:") and correct prefixes, like the
-recurrent models — and arabic-gpt's is the most fluent Arabic of the project: long runs of
-real words and phrases (الذي لا يستعمل، ولا ينبغي، أن يدعه، أحسن على المنزلة،
-"وقال: أيها"), the fable's water and fish (الماء، السمك، الصياد), few invented
-words (جماعلم), and still no meaning beyond a phrase.
+Judged honestly: the Transformer's English names are as name-like as the
+recurrent models'; its lower loss is not visible in ten samples. Its Arabic
+names are the weakest output here. The Alice texts have the book's shape
+(dialogue, "the Queen") with many broken words; the 213 k model's are no
+different in kind. arabic-gpt writes the book's names and frame (الفيل،
+بيدبا، الثور، "باب"), real words and phrases, a few invented words
+(المنجل المدين), and no meaning beyond a phrase.
 
 **Small datasets** (`sh examples/benchmark.sh ./build/neuromz 20`, seeds 1–20,
-defaults unless shown). Iris: 120 training rows, accuracy on the 30 held-out
+defaults unless shown; measured again on 2026-12-08 with the same results). Iris: 120 training rows, accuracy on the 30 held-out
 rows of `examples/iris_test.csv`.
 
 | example (seeds 1..20) | converged | median epochs | mean test accuracy |
