@@ -409,12 +409,15 @@ if [ "$can_sigint" = 1 ]; then
     cp "$T/out" "$T/long.out"
     check 0 "" awk '/^Stopped \(Ctrl-C\) after batch/ { early = $5 * 2 < $7 } END { exit !early }' "$T/long.out"
     # Ctrl-C twice during one long batch (a wide net, the whole set one batch): the second ends the program, nothing
-    # saved; the first once "training starts" (NEUROMZ_TIMING) says the handler is in place
+    # saved; the first once "training starts" (NEUROMZ_TIMING) says the handler is in place. 4,000 rows through
+    # 2,048 units: about a second's batch in 0.3 GiB (a batch's time grows with the width squared, its memory with the
+    # width), so the test does not depend on how much memory the machine has free
+    head -n 4000 "$T/imp.csv" >"$T/wide.csv"
     "$B" new 3 2048:tanh 2048:tanh 1 --seed 1 -o "$T/wide.nmz" >/dev/null 2>&1
-    check 130 "" sh -c "NEUROMZ_TIMING=1 \"$B\" -m '$T/wide.nmz' train '$T/imp.csv' --batch 30000 --epochs 1000 --device cpu \
+    check 130 "" sh -c "NEUROMZ_TIMING=1 \"$B\" -m '$T/wide.nmz' train '$T/wide.csv' --batch 4000 --epochs 1000 --device cpu \
         -o '$T/wide2.nmz' 2>'$T/wide.err' & p=\$!; i=0
-        while ! grep -q 'training starts' '$T/wide.err' && [ \$i -lt 300 ]; do sleep 0.1; i=\$((i + 1)); done
-        kill -INT \$p; sleep 0.2; kill -INT \$p; wait \$p"
+        while ! grep -q 'training starts' '$T/wide.err' && [ \$i -lt 1500 ]; do sleep 0.02; i=\$((i + 1)); done
+        kill -INT \$p; sleep 0.1; kill -INT \$p; wait \$p"
     check 1 "" test -e "$T/wide2.nmz"
 else
     echo "     (Windows: Ctrl-C during importance and training is not checked here: see tests/ctrl_c_windows.ps1)"
