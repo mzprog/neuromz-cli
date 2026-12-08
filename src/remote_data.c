@@ -674,7 +674,7 @@ static int download_structure(cli_state *st, const char *name, nmz_net **out) {
     }
     fclose(f);
     nmzp_buf_free(&data);
-    if (nmz_net_load(&net, tmp) != NMZ_OK) {
+    if (nmz_net_load_structure(&net, tmp) != NMZ_OK) { /* shaped, no values held: the views fetch what they print */
         cli_remove_file(tmp);
         return cli_lib_fail("the model's structure");
     }
@@ -752,6 +752,10 @@ int fetch_values(cli_state *st, const int *layers, int n_layers, int max_columns
         cols = rank ? (size_t)t->shape[rank - 1] : 1;
         rows = cols ? t->size / cols : 0;
         if (keep > cols || (size_t)(end - p) < rows * keep * 4) break;
+        if (nmz_tensor_reshape((nmz_tensor *)t, t->rank, t->shape) != NMZ_OK) { /* a structure's tensor: allocated now */
+            rc = cli_fail("out of memory%s", NULL);
+            break;
+        }
         memset(t->data, 0, t->size * sizeof(float));
         for (rr = 0; rr < rows; rr++)
             for (c = 0; c < keep; c++, p += 4) {

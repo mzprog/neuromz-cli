@@ -27,6 +27,10 @@ and `--explain`.
   broke off goes on from `FILE.part`, in the same run or a later `save`; a
   part of another version is found by the hash and the model downloaded
   again from the start.
+- **A server's model is described without room for its values:** its
+  structure is read as a structure-only net (the library's streaming
+  reader), and the values `show weights` asks for are given memory as they
+  arrive.
 - **No fixed memory limits:** a model, training or a dataset that does not
   fit in the memory available is refused before anything is allocated,
   saying what it needs and what is available (locally and on a server);
