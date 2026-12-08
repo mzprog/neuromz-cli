@@ -3,7 +3,7 @@
 text
 128
 # each character gets a learned 64-number vector (also the output's table)
-embed:64
+64:embed
 # 4 heads of 16; 10% dropout on the residual branches against overfitting
 64:heads=4:dropout=0.1
 # second block

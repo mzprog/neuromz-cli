@@ -2,13 +2,13 @@
 # MNIST digits: 1 channel (grey levels 0..255), 28x28 pixels
 1x28x28
 # 8 filters of 3x3: small kernels find strokes and edges; relu + He init
-conv:8:3:relu
+8:conv:k=3:relu
 # 2x2 max-pool keeps the strongest response and halves the map (26 -> 13)
-pool:2
+8:pool:k=2
 # 16 filters combine edges into parts of digits (13 -> 11)
-conv:16:3:relu
+16:conv:k=3:relu
 # halves again (11 -> 5): 16x5x5 = 400 features
-pool:2
+16:pool:k=2
 # 64 hidden units combine the 400 features (flatten is inserted automatically)
 64:relu
 # 10 digits -> class probabilities

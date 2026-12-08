@@ -3,7 +3,7 @@
 text
 128
 # each character gets a learned 32-number vector (also the output's table)
-embed:32
+32:embed
 # 4 heads of 8: each can follow a different relation (previous letter, word start, ...)
 32:heads=4
 # a second block: 32k weights in all

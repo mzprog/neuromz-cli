@@ -3,7 +3,7 @@
 text
 16
 # each of the 53 characters gets a learned 16-number vector
-embed:16
+16:embed
 # 64 LSTM cells: about the weights of a 128-unit plain RNN (4 gates per cell)
 64:lstm
 # at every step: probabilities for the next character (incl. the end of a name); 53 = the names' characters

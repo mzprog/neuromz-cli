@@ -322,7 +322,7 @@ would take 107 GiB. A server bounds a job's series and targets with
 
 IDX: the MNIST format (`idx3-ubyte` images, `idx1-ubyte` labels; 0..255
 pixels, labels one-hot with the class names `0`..`9`). Models for images
-take a shape as input: `new 1x28x28 conv:8:3:relu pool:2 ...`; CIFAR-10 is
+take a shape as input: `new 1x28x28 8:conv:k=3:relu 8:pool:k=2 ...`; CIFAR-10 is
 `3x32x32`. Use `--normalize zscore` (or a preset, which does).
 
 ### Text
@@ -406,12 +406,12 @@ neuromz new --preset mnist-cnn -o m.nmz           # a preset
 | layer | syntax |
 |---|---|
 | dense | `N[:ACT][:INIT]` — `64:relu`, `10:softmax`, `1:linear`, `4:tanh:xavier` |
-| convolution | `conv:F:K[:ACT][:INIT][:stride=S][:pad=P\|same]` — K×K kernels, or `KxL` (`conv:16:3x5`) |
-| pooling | `pool:K[:stride=S]` (max), `pool:KxL`, `avgpool:K[xL]` or `pool:K:avg`, `:stride=SxT` |
-| `bn`, `flatten`, `dropout:RATE` | batch normalisation (`batchnorm[:momentum=M][:eps=E]`); a flatten is inserted automatically before dense layers |
-| residual | `'res(SPEC,SPEC,...)'`: y = x + f(x), f the specs in order (quote it in a shell) |
+| convolution | `F:conv:k=K[:stride=S][:pad=P\|same][:ACT][:INIT]` — F filters of K×K, or `KxL` (`16:conv:k=3x5`) |
+| pooling | `C:pool:k=K[xL][:stride=S[xT]][:avg\|:max]` — C, the channels it receives (max by default; the stride is the window unless given) |
+| `W:bn`, `W:dropout:rate=R` | batch normalisation (`W:bn[:momentum=M][:eps=E]`) and dropout; W is the width (channels) they receive. A flatten is inserted automatically before a dense layer after maps |
+| residual | `'W:res(LAYER,LAYER,...)'`: y = x + f(x), f the layers in order, W the width it keeps (quote it in a shell) |
 | time series | input `STEPSxFEATURES` (`32x4`): `D:proj[:pos=learned\|sin\|none][:ACT]` (first, optional: each step's features to the width D, with positions), `W` blocks, `W:rnn`/`W:lstm`/`W:gru`, then `W:last` or `W:mean` ([T, W] → [W]) and the dense head |
-| text models | `new text LENGTH embed:WIDTH[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`, e.g. `new text 320 embed:64 64 64 96:out --length 120 --end "_agent_done_"`: the length (the context), embed (the width, with positions), a plain number a Transformer block of that width (`:heads=H`, `:ff=F`, `:head_dim=K`, `:gelu\|gelu_tanh\|relu`, `:dropout=R`), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `dropout:R`, and the output, whose number is the vocabulary's size; `--vocab ascii\|FILE`, `--bpe N` (learn a tokenizer from `--vocab FILE`) or `--tokenizer DIR\|FILE.nmz`; `--length`, `--temperature`, `--end` stored for `generate` |
+| text models | `new text LENGTH WIDTH:embed[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`, e.g. `new text 320 64:embed 64 64 96:out --length 120 --end "_agent_done_"`: the length (the context), embed (the width, with positions), a plain number a Transformer block of that width (`:heads=H`, `:ff=F`, `:head_dim=K`, `:gelu\|gelu_tanh\|relu`, `:dropout=R`), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `W:dropout:rate=R`, and the output, whose number is the vocabulary's size; `--vocab ascii\|FILE`, `--bpe N` (learn a tokenizer from `--vocab FILE`) or `--tokenizer DIR\|FILE.nmz`; `--length`, `--temperature`, `--end` stored for `generate` |
 | Transformer blocks (time series) | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|gelu_tanh\|relu][:dropout=R]`, one head by default, after `D:proj` (e.g. `new 64x4 32:proj 32:heads=4 32:last 1`) |
 
 Activations: `linear sigmoid tanh relu leaky_relu[=ALPHA] softmax` (and
@@ -927,8 +927,8 @@ Stated as they are in 2.0.0:
 
 * **Numbers in sequence** (`new 32x4 16:lstm 16:last 1`) feed recurrent and
   Transformer layers (with `D:proj` before the blocks); text models
-  still take token ids. On a GPU the new layers (`pool2d`, `bn`,
-  `res(...)`, `W:last`, `W:mean`) have device kernels; the losses (`huber`,
+  still take token ids. On a GPU the new layers (`pool2d`, `W:bn`,
+  `W:res(...)`, `W:last`, `W:mean`) have device kernels; the losses (`huber`,
   `gauss`, heads) compute on the host (measured: the transfer is small
   beside the step).
 * **`--val F` takes the last fraction of the file, unshuffled.** Shuffle the

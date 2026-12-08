@@ -340,7 +340,7 @@ check 1 "no preset named 'tiny-sm'" "$B" new --preset tiny-sm
 # the shipped presets: copied into the folder the first time; deleted ones stay deleted; restore writes them again
 check 0 "^  names-lstm  *an LSTM that invents names" "$B" preset list
 check 0 "^names-lstm: an LSTM that invents names" "$B" preset show names-lstm
-check 0 "^new --preset names-lstm = text 16 embed:16 64:lstm 53:out --vocab examples/names_en.txt --items" "$B" preset show names-lstm
+check 0 "^new --preset names-lstm = text 16 16:embed 64:lstm 53:out --vocab examples/names_en.txt --items" "$B" preset show names-lstm
 check 0 "^Deleted preset mnist-mlp" "$B" preset delete mnist-mlp
 check 1 "no preset named 'mnist-mlp'" "$B" new --preset mnist-mlp
 check_not 0 "mnist-mlp" "$B" preset list
@@ -427,13 +427,13 @@ check 1 "both a scale column and a scale-only column" "$B" -m "$T/w.nmz" train "
 check 0 "groups" sh -c "\"$B\" --json -m '$T/w.nmz' show importance --data '$T/ser.csv' --window 6 --inputs open,close --targets next --series sym --window-scale last --scale-ref close --scale-targets same --groups features --repeats 2"
 # the losses and layers of this phase, through the program
 check 0 "head 1" sh -c "\"$B\" new 2 6 3 --loss 'mse:0,bce:1,huber:2' -o '$T/h.nmz' && printf 'a,b,y,c,z\n1,0,0.5,1,0.2\n0,1,0.1,0,0.4\n1,1,0.9,1,0.1\n0,0,0.2,0,0.3\n' >'$T/h.csv' && \"$B\" -m '$T/h.nmz' train '$T/h.csv' --epochs 3 >/dev/null && \"$B\" -m '$T/h.nmz' test '$T/h.csv'"
-check 0 "Saved" "$B" new 1x8x4 conv:2:3:relu:pad=same pool:2x1 bn res\(conv:2:3:pad=same\) avgpool:2x2 2 -o "$T/cv.nmz"
+check 0 "Saved" "$B" new 1x8x4 2:conv:k=3:relu:pad=same 2:pool:k=2x1 2:bn 2:res\(2:conv:k=3:pad=same\) 2:pool:k=2x2:avg 2 -o "$T/cv.nmz"
 
 # --- image layers on a tiny generated dataset (1x4x4 images, 2 classes)
 awk 'function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647 } BEGIN { seed = 7 + 7; for (i = 0; i < 40; i++) { c = i % 2; s = "";
     for (p = 0; p < 16; p++) { x = int(rnd() * 60); if ((c == 0 && p % 4 == 1) || (c == 1 && int(p / 4) == 2)) x += 180;
         s = s x ","; } print s (c ? "bar" : "stripe"); } }' >"$T/img.csv"
-check 0 "conv 1x4x4->2x4x4" "$B" new --explain 1x4x4 conv:2:3:relu:pad=same pool:2 dropout:0.2 2:softmax --normalize minmax \
+check 0 "conv 1x4x4->2x4x4" "$B" new --explain 1x4x4 2:conv:k=3:relu:pad=same 2:pool:k=2 2:dropout:rate=0.2 2:softmax --normalize minmax \
     --optimizer adam --schedule cosine --seed 5 -o "$T/img.nmz"
 check 0 "flatten 2x2x2->8" "$B" -m "$T/img.nmz" show
 check 0 "accuracy" "$B" -m "$T/img.nmz" train "$T/img.csv" --limit 30 --epochs 20 -o "$T/img.nmz"
@@ -453,13 +453,16 @@ check 0 "^Network: " "$B" new --preset mnist-mlp
 check 1 "no preset named 'imagenet'" "$B" new --preset imagenet
 check 1 "brings the input and the layers; add options only (got '2')" "$B" new --preset mnist-cnn 2 3
 check 0 "max epochs  *1  *\[yours\]" "$B" new --preset mnist-cnn --epochs 1 --explain
-check 1 "image input shape" "$B" new 16 conv:2:3 2
-check 1 "must be a dense layer" "$B" new 1x4x4 conv:2:3
-check 1 "conv needs filters" "$B" new 1x4x4 conv:2 2
-check 1 "pool needs a window" "$B" new 1x4x4 pool 2
-check 1 "dropout needs a rate" "$B" new 4 dropout:1.0 2
-check 1 "larger than" "$B" new 1x4x4 conv:2:7 2
-check 1 "pad=same needs" "$B" new 1x4x4 conv:2:2:pad=same 2
+check 1 "image input shape" "$B" new 16 2:conv:k=3 2
+check 1 "must be a dense layer" "$B" new 1x4x4 2:conv:k=3
+check 1 "conv needs its kernel size, e.g. 8:conv:k=3" "$B" new 1x4x4 2:conv 2
+check 1 "pool needs its window size" "$B" new 1x4x4 1:pool 2
+check 1 "dropout's rate must be in \[0, 1)" "$B" new 4 4:dropout:rate=1.0 2
+check 1 "^error: 4:pool: the layer keeps the channels it receives, 2 (from 2:conv); write 2:pool$" "$B" new 1x4x4 2:conv:k=3 4:pool:k=2 2
+check 1 "^       new 1x4x4 2:conv:k=3:relu 2:pool:k=2 2:dropout:rate=0.2 2:softmax$" "$B" new 1x4x4 conv:2:3:relu pool:2 flatten dropout:0.2 dense:2:softmax
+check 1 "^       new 4 4:bn 4:res(4:relu,4) 2$" "$B" new 4 bn "res(4:relu,4)" 2
+check 1 "larger than" "$B" new 1x4x4 2:conv:k=7 2
+check 1 "pad=same needs" "$B" new 1x4x4 2:conv:k=2:pad=same 2
 check 1 "--at needs" "$B" -m "$T/img.nmz" trace --sample 1 --data "$T/img.csv" --at 0,1
 check 1 "out of range" "$B" -m "$T/img.nmz" trace --sample 99 --data "$T/img.csv"
 check 1 "target data" env NEUROMZ_DATA="$T/none" "$B" -m "$T/img.nmz" test mnist
@@ -468,7 +471,7 @@ check 1 "unknown optimizer" "$B" new 2 4 1 --optimizer rmsprop
 check 1 "unknown normalization" "$B" new 2 4 1 --normalize max
 
 # --- text models: character RNN, Arabic, generation, unrolled trace
-check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" new text 16 embed:16 128:rnn 53:out --vocab examples/names_en.txt --items --epochs 3 --length 20 --seed 42 -o "$T/n.nmz"
+check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --epochs 3 --length 20 --seed 42 -o "$T/n.nmz"
 check 0 ", val [0-9]" "$B" -m "$T/n.nmz" train examples/names_en.txt --limit 300 -o "$T/n.nmz"
 check 0 " 5\. " "$B" -m "$T/n.nmz" generate --count 5 --data examples/names_en.txt
 "$B" -m "$T/n.nmz" generate --seed 7 --count 3 >"$T/g1" 2>&1
@@ -481,34 +484,35 @@ check 0 "UNROLLED" "$B" -m "$T/n.nmz" trace --text "Anna"
 check 0 "VANISHING" "$B" -m "$T/n.nmz" trace --text "Christopher" --unit 3
 check 0 "^step [0-9]* done in " "$B" -m "$T/n.nmz" step --sample 2 --data examples/names_en.txt
 check 0 "PASS" "$B" -m "$T/n.nmz" gradcheck --text "Eve"
-check 0 "^text 16 -> embed 16 -> rnn 128 -> out 37 " "$B" new text 16 embed:16 128:rnn 37:out --vocab examples/names_ar.txt --items --epochs 2 --length 20 --seed 42 -o "$T/ar.nmz"
+check 0 "^text 16 -> embed 16 -> rnn 128 -> out 37 " "$B" new text 16 16:embed 128:rnn 37:out --vocab examples/names_ar.txt --items --epochs 2 --length 20 --seed 42 -o "$T/ar.nmz"
 check 0 ", val [0-9]" "$B" -m "$T/ar.nmz" train examples/names_ar.txt -o "$T/ar.nmz"
 check 0 " 3\. " "$B" -m "$T/ar.nmz" generate --count 3
 check 0 "م ح م" "$B" -m "$T/ar.nmz" trace --text "محمد"
 check 0 "U+0645" "$B" --ascii -m "$T/ar.nmz" trace --text "محمد"
-check 0 "rnn Tx4->Tx6" "$B" new --explain text 8 embed:4 6:rnn 53:out --vocab examples/names_en.txt --no-carry
+check 0 "rnn Tx4->Tx6" "$B" new --explain text 8 4:embed 6:rnn 53:out --vocab examples/names_en.txt --no-carry
 check 1 "not in the model's vocabulary" "$B" -m "$T/ar.nmz" trace --text "abc"
 check 1 "not in the model's vocabulary" "$B" -m "$T/ar.nmz" train examples/names_en.txt
 check 1 "at least 2 characters" "$B" -m "$T/n.nmz" trace --text "A"
-check 1 "^error: 53:out: the vocabulary has 96 characters (printable ASCII and newline, --vocab ascii); write 96:out$" "$B" new text 16 embed:8 8:rnn 53:out
-check 1 "^error: a text model needs embed:N after its length, e.g. new text 320 embed:64 64 64 96:out$" "$B" new text 16 8:rnn 96:out
-check 1 "'rnn:8' is the old form of a sequence layer" "$B" new 4 rnn:8 3
+check 1 "^error: 53:out: the vocabulary has 96 characters (printable ASCII and newline, --vocab ascii); write 96:out$" "$B" new text 16 8:embed 8:rnn 53:out
+check 1 "^error: a text model needs D:embed after its length, D the model.s width, e.g. new text 320 64:embed 64 64 96:out$" "$B" new text 16 8:rnn 96:out
+check 1 "'rnn:8' is an older form of a sequence layer" "$B" new 4 rnn:8 3
 check 1 "text model" "$B" -m "$T/xor.nmz" generate
 # a text model written layer by layer: one line; every refusal says what to write
-check 0 "^text 320 -> embed 64 -> block 64 -> block 64 -> out 96   (126,816 parameters)$" "$B" new text 320 embed:64 64 64 96:out --length 120 --end "_agent_done_" --seed 42 -o "$T/agent.nmz"
+check 0 "^text 320 -> embed 64 -> block 64 -> block 64 -> out 96   (126,816 parameters)$" "$B" new text 320 64:embed 64 64 96:out --length 120 --end "_agent_done_" --seed 42 -o "$T/agent.nmz"
 check 0 "generate     length 120, temperature 0.7 (default), end \"_agent_done_\"" "$B" -m "$T/agent.nmz" show
-check 1 "^error: block 32: a Transformer block keeps the width it receives (64, from embed); write 64, or change embed$" "$B" new text 320 embed:64 32 96:out
-check 1 "^error: a text model needs its maximum text length first" "$B" new text embed:64 64 96:out
-check 1 "^       new text 64 embed:32 64:lstm 96:out$" "$B" new text 64 embed:32 lstm:64 96:out
-check 1 "^       new text 128 embed:64 64:heads=4 SIZE:out$" "$B" new text embed:64 pos:learned:128 block:heads=4 ln vocab:tied --data examples/names_en.txt
-check 1 "^error: this is the old text syntax" "$B" new text 64 embed:32 block:heads=4 96:out
-check 1 "ends with its output layer" "$B" new text 64 embed:32 32
-check 1 "^error: --data is not needed by new" "$B" new text 16 embed:8 8:rnn 53:out --data examples/names_en.txt
-check 0 "^text 64 -> embed 32 -> lstm 128 -> block 128 -> out 96 " "$B" new text 64 embed:32 128:lstm 128:heads=4 96:out
-check 0 "a table of its own: the width that reaches it (128)" "$B" new --explain text 64 embed:32 128:lstm 96:out
-check 0 "seed  *[0-9]* *\[random\]" "$B" new --explain text 16 embed:8 8 96:out
+check 1 "^error: 32 (a Transformer block): the layer keeps the width it receives, 64 (from 64:embed); write 64$" "$B" new text 320 64:embed 32 96:out
+check 1 "^error: a text model needs its maximum text length first" "$B" new text 64:embed 64 96:out
+check 1 "^       new text 64 32:embed 64:lstm 96:out$" "$B" new text 64 embed:32 lstm:64 96:out
+check 1 "^       new text 64 32:embed 32:dropout:rate=0.1 96:out$" "$B" new text 64 32:embed dropout:0.1 96:out
+check 1 "^       new text 128 64:embed 64:heads=4 SIZE:out$" "$B" new text embed:64 pos:learned:128 block:heads=4 ln vocab:tied --data examples/names_en.txt
+check 1 "^error: this is an older way of writing layers" "$B" new text 64 32:embed block:heads=4 96:out
+check 1 "ends with its output layer" "$B" new text 64 32:embed 32
+check 1 "^error: --data is not needed by new" "$B" new text 16 8:embed 8:rnn 53:out --data examples/names_en.txt
+check 0 "^text 64 -> embed 32 -> lstm 128 -> block 128 -> out 96 " "$B" new text 64 32:embed 128:lstm 128:heads=4 96:out
+check 0 "a table of its own: the width that reaches it (128)" "$B" new --explain text 64 32:embed 128:lstm 96:out
+check 0 "seed  *[0-9]* *\[random\]" "$B" new --explain text 16 8:embed 8 96:out
 printf 'ab\377cd\nabce\nabcf\n' >"$T/bad.txt"
-check 0 "U+FFFD" sh -c "\"$B\" new text 2 embed:2 3:rnn 8:out --vocab \"$T/bad.txt\" -o \"$T/b.nmz\" && \"$B\" -m \"$T/b.nmz\" show vocab"
+check 0 "U+FFFD" sh -c "\"$B\" new text 2 2:embed 3:rnn 8:out --vocab \"$T/bad.txt\" -o \"$T/b.nmz\" && \"$B\" -m \"$T/b.nmz\" show vocab"
 
 # --- gated layers: LSTM, GRU, stacks, gate views, compare
 check 0 "^text 16 -> embed 16 -> lstm 64 -> out 53 " "$B" new --preset names-lstm --epochs 2 --length 20 --seed 42 -o "$T/nl.nmz"
@@ -520,7 +524,7 @@ check 0 "PASS" "$B" -m "$T/nl.nmz" gradcheck --text "Eve"
 check 0 "^step [0-9]* done in " "$B" -m "$T/nl.nmz" step --text "Bob"
 check 0 "Weights updated" "$B" --verbose -m "$T/nl.nmz" step --text "Bob"
 # one step is one backward pass (the trace's view of the last position is not counted)
-"$B" new text 32 embed:8 8:heads=2 53:out --vocab examples/names_en.txt --no-items --seed 42 -o "$T/st.nmz" >/dev/null 2>&1
+"$B" new text 32 8:embed 8:heads=2 53:out --vocab examples/names_en.txt --no-items --seed 42 -o "$T/st.nmz" >/dev/null 2>&1
 check 0 "^step 1 done in " "$B" -m "$T/st.nmz" step --text "Anna" -o "$T/st1.nmz"
 check 0 "steps        1 backward" "$B" -m "$T/st1.nmz" show
 check 0 "Weights updated (step 2)" "$B" --verbose -m "$T/st1.nmz" step --text "Anna" -o "$T/st2.nmz"
@@ -548,10 +552,10 @@ check 1 "3 target value" "$B" -m "$T/f4.nmz" test "$T/f4.csv" --inputs a,b   # t
 
 # --- a fixed ASCII vocabulary; escapes in text options; generate --escape
 check 0 "embedding 96 tokens" "$B" --verbose -m "$T/agent.nmz" show
-"$B" new text 64 embed:8 8:heads=2 96:out --seed 42 -o "$T/asc.nmz" >/dev/null   # --vocab ascii is the default
+"$B" new text 64 8:embed 8:heads=2 96:out --seed 42 -o "$T/asc.nmz" >/dev/null   # --vocab ascii is the default
 printf 'hello\ncaf\303\251 au lait\n' >"$T/utf.txt"
 check 1 "utf.txt, line 2, column 4: character '.*' (U+00E9) is not in the model's vocabulary" "$B" -m "$T/asc.nmz" train "$T/utf.txt" --epochs 1
-check 1 "latin1" "$B" new text 8 embed:8 8:rnn 96:out --vocab latin1
+check 1 "latin1" "$B" new text 8 8:embed 8:rnn 96:out --vocab latin1
 printf 'User said:\nHello,\nAgent said:\n' >"$T/prime.txt"
 "$B" -m "$T/asc.nmz" generate 'User said:\nHello,\nAgent said:\n' --length 20 --seed 3 >"$T/pe1" 2>&1
 "$B" -m "$T/asc.nmz" generate --file "$T/prime.txt" --length 20 --seed 3 >"$T/pe2" 2>&1
@@ -586,7 +590,7 @@ Agent said:
         i=$((i + 1))
     done
 } >"$T/chat.csv"
-"$B" new text 64 embed:16 16:heads=2 35:out --vocab "$T/chat.csv" --seed 42 -o "$T/chat.nmz" >/dev/null 2>&1
+"$B" new text 64 16:embed 16:heads=2 35:out --vocab "$T/chat.csv" --seed 42 -o "$T/chat.nmz" >/dev/null 2>&1
 check 0 "^30 rows: 27 train, 3 validate (taken at random" "$B" -m "$T/chat.nmz" train "$T/chat.csv" --epochs 1
 check 0 "3 rows taken at random" "$B" --verbose -m "$T/chat.nmz" train "$T/chat.csv" --epochs 1
 check 0 "only the output is counted" "$B" --verbose -m "$T/chat.nmz" train "$T/chat.csv" --epochs 1
@@ -595,7 +599,7 @@ check 0 '"val_random": true' "$B" --json -m "$T/chat.nmz" train "$T/chat.csv" --
 sed 's/^topic,input,output$/id,question,answer/' "$T/chat.csv" >"$T/chat2.csv"
 check 1 "no column 'input' (its columns: id, question, answer)" "$B" -m "$T/chat.nmz" train "$T/chat2.csv" --epochs 1
 check 0 "^30 rows: 27 train" "$B" -m "$T/chat.nmz" train "$T/chat2.csv" --inputs question --targets answer --epochs 1
-"$B" new text 16 embed:16 16:heads=2 35:out --vocab "$T/chat.csv" --seed 42 -o "$T/chat16.nmz" >/dev/null 2>&1
+"$B" new text 16 16:embed 16:heads=2 35:out --vocab "$T/chat.csv" --seed 42 -o "$T/chat16.nmz" >/dev/null 2>&1
 check 1 "row 1 (line 2): input + output are 56 characters, longer than the model's context window of 16" "$B" -m "$T/chat16.nmz" train "$T/chat.csv" --epochs 1
 check 1 "are for CSV and .nmzd files" "$B" -m "$T/chat.nmz" train examples/names_en.txt --inputs question --epochs 1
 check 0 "^[0-9]* lines: [0-9]* train, [0-9]* validate (taken at random" "$B" -m "$T/nl.nmz" train examples/names_en.txt --epochs 1
@@ -614,32 +618,32 @@ check 1 "give --data FILE" "$B" -m tests/data/v3_phase4_names_en.nmz generate --
 check 0 " 3\. " "$B" -m tests/data/v3_phase4_names_en.nmz generate --new-only --count 3 --data examples/names_en.txt --length 20
 check 1 "no output length" "$B" -m tests/data/v3_phase4_names_en.nmz generate --count 3   # an old file stores none
 check 0 " 4\. " "$B" -m "$T/nl.nmz" generate --count 4 --seed 3
-check 0 "gru Tx8->Tx6" "$B" new --explain text 16 embed:8 6:gru 53:out --vocab examples/names_en.txt --epochs 2 --length 20 --seed 42 -o "$T/ng.nmz"
+check 0 "gru Tx8->Tx6" "$B" new --explain text 16 8:embed 6:gru 53:out --vocab examples/names_en.txt --epochs 2 --length 20 --seed 42 -o "$T/ng.nmz"
 check 0 ", val [0-9]" "$B" -m "$T/ng.nmz" train examples/names_en.txt --limit 100 -o "$T/ng.nmz"
 check 0 "UPDATE GATE z" "$B" -m "$T/ng.nmz" trace --text "Anna"
 check 0 "GRADIENT SURVIVAL" "$B" compare "$T/n.nmz" "$T/nl.nmz" "$T/ng.nmz" --text "Maximilian"
 check 0 "lstm c" "$B" compare "$T/nl.nmz" --data examples/names_en.txt --from 100 --chars 30 --full
-check 0 "sigmoid(2.5) = 0.92" "$B" new --explain text 16 embed:4 6:lstm:forget_bias=2.5:xavier dropout:0.2 5:lstm 37:out --vocab examples/names_ar.txt --seed 42 -o "$T/st.nmz"
+check 0 "sigmoid(2.5) = 0.92" "$B" new --explain text 16 4:embed 6:lstm:forget_bias=2.5:xavier 6:dropout:rate=0.2 5:lstm 37:out --vocab examples/names_ar.txt --seed 42 -o "$T/st.nmz"
 check 0 "layer 3 (lstm)" "$B" -m "$T/st.nmz" trace --text "سارة" --layer 2
 check 0 "Validating on" "$B" --verbose -m "$T/st.nmz" train examples/names_ar.txt --epochs 1 --val-file examples/names_ar.txt
-check 0 "orthogonal" "$B" new --explain text 16 embed:4 6:rnn:orthogonal 53:out --vocab examples/names_en.txt
-check 0 "strip-marks" "$B" new --explain text 16 embed:4 4:lstm 37:out --vocab examples/names_ar.txt --strip-diacritics --length 20 --seed 42 -o "$T/sd.nmz"
+check 0 "orthogonal" "$B" new --explain text 16 4:embed 6:rnn:orthogonal 53:out --vocab examples/names_en.txt
+check 0 "strip-marks" "$B" new --explain text 16 4:embed 4:lstm 37:out --vocab examples/names_ar.txt --strip-diacritics --length 20 --seed 42 -o "$T/sd.nmz"
 check 0 "tashkeel" "$B" -m "$T/sd.nmz" show vocab
 check 0 " 2\. " "$B" -m "$T/sd.nmz" generate "مُ" --count 2
 check 1 "fewer recurrent layers" "$B" -m "$T/st.nmz" trace --text "سارة" --layer 3
 check 1 "no gated layer" "$B" -m "$T/n.nmz" show gates --text "Anna"
 check 1 "not in the vocabulary" "$B" compare "$T/nl.nmz" "$T/st.nmz" --text "Anna"
 check 1 "usage: compare" "$B" compare
-check 1 "orthogonal init is for recurrent" "$B" new text 16 embed:4:orthogonal 53:out --vocab examples/names_en.txt
-check 1 "forget_bias" "$B" new text 16 embed:4 4:lstm:forget_bias=x 53:out --vocab examples/names_en.txt
-check 1 "^error: this is the old text syntax" "$B" new text 16 embed:4 gru 53:out --vocab examples/names_en.txt
+check 1 "embed takes pos=learned|sin and an init" "$B" new text 16 4:embed:orthogonal 53:out --vocab examples/names_en.txt
+check 1 "forget_bias" "$B" new text 16 4:embed 4:lstm:forget_bias=x 53:out --vocab examples/names_en.txt
+check 1 "^       new text 16 4:embed 4:gru 53:out$" "$B" new text 16 4:embed gru 53:out --vocab examples/names_en.txt
 check 1 "text models only" "$B" new 2 4 1 --strip-diacritics
 check 1 "cannot open\|cannot read" "$B" -m "$T/nl.nmz" train examples/names_en.txt --val-file "$T/missing.txt"
 
 # --- Transformers: specs, trace, show attention/params, KV-cache generation, compare
 NL='
 '
-check 0 "Transformer: context 16" "$B" new --explain text 16 embed:8 8:heads=2 8:heads=2:relu:dropout=0.1 53:out --vocab examples/names_en.txt --length 20 --seed 42 -o "$T/g.nmz"
+check 0 "Transformer: context 16" "$B" new --explain text 16 8:embed 8:heads=2 8:heads=2:relu:dropout=0.1 53:out --vocab examples/names_en.txt --length 20 --seed 42 -o "$T/g.nmz"
 check 0 "weight decay 0.05" "$B" --verbose -m "$T/g.nmz" train examples/names_en.txt --epochs 1 --weight-decay 0.05 --warmup 3 -o "$T/g.nmz"
 check 0 "ATTENTION AT ONE POSITION" "$B" -m "$T/g.nmz" trace --text "${NL}Anna${NL}Bo"
 check 0 "head 2 of 2" "$B" -m "$T/g.nmz" trace --text "Anna" --layer 2 --head 2 --pos 1 --full
@@ -661,29 +665,29 @@ check 0 "   3. " "$B" -m "$T/g.nmz" generate --count 3 --seed 2 --no-cache --con
 check 1 "longer than the model" "$B" -m "$T/g.nmz" generate --context 99
 check 0 "gpt x" "$B" compare "$T/nl.nmz" "$T/g.nmz" --data examples/names_en.txt --from 100 --chars 16
 check 1 "sees at most 16" "$B" compare "$T/g.nmz" --data examples/names_en.txt --chars 40
-check 0 "Transformer: context 8" "$B" new --explain text 8 embed:8:pos=sin 8:heads=2:ff=16:relu 37:out:untied --vocab examples/names_ar.txt --seed 42 -o "$T/ga8.nmz"
+check 0 "Transformer: context 8" "$B" new --explain text 8 8:embed:pos=sin 8:heads=2:ff=16:relu 37:out:untied --vocab examples/names_ar.txt --seed 42 -o "$T/ga8.nmz"
 check 1 "names_ar.txt, line [0-9]*: 9 characters, longer than the model's context window of 8" "$B" -m "$T/ga8.nmz" train examples/names_ar.txt --epochs 1   # every name is a sequence
-check 0 "Transformer: context 16" "$B" new --explain text 16 embed:8:pos=sin 8:heads=2:ff=16:relu 37:out:untied --vocab examples/names_ar.txt --seed 42 -o "$T/ga.nmz"
+check 0 "Transformer: context 16" "$B" new --explain text 16 8:embed:pos=sin 8:heads=2:ff=16:relu 37:out:untied --vocab examples/names_ar.txt --seed 42 -o "$T/ga.nmz"
 check 0 ", val [0-9]" "$B" -m "$T/ga.nmz" train examples/names_ar.txt --epochs 1 -o "$T/ga.nmz"
 check 0 "ATTENTION HEATMAP" "$B" -m "$T/ga.nmz" trace --text "سارة"
 check 0 "WHAT EACH HEAD" "$B" -m "$T/ga.nmz" show attention --data examples/names_ar.txt --chars 100 --ascii
-check 0 "^text 32 -> embed 32 -> block 32 -> block 32 -> out 53 " "$B" new text 32 embed:32 32:heads=4:ff=96:dropout=0.1 32:heads=4:ff=96:dropout=0.1 53:out --vocab examples/names_en.txt --items --epochs 1 --seed 42 -o "$T/ngp.nmz"
-check 1 "carry does not apply" "$B" new text 8 embed:8 8 53:out --vocab examples/names_en.txt --carry
-check 1 "'block' is the old form of a sequence layer" "$B" new 4 block 2
-check 1 "heads needs a positive" "$B" new text 8 embed:8 8:heads=x 53:out --vocab examples/names_en.txt
-check 1 "4 heads do not split the width 10" "$B" new text 8 embed:10 10:heads=4 53:out --vocab examples/names_en.txt
-check 1 "pos=learned (a learned vector per position, the default) or pos=sin" "$B" new text 8 embed:8:pos=foo 8 53:out --vocab examples/names_en.txt
-check 1 "longer than the model.s text length 8" "$B" new text 8 embed:8 8 53:out --vocab examples/names_en.txt --seq-len 20
+check 0 "^text 32 -> embed 32 -> block 32 -> block 32 -> out 53 " "$B" new text 32 32:embed 32:heads=4:ff=96:dropout=0.1 32:heads=4:ff=96:dropout=0.1 53:out --vocab examples/names_en.txt --items --epochs 1 --seed 42 -o "$T/ngp.nmz"
+check 1 "carry does not apply" "$B" new text 8 8:embed 8 53:out --vocab examples/names_en.txt --carry
+check 1 "'block' is an older form of a sequence layer" "$B" new 4 block 2
+check 1 "heads needs a positive" "$B" new text 8 8:embed 8:heads=x 53:out --vocab examples/names_en.txt
+check 1 "4 heads do not split the width 10" "$B" new text 8 10:embed 10:heads=4 53:out --vocab examples/names_en.txt
+check 1 "pos=learned (a learned vector per position, the default) or pos=sin" "$B" new text 8 8:embed:pos=foo 8 53:out --vocab examples/names_en.txt
+check 1 "longer than the model.s text length 8" "$B" new text 8 8:embed 8 53:out --vocab examples/names_en.txt --seq-len 20
 check 1 "weight-decay needs" "$B" -m "$T/g.nmz" train examples/names_en.txt --weight-decay -1
 check 1 "warmup needs" "$B" -m "$T/g.nmz" train examples/names_en.txt --warmup x
-check 1 "not an option of a Transformer block" "$B" new text 8 embed:8 8:foo=1 53:out --vocab examples/names_en.txt
+check 1 "not an option of a Transformer block" "$B" new text 8 8:embed 8:foo=1 53:out --vocab examples/names_en.txt
 
 if [ -f data/alice.txt ]; then
-    check 0 "^text 64 -> embed 32 -> rnn 128 -> out " "$B" new text 64 embed:32 128:rnn 75:out --vocab data/alice.txt --epochs 1 --seed 42 -o "$T/c.nmz"
+    check 0 "^text 64 -> embed 32 -> rnn 128 -> out " "$B" new text 64 32:embed 128:rnn 75:out --vocab data/alice.txt --epochs 1 --seed 42 -o "$T/c.nmz"
     check 0 ", val [0-9]" "$B" -m "$T/c.nmz" train data/alice.txt --limit 60 -o "$T/c.nmz"
     check 0 "" "$B" -m "$T/c.nmz" generate "Alice" --length 40
     check 0 "seed 2" "$B" -m "$T/c.nmz" generate --length 20 --count 2 --seed 1
-    check 0 "^text 64 -> embed 32 -> lstm 64 -> out " "$B" new text 64 embed:32 64:lstm 75:out --vocab data/alice.txt --epochs 1 --seed 42 -o "$T/cl.nmz"
+    check 0 "^text 64 -> embed 32 -> lstm 64 -> out " "$B" new text 64 32:embed 64:lstm 75:out --vocab data/alice.txt --epochs 1 --seed 42 -o "$T/cl.nmz"
     check 0 ", val [0-9]" "$B" -m "$T/cl.nmz" train data/alice.txt --limit 40 -o "$T/cl.nmz"
     check 0 "GRADIENT SURVIVAL" "$B" compare "$T/c.nmz" "$T/cl.nmz" --data data/alice.txt --from 1000
     check 0 "^text 128 -> embed 32 -> block 32 -> block 32 -> out " "$B" new --preset char-gpt --epochs 1 --seed 42 -o "$T/cg.nmz"
@@ -694,7 +698,7 @@ else
     echo "skip the Alice checks (run: cmake --build build --target data-text)"
 fi
 if [ -f data/kalila.txt ]; then
-    check 0 "^text 64 -> embed 32 -> lstm 96 -> lstm 96 -> out " "$B" new text 64 embed:32 96:lstm dropout:0.1 96:lstm 45:out --vocab data/kalila.txt --epochs 1 --strip-diacritics --seed 42 -o "$T/k.nmz"
+    check 0 "^text 64 -> embed 32 -> lstm 96 -> lstm 96 -> out " "$B" new text 64 32:embed 96:lstm 96:dropout:rate=0.1 96:lstm 45:out --vocab data/kalila.txt --epochs 1 --strip-diacritics --seed 42 -o "$T/k.nmz"
     check 0 ", val [0-9]" "$B" -m "$T/k.nmz" train data/kalila.txt --limit 20 -o "$T/k.nmz"
     check 0 "" "$B" -m "$T/k.nmz" generate "قال" --length 30
     check 0 "^text 128 -> embed 64 -> block 64 x3 -> out " "$B" new --preset arabic-gpt --epochs 1 --seed 42 -o "$T/kg.nmz"
@@ -708,8 +712,8 @@ fi
 # --- byte-level BPE models: generate in tokens, --stop/--end, chat; import
 printf 'User: Hi there\nAssistant: Hello! How can I help you today?\n<|endoftext|>User: What is two plus two?\nAssistant: Two plus two is four.\n<|endoftext|>' >"$T/dlg1.txt"
 for i in 1 2 3 4 5 6 7 8; do cat "$T/dlg1.txt"; done >"$T/dlg.txt"
-check 0 "Transformer: context 64 tokens" "$B" new --explain text 64 embed:16 16:heads=2 300:out --vocab "$T/dlg.txt" --bpe 300 --seq-len 32 --seed 42 -o "$T/b.nmz"
-check 1 "^error: 299:out: the tokenizer has 300 tokens; write 300:out$" "$B" new text 64 embed:16 16 299:out --vocab "$T/dlg.txt" --bpe 300
+check 0 "Transformer: context 64 tokens" "$B" new --explain text 64 16:embed 16:heads=2 300:out --vocab "$T/dlg.txt" --bpe 300 --seq-len 32 --seed 42 -o "$T/b.nmz"
+check 1 "^error: 299:out: the tokenizer has 300 tokens; write 300:out$" "$B" new text 64 16:embed 16 299:out --vocab "$T/dlg.txt" --bpe 300
 check 0 "tokenizer    byte-level BPE" "$B" -m "$T/b.nmz" show
 check 0 ", val [0-9]" "$B" -m "$T/b.nmz" train "$T/dlg.txt" --epochs 2 -o "$T/b.nmz"
 check 0 "" "$B" -m "$T/b.nmz" generate "User: Hi" --length 20 --stop "\nUser:" --end "<|endoftext|>" --seed 1
@@ -759,18 +763,18 @@ check 1 "unknown option" "$B" -m "$T/bc.nmz" chat --frob
 check 1 "no output length: set length N, or chat ... --length N" "$B" -m "$T/bc.nmz" chat --say "Hi"
 check 0 '^Chat: none (set chat-user TEXT and chat-agent TEXT)$' "$B" -m "$T/bc.nmz" set chat-user "" chat-agent ""
 # a character model chats the same way; the prefixes from new, with \n
-check 0 'chat user  *User said:\\n  *\[yours\]' "$B" new --explain text 64 embed:8 8 96:out --length 10 --chat-user "User said:\n" --chat-agent "Agent said:\n" --seed 1 -o "$T/cc.nmz"
+check 0 'chat user  *User said:\\n  *\[yours\]' "$B" new --explain text 64 8:embed 8 96:out --length 10 --chat-user "User said:\n" --chat-agent "Agent said:\n" --seed 1 -o "$T/cc.nmz"
 check 0 "^Agent said:$" "$B" -m "$T/cc.nmz" chat --say "hello"
 check 1 "is not in the model's vocabulary" "$B" -m "$T/cc.nmz" chat --say "héllo"
 check 1 "has no chat format" "$B" -m "$T/g.nmz" chat --say "Hi"
 check 1 "a text model's generation settings" "$B" new 2 4 1 --chat-user "U: "
-check 0 "byte-level BPE from" "$B" new --explain text 32 embed:16 16:heads=2 300:out:nobias --tokenizer "$T/b.nmz" --seed 42 -o "$T/b2.nmz"
-check 0 "byte-level BPE tokens as ids" "$B" new --explain text 32 embed:16 16:heads=2 300:out --tokenizer "$T/b.nmz"
-check 0 "a learned vector per token" "$B" new --explain text 32 embed:16 16:heads=2 300:out --tokenizer "$T/b.nmz"
-check 0 "no bias, GPT-2" "$B" new --explain text 32 embed:16 16:heads=2:gelu_tanh 300:out:nobias --tokenizer "$T/b.nmz"
-check 1 "not both" "$B" new text 32 embed:16 16 300:out --vocab "$T/dlg.txt" --bpe 300 --tokenizer "$T/b.nmz"
-check 1 "257 .. 1000000" "$B" new text 32 embed:16 16 300:out --vocab "$T/dlg.txt" --bpe 10
-check 1 "learns the tokenizer from a text: --vocab FILE" "$B" new text 32 embed:16 16 300:out --bpe 300
+check 0 "byte-level BPE from" "$B" new --explain text 32 16:embed 16:heads=2 300:out:nobias --tokenizer "$T/b.nmz" --seed 42 -o "$T/b2.nmz"
+check 0 "byte-level BPE tokens as ids" "$B" new --explain text 32 16:embed 16:heads=2 300:out --tokenizer "$T/b.nmz"
+check 0 "a learned vector per token" "$B" new --explain text 32 16:embed 16:heads=2 300:out --tokenizer "$T/b.nmz"
+check 0 "no bias, GPT-2" "$B" new --explain text 32 16:embed 16:heads=2:gelu_tanh 300:out:nobias --tokenizer "$T/b.nmz"
+check 1 "not both" "$B" new text 32 16:embed 16 300:out --vocab "$T/dlg.txt" --bpe 300 --tokenizer "$T/b.nmz"
+check 1 "257 .. 1000000" "$B" new text 32 16:embed 16 300:out --vocab "$T/dlg.txt" --bpe 10
+check 1 "learns the tokenizer from a text: --vocab FILE" "$B" new text 32 16:embed 16 300:out --bpe 300
 # import FILE|DIR: the format detected, the architecture from config.json; import-gpt2 is gone
 check 1 "usage: import FILE|DIR" "$B" import
 check 1 "no file $(abs_pat "$T/no-such-dir")" "$B" import "$T/no-such-dir"
@@ -822,7 +826,7 @@ fi
 check 1 "usage" "$B" new
 check 1 "usage" "$B" new 2
 check 1 "positive integer" "$B" new 2 0 1
-check 1 "positive integer" "$B" new 2 x 1
+check 1 "'x' is not a layer" "$B" new 2 x 1
 check 1 "is not an activation" "$B" new 2 4:swish 1
 check 1 "is not an activation" "$B" new 2 4:relu:magic 1
 check 1 "only leaky_relu" "$B" new 2 4:tanh=3 1
@@ -925,7 +929,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "\[default\]" "$B" --profile srv new 2 4 1 --name sm-xor --overwrite --explain
     check 0 "built on server 127.0.0.1" "$B" --verbose --profile srv new 2 4 1 --name sm-xor2
     check 1 "conflict" "$B" --profile srv new 2 4 1 --name sm-xor
-    check 1 "layer spec" "$B" --profile srv new 2 x 1 --name sm-bad
+    check 1 "'x' is not a layer" "$B" --profile srv new 2 x 1 --name sm-bad
     check 0 "uploaded" "$B" --verbose --profile srv -m sm-xor train examples/xor.csv
     check 0 "Converged" "$B" --profile srv -m sm-xor train examples/xor.csv --lr 0.5
     # NEUROMZ_TIMING: on stderr only; `-m NAME train` describes the model once; the known file is not read
@@ -1217,13 +1221,13 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         '$B' --profile local -m '$T/shown.nmz' show weights --out '$T/w-local.csv' >/dev/null && cmp '$T/w-remote.csv' '$T/w-local.csv'"
     check 0 "" sh -c "'$B' --profile srv -m sm-xor show sample 4 --data examples/xor.csv | $NOHEAD >'$T/v-remote' &&
         '$B' --profile local -m '$T/shown.nmz' show sample 4 --data examples/xor.csv | $NOHEAD >'$T/v-local' && cmp '$T/v-remote' '$T/v-local'"
-    check 0 "^Network: " "$B" --profile srv new 1x6x6 conv:3:3:relu pool:2 4:relu 2:softmax --name sm-conv --seed 3
+    check 0 "^Network: " "$B" --profile srv new 1x6x6 3:conv:k=3:relu 3:pool:k=2 4:relu 2:softmax --name sm-conv --seed 3
     check 0 "Saved model sm-conv" "$B" --profile srv -m sm-conv save "$T/conv-shown.nmz"
     check 0 "" sh -c "'$B' --profile srv -m sm-conv show filters | $NOHEAD >'$T/v-remote' &&
         '$B' --profile local -m '$T/conv-shown.nmz' show filters | $NOHEAD >'$T/v-local' && cmp '$T/v-remote' '$T/v-local'"
     check 1 "Save it" "$B" --profile srv -m sm-xor show gates --text "ab"
     check 1 "Save it" "$B" --profile srv -m sm-xor show attention --text "ab"
-    check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" --profile srv new text 16 embed:16 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --seed 42 --name sm-names
+    check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" --profile srv new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --seed 42 --name sm-names
     check 0 "epochs*" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4
     # generation on the server: streamed, top-p, stops, the penalty, a BPE model
@@ -1288,7 +1292,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     "$B" --profile srv jobs wait "$RJ" >/dev/null 2>&1
     check 1 "^error: chat runs locally: neuromz --profile local chat --say Hi$" "$B" --profile srv chat --say "Hi"
     # on the server: a text model's CSV rows, the validation rows taken at random
-    check 0 "^text 64 -> embed 16 -> block 16 -> out 35   (" "$B" --profile srv new text 64 embed:16 16:heads=2 35:out --vocab "$T/chat.csv" --seed 42 --name sm-chat
+    check 0 "^text 64 -> embed 16 -> block 16 -> out 35   (" "$B" --profile srv new text 64 16:embed 16:heads=2 35:out --vocab "$T/chat.csv" --seed 42 --name sm-chat
     check 0 "^30 rows: 27 train, 3 validate (taken at random" "$B" --profile srv -m sm-chat train "$T/chat.csv" --epochs 1
     check 0 "^30 rows: 27 train" "$B" --profile srv -m sm-chat train "$T/chat2.csv" --inputs question --targets answer --epochs 1
     # the same file twice: one model version, the second run uploads nothing

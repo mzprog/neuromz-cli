@@ -2,13 +2,13 @@
 # CIFAR-10 images: 3 channels (red, green, blue, 0..255), 32x32 pixels
 3x32x32
 # 8 filters of 3x3 over the three colour planes: edges and colour blobs; relu + He init
-conv:8:3:relu
+8:conv:k=3:relu
 # 2x2 max-pool keeps the strongest response and halves the map (30 -> 15)
-pool:2
+8:pool:k=2
 # 16 filters combine them into textures and parts (15 -> 13)
-conv:16:3:relu
+16:conv:k=3:relu
 # halves again (13 -> 6): 16x6x6 = 576 features
-pool:2
+16:pool:k=2
 # 64 hidden units combine the 576 features (flatten is inserted automatically)
 64:relu
 # 10 classes (airplane ... truck) -> probabilities

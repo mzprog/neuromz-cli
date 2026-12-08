@@ -471,9 +471,9 @@ cmake --build build --target data-cifar10    # ~163 MB, checksums verified
 neuromz new --preset cifar10-cnn -o c.nmz    # the mnist-cnn layers on 3x32x32
 neuromz -m c.nmz train cifar10 -o c.nmz      # 50 000 images
 neuromz -m c.nmz test cifar10                # 10 000 test images
-neuromz new 3x32x32 conv:64:3:relu:pad=same conv:64:3:relu:pad=same pool:2 \
-  conv:128:3:relu:pad=same conv:128:3:relu:pad=same pool:2 conv:256:3:relu:pad=same \
-  conv:256:3:relu:pad=same pool:2 256:relu dropout:0.5 10:softmax --batch 64 --epochs 15 --schedule cosine \
+neuromz new 3x32x32 64:conv:k=3:relu:pad=same 64:conv:k=3:relu:pad=same 64:pool:k=2 \
+  128:conv:k=3:relu:pad=same 128:conv:k=3:relu:pad=same 128:pool:k=2 256:conv:k=3:relu:pad=same \
+  256:conv:k=3:relu:pad=same 256:pool:k=2 256:relu 256:dropout:rate=0.5 10:softmax --batch 64 --epochs 15 --schedule cosine \
   --device cuda -o v.nmz                     # 3 VGG stages, 2.2 M weights
 ```
 
@@ -492,9 +492,9 @@ predict the next one. Names work best as one item per line: the newline is
 the "end of name" token, so the model can be asked for whole new names.
 
 ```
-$ ./build/neuromz new text 16 embed:16 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 -o names.nmz
+$ ./build/neuromz new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 -o names.nmz
 text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)
-$ ./build/neuromz new text 16 embed:16 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --explain
+$ ./build/neuromz new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --explain
   embed 53 chars->16                       [default] a learned vector per character (row id of a V x D table)
   rnn Tx16->Tx128          tanh            [default] h_t = tanh(x_t W_xh + h_{t-1} W_hh + b): the time loop and BPTT run inside the layer
   layernorm Tx128                          [default] part of the output: each position's vector -> mean 0, variance 1, ...
@@ -545,7 +545,7 @@ that many characters".
 reported):
 
 ```
-$ ./build/neuromz new text 16 embed:16 128:rnn 37:out --vocab examples/names_ar.txt --items --length 20 -o ar.nmz
+$ ./build/neuromz new text 16 16:embed 128:rnn 37:out --vocab examples/names_ar.txt --items --length 20 -o ar.nmz
 $ ./build/neuromz -m ar.nmz train examples/names_ar.txt -o ar.nmz
 $ ./build/neuromz -m ar.nmz generate --count 10
 ```
@@ -561,14 +561,14 @@ backpropagation through time):
 
 ```
 $ cmake --build build --target data-text
-$ ./build/neuromz new text 64 embed:32 128:rnn 75:out --vocab data/alice.txt --lr 0.004 --batch 16 -o alice.nmz   # 64-step windows, state carried
+$ ./build/neuromz new text 64 32:embed 128:rnn 75:out --vocab data/alice.txt --lr 0.004 --batch 16 -o alice.nmz   # 64-step windows, state carried
 $ ./build/neuromz -m alice.nmz train data/alice.txt -o alice.nmz
 $ ./build/neuromz -m alice.nmz generate "Alice " --length 300 --temperature 0.7
 ```
 
 Your own text models write every layer, in the numeric style of `new 2 4 1`:
-`new text 100 embed:32 256:rnn 75:out --vocab FILE --carry --clip 1 --patience
-5 --val 0.05` (the length first, `embed:WIDTH`, the layers, and `SIZE:out`
+`new text 100 32:embed 256:rnn 75:out --vocab FILE --carry --clip 1 --patience
+5 --val 0.05` (the length first, `WIDTH:embed`, the layers, and `SIZE:out`
 whose number is the vocabulary's size; `new` says it when it differs);
 `train FILE --val-file OTHER` validates on a separate file instead of the
 last part of FILE.
@@ -659,10 +659,10 @@ of the old state to keep (NeuroMZ uses the original formulation of Cho et
 al. 2014: the reset gate applied before the product with W_h).
 
 ```bash
-./build/neuromz new text 64 embed:32 64:lstm 75:out --vocab data/alice.txt --lr 0.01 --batch 16 -o lstm.nmz   # the weights of a 128:rnn
+./build/neuromz new text 64 32:embed 64:lstm 75:out --vocab data/alice.txt --lr 0.01 --batch 16 -o lstm.nmz   # the weights of a 128:rnn
 ./build/neuromz -m lstm.nmz train data/alice.txt -o lstm.nmz
-./build/neuromz new text 64 embed:32 75:gru 75:out --vocab data/alice.txt --lr 0.01 --batch 16 -o gru.nmz
-./build/neuromz new text 64 embed:32 64:lstm dropout:0.2 64:lstm 75:out --vocab data/alice.txt   # stacked
+./build/neuromz new text 64 32:embed 75:gru 75:out --vocab data/alice.txt --lr 0.01 --batch 16 -o gru.nmz
+./build/neuromz new text 64 32:embed 64:lstm 64:dropout:rate=0.2 64:lstm 75:out --vocab data/alice.txt   # stacked
 ```
 
 `64:lstm` has about as many weights as `128:rnn` (four gates per cell), so
@@ -839,8 +839,8 @@ an interesting one.
 `cmake --build build --target data-text` also fetches *Kalila wa-Dimna* (كليلة ودمنة), Ibn
 al-Muqaffaʿ's 8th-century book of fables and a classic of Arabic prose, from
 Arabic Wikisource (240 k characters; source and licence in
-[`examples/DATASETS.md`](examples/DATASETS.md)). `new text 64 embed:32 96:lstm
-dropout:0.1 96:lstm 53:out --vocab data/kalila.txt` is two stacked LSTMs (96
+[`examples/DATASETS.md`](examples/DATASETS.md)). `new text 64 32:embed 96:lstm
+96:dropout:rate=0.1 96:lstm 53:out --vocab data/kalila.txt` is two stacked LSTMs (96
 cells each, dropout between them) for it; `--preset arabic-gpt` is the shipped
 Transformer.
 
@@ -907,8 +907,8 @@ Input text   characters (Unicode code points) as ids 0..74
 Transformer: context 128 characters, 2 block(s) x 4 heads of 8, 32043 parameters (the output shares the embedding)
 ```
 
-char-gpt is `new text 128 embed:32 32:heads=4 32:heads=4 75:out`: the
-length is the context, embed adds the positions (`embed:32:pos=sin` for fixed
+char-gpt is `new text 128 32:embed 32:heads=4 32:heads=4 75:out`: the
+length is the context, embed adds the positions (`32:embed:pos=sin` for fixed
 waves), a plain number is a block of that width (one head unless
 `:heads=H`; `:head_dim=16:ff=512:relu:dropout=0.1`), and `75:out` holds the
 final LayerNorm and reads embed's table backwards (`75:out:untied` for a table
@@ -1276,7 +1276,7 @@ emoji included: each piece starts as raw bytes.
 
 ```sh
 # learn an 8192-token tokenizer from the data, then a 6-block GPT on top of it
-neuromz new text 256 embed:256 256:heads=8 256:heads=8 256:heads=8 \
+neuromz new text 256 256:embed 256:heads=8 256:heads=8 256:heads=8 \
             256:heads=8 256:heads=8 256:heads=8 8192:out \
             --vocab stories.txt --bpe 8192 -o story.nmz
 neuromz -m story.nmz train stories.txt --epochs 2 -o story.nmz
@@ -1359,24 +1359,24 @@ is marked `[yours]`; the rest is still explained.
 ```bash
 ./build/neuromz new 4 16:relu:he 8:leaky_relu=0.05 3:softmax \
     --loss ce --lr 0.01 --momentum 0.9 --batch 16 --epochs 2000 --target-loss 0.05 --seed 7 -o iris.nmz
-./build/neuromz new 1x28x28 conv:16:5:relu:pad=same pool:2 conv:32:3:relu:stride=2 dropout:0.25 128:relu 10:softmax \
+./build/neuromz new 1x28x28 16:conv:k=5:relu:pad=same 16:pool:k=2 32:conv:k=3:relu:stride=2 32:dropout:rate=0.25 128:relu 10:softmax \
     --optimizer adam --lr 0.002 --schedule step --step-size 2 --gamma 0.5 --normalize minmax --epochs 6 -o big.nmz
 ```
 
 | | choices |
 |---|---|
 | input | a size (`784`), an image shape (`1x28x28`, `28x28`), `STEPSxFEATURES` (`500x4`: a time series when the net has a series layer: `N:proj`, `N:rnn\|lstm\|gru`, `N:last`, `N:mean`), or `text` |
-| dense | `N[:ACT][:INIT]` (or `dense:N:...`) |
-| conv | `conv:FILTERS:K[:ACT][:INIT][:stride=S][:pad=P\|same]`, `K` = `3` or `3x5` |
-| pooling, other | `pool:K[:stride=S]` (max), `pool:KxL`, `avgpool:K[xL]` (or `pool:K:avg`), `:stride=SxT`; `bn` (`batchnorm[:momentum=M][:eps=E]`); `flatten` (automatic before dense), `dropout:RATE` |
-| time series, residual | `D:proj[:pos=learned\|sin\|none][:ACT][:INIT]` (first: each step's features to the width, and the positions), `W` (a block, as in text models), `W:rnn\|lstm\|gru`, `W:last` / `W:mean` (the last step / the mean over steps; W = the width it receives), then the dense head; `'res(SPEC,SPEC,...)' (y = x + f(x); quote it in a shell) — the library's [DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md) |
+| dense | `N[:ACT][:INIT]`: N units |
+| conv | `F:conv:k=K[:stride=S][:pad=P\|same][:ACT][:INIT]`: F filters, `K` = `3` or `3x5` |
+| pooling, other | `C:pool:k=K[xL][:stride=S[xT]][:avg\|:max]` (C = the channels it receives); `W:bn[:momentum=M][:eps=E]`; `W:dropout:rate=R`; the number of these is the width (channels) they receive, checked; a flatten is inserted before a dense layer after maps |
+| time series, residual | `D:proj[:pos=learned\|sin\|none][:ACT][:INIT]` (first: each step's features to the width, and the positions), `W` (a block, as in text models), `W:rnn\|lstm\|gru`, `W:last` / `W:mean` (the last step / the mean over steps; W = the width it receives), then the dense head; `'W:res(LAYER,LAYER,...)'` (y = x + f(x), W the width it keeps; quote it in a shell) — the library's [DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md) |
 | activations | `linear`, `sigmoid`, `tanh`, `relu`, `leaky_relu[=ALPHA]`, `softmax`, `gelu`, `gelu_tanh` |
 | init | `auto` (He before relu and for conv, Xavier otherwise; orthogonal for recurrent layers), `xavier`, `he`, `orthogonal` (recurrent layers only) |
 | loss | `--loss mse` (½·squared error), `cross_entropy`/`ce` (fused with a softmax output), `huber[:delta=D]`, `gaussian_nll`/`gauss` (a mean and a log-variance per target), `bce`, or heads over output ranges (`mse:0-1,bce:2`, `:w=W` weights); all but mse and ce train without a loss target |
 | optimizer | `--optimizer sgd` (`--momentum`), `adam` (`--beta1 --beta2 --eps`) or `adamw` (`--weight-decay X`, `--decay-all`), `--lr` |
 | schedule | `--schedule constant\|step\|cosine\|warmup-cosine`, `--step-size N --gamma X`, `--min-lr X`, `--warmup N` (batches) |
 | data | `--normalize none\|minmax\|zscore` (fitted at the first `train`, saved) |
-| text | `new text LENGTH embed:WIDTH[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`; LAYER = `W[:heads=H][:ff=F][:head_dim=K][:gelu\|gelu_tanh\|relu][:dropout=R]` (a Transformer block), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `dropout:R`; `--vocab ascii\|FILE` (default ascii; `--bpe N` learns a byte-level BPE tokenizer from FILE, `--tokenizer DIR\|FILE.nmz` reuses GPT-2's or a model's); `--length N`, `--temperature X`, `--end TEXT` (stored for `generate`); `--items`/`--no-items`; `--strip-diacritics`, `--unify-alef` (Arabic) |
+| text | `new text LENGTH WIDTH:embed[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`; LAYER = `W[:heads=H][:ff=F][:head_dim=K][:gelu\|gelu_tanh\|relu][:dropout=R]` (a Transformer block), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `W:dropout:rate=R`; `--vocab ascii\|FILE` (default ascii; `--bpe N` learns a byte-level BPE tokenizer from FILE, `--tokenizer DIR\|FILE.nmz` reuses GPT-2's or a model's); `--length N`, `--temperature X`, `--end TEXT` (stored for `generate`); `--items`/`--no-items`; `--strip-diacritics`, `--unify-alef` (Arabic) |
 | training | `--batch`, `--epochs`, `--target-loss`, `--no-shuffle`, `--seed` |
 | validation, stopping | `--val FRACTION` (the last part of the data is held out) or, for `train`, `--val-file FILE` (a separate set), `--patience N` (early stopping, keeps the best weights) |
 | recurrent | `--seq-len N` (BPTT window), `--carry`/`--no-carry` (hidden state carried between batches), `--clip NORM` |
@@ -1565,7 +1565,7 @@ Stopping epochs (stopped / best): names 22/19, 10/7, 9/6; Arabic names
 10/7, 8/5, 9/6; Alice 20/19 (the limit), 12/9, 11/8; Kalila 17/14, 16/13,
 20/17. Also on Kalila: the 64-cell LSTM with `--strip-diacritics` 1.893 (ppl
 6.64, 45 instead of 53 characters; a slightly different task, see
-"Arabic prose" above), and two stacked LSTMs of 96 (`96:lstm dropout:0.1 96:lstm`,
+"Arabic prose" above), and two stacked LSTMs of 96 (`96:lstm 96:dropout:rate=0.1 96:lstm`,
 131 k parameters, 4.3× the others) **1.831** (ppl 6.24, 14 epochs, 115 s): on
 the largest text, more capacity helps more than the choice of cell.
 
@@ -1634,7 +1634,7 @@ Larger models, each trained once:
 |---|---|---|---|
 | Alice: 4 blocks of 64, 4 heads, dropout 0.2, context 128 | 213 k | **1.565** · ppl 4.78 | 386 s (30 epochs) |
 | Kalila: `--preset arabic-gpt` (3 blocks of 64, dropout 0.1) | 162 k | 1.883 · ppl 6.57 | 306 s (20 epochs) |
-| Kalila: two LSTMs of 96 (`96:lstm dropout:0.1 96:lstm`) | 131 k | **1.831** · ppl 6.24 | 115 s |
+| Kalila: two LSTMs of 96 (`96:lstm 96:dropout:rate=0.1 96:lstm`) | 131 k | **1.831** · ppl 6.24 | 115 s |
 
 Honest summary:
 

@@ -276,7 +276,7 @@ output, on 1×5×5 inputs. `--normalize none` keeps the pixels as they are
 below less readable):
 
 ```
-$ neuromz new 1x5x5 conv:2:3:relu 2:softmax --normalize none --lr 0.01 --epochs 300 --seed 1 -o lines.nmz
+$ neuromz new 1x5x5 2:conv:k=3:relu 2:softmax --normalize none --lr 0.01 --epochs 300 --seed 1 -o lines.nmz
 Input 1x5x5   1 channel(s) of 5x5 per sample
   conv 1x5x5->2x3x3        2x 3x3 relu     [yours]   max(0,z): cheap and does not saturate for z > 0 (units can die)
   flatten 2x3x3->18                        [auto]    dense layers need a flat vector: the maps are laid out in one row
@@ -455,7 +455,7 @@ Trained for one epoch (with a short warm-up and a higher rate, so that one
 epoch teaches it something):
 
 ```
-$ neuromz new text 16 embed:16 16:heads=2 53:out --vocab names_en.txt --seed 1 -o tf.nmz
+$ neuromz new text 16 16:embed 16:heads=2 53:out --vocab names_en.txt --seed 1 -o tf.nmz
 text 16 -> embed 16 -> block 16 -> out 53   (4,469 parameters)
 Saved to tf.nmz
 

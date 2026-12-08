@@ -43,35 +43,35 @@ run quick_tr  -m q0.nmz train xor_and.csv --epochs 200 --quiet -o q1.nmz
 run iris_new  new 4 16:relu 8:relu 3:softmax --seed 11 --optimizer adam --batch 8 -o iris0.nmz
 run iris_tr   -m iris0.nmz train iris.csv --epochs 40 --val 0.2 --quiet -o iris1.nmz
 run iris_test -m iris1.nmz test iris.csv
-run iris_adamw new 4 32:relu dropout:0.2 3:softmax --seed 5 --optimizer adamw --schedule warmup-cosine --warmup 10 --batch 16 -o ia0.nmz
+run iris_adamw new 4 32:relu 32:dropout:rate=0.2 3:softmax --seed 5 --optimizer adamw --schedule warmup-cosine --warmup 10 --batch 16 -o ia0.nmz
 run iris_adamw_tr -m ia0.nmz train iris.csv --epochs 30 --quiet -o ia1.nmz
-run conv_new  new 1x6x6 conv:4:3:relu pool:2 8:relu 3:softmax --seed 2 --optimizer adam --batch 8 -o c0.nmz
+run conv_new  new 1x6x6 4:conv:k=3:relu 4:pool:k=2 8:relu 3:softmax --seed 2 --optimizer adam --batch 8 -o c0.nmz
 run conv_tr   -m c0.nmz train img.csv --epochs 15 --quiet -o c1.nmz
 run conv_test -m c1.nmz test img.csv
-run conv2_new new 1x6x6 conv:6:3:relu:pad=same conv:4:3:tanh:stride=2 8:relu 3:softmax --seed 9 --batch 4 -o c2.nmz
+run conv2_new new 1x6x6 6:conv:k=3:relu:pad=same 4:conv:k=3:tanh:stride=2 8:relu 3:softmax --seed 9 --batch 4 -o c2.nmz
 run conv2_tr  -m c2.nmz train img.csv --epochs 10 --quiet -o c3.nmz
 run conv_trace -m c3.nmz trace --sample 5 --data img.csv --json conv_trace.json
 run conv_gc   -m c3.nmz gradcheck --sample 3 --data img.csv
-run rnn_new   new text 16 embed:16 32:rnn 53:out --vocab names_en.txt --seed 4 -o r0.nmz
+run rnn_new   new text 16 16:embed 32:rnn 53:out --vocab names_en.txt --seed 4 -o r0.nmz
 run rnn_tr    -m r0.nmz train names_en.txt --epochs 2 --quiet -o r1.nmz
 run rnn_gen   -m r1.nmz generate --seed 1 --length 60 --count 3
-run lstm_new  new text 16 embed:16 32:lstm dropout:0.1 32:lstm 53:out --vocab names_en.txt --seed 4 -o l0.nmz
+run lstm_new  new text 16 16:embed 32:lstm 32:dropout:rate=0.1 32:lstm 53:out --vocab names_en.txt --seed 4 -o l0.nmz
 run lstm_tr   -m l0.nmz train names_en.txt --epochs 1 --quiet -o l1.nmz
 run lstm_gen  -m l1.nmz generate --seed 2 --length 60 --temperature 0.8 --top-k 5
 run lstm_trace -m l1.nmz trace --text "Anna" --json lstm_trace.json
-run gru_new   new text 16 embed:16 32:gru 37:out --vocab names_ar.txt --seed 6 -o g0.nmz
+run gru_new   new text 16 16:embed 32:gru 37:out --vocab names_ar.txt --seed 6 -o g0.nmz
 run gru_tr    -m g0.nmz train names_ar.txt --epochs 1 --quiet -o g1.nmz
 run gru_gen   -m g1.nmz generate --seed 3 --length 40
-run gpt_new   new text 32 embed:32 32:heads=4 32:heads=2:ff=64:relu 53:out --vocab names_en.txt --seed 8 -o t0.nmz
+run gpt_new   new text 32 32:embed 32:heads=4 32:heads=2:ff=64:relu 53:out --vocab names_en.txt --seed 8 -o t0.nmz
 run gpt_tr    -m t0.nmz train names_en.txt --epochs 1 --quiet -o t1.nmz
 run gpt_gen   -m t1.nmz generate --seed 4 --length 80 --count 4
 run gpt_gen_nc -m t1.nmz generate --seed 4 --length 80 --count 4 --no-cache
 run gpt_attn  -m t1.nmz show attention --text "Maria"
 run gpt_trace -m t1.nmz trace --text "Mark" --json gpt_trace.json
-run gpt2_new  new text 16 embed:32:pos=sin 32:heads=4:ff=64:gelu 37:out:untied --vocab names_ar.txt --seed 1 -o u0.nmz
+run gpt2_new  new text 16 32:embed:pos=sin 32:heads=4:ff=64:gelu 37:out:untied --vocab names_ar.txt --seed 1 -o u0.nmz
 run gpt2_tr   -m u0.nmz train names_ar.txt --epochs 1 --quiet -o u1.nmz
 run gpt2_gen  -m u1.nmz generate --seed 9 --length 50 --context 8
-run preset    new text 32 embed:32 32:heads=4:ff=96:dropout=0.1 32:heads=4:ff=96:dropout=0.1 53:out --vocab names_en.txt --items --lr 0.01 --batch 16 --epochs 40 --seed 42 -o p0.nmz
+run preset    new text 32 32:embed 32:heads=4:ff=96:dropout=0.1 32:heads=4:ff=96:dropout=0.1 53:out --vocab names_en.txt --items --lr 0.01 --batch 16 --epochs 40 --seed 42 -o p0.nmz
 run preset_tr -m p0.nmz train names_en.txt --epochs 1 --limit 400 --quiet -o p1.nmz
 run fixtures1 -m "$repo"/tests/data/v3_phase4_names_en.nmz generate --seed 1 --length 50
 run fixtures2 -m "$repo"/tests/data/v3_phase3_names_ar.nmz generate --seed 1 --length 50

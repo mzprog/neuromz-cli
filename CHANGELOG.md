@@ -12,6 +12,19 @@ and `--explain`.
 
 ### Changed
 
+- **Every layer is written `NUMBER:type:option=value`:** `64:embed`,
+  `8:conv:k=3:stride=2:pad=same:relu`, `8:pool:k=2[:avg]`, `64:bn`,
+  `64:dropout:rate=0.1`, `'16:res(16:relu,16)'`. The number is what the
+  layer outputs (units, filters, a width) or the width (channels) it keeps,
+  and `new` refuses a kept width that differs from the one reaching the
+  layer, naming the layer that set it (`16:pool: the layer keeps the
+  channels it receives, 8 (from 8:conv); write 8:pool`). `flatten` and
+  `dense:N` are gone (a flatten is inserted before a dense layer after
+  maps). An older form is refused with the whole command in the current
+  form. The shipped presets, `help new`, the docs, the examples and the
+  benchmark scripts use the new forms; a preset file copied by an earlier
+  2.1 development build is refused the same way (`preset restore` writes
+  the shipped ones again).
 - **Ctrl-C during local training stops after the batch** and keeps the model
   as it is: one line says where (`Stopped (Ctrl-C) after batch B of N in
   epoch E`), a one-shot command saves it to `-o FILE` and exits 0, the shell

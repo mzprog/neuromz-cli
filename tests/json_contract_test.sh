@@ -88,10 +88,10 @@ cd "$T" || exit 2
 cp "$ex/xor.csv" "$ex/names_en.txt" .
 "$B" new 2 4 1 -o xor.nmz >/dev/null 2>&1
 "$B" -m xor.nmz train xor.csv -o xor.nmz >/dev/null 2>&1
-"$B" new text 16 embed:16 128:rnn 53:out --vocab names_en.txt --items --epochs 1 --length 20 -o names.nmz >/dev/null 2>&1
-"$B" new text 16 embed:8 8:lstm 53:out --vocab names_en.txt --epochs 1 -o lstm.nmz >/dev/null 2>&1
-"$B" new text 16 embed:8 8:heads=2 53:out --vocab names_en.txt --epochs 1 -o gpt.nmz >/dev/null 2>&1
-"$B" new 1x4x4 conv:2:3:relu pool:2 2:softmax -o conv.nmz >/dev/null 2>&1
+"$B" new text 16 16:embed 128:rnn 53:out --vocab names_en.txt --items --epochs 1 --length 20 -o names.nmz >/dev/null 2>&1
+"$B" new text 16 8:embed 8:lstm 53:out --vocab names_en.txt --epochs 1 -o lstm.nmz >/dev/null 2>&1
+"$B" new text 16 8:embed 8:heads=2 53:out --vocab names_en.txt --epochs 1 -o gpt.nmz >/dev/null 2>&1
+"$B" new 1x4x4 2:conv:k=3:relu 2:pool:k=2 2:softmax -o conv.nmz >/dev/null 2>&1
 printf '1 1\n0 1\n' >rows.txt
 
 # --- every local command, one object each

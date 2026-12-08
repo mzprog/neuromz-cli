@@ -302,17 +302,20 @@ The first six rules are the same in every NeuroMZ repository.
 
 ## Models
 
-- **A text model is written layer by layer:** `new text 320 embed:64 64 64 96:out` prints `text 320
+- **A text model is written layer by layer:** `new text 320 64:embed 64 64 96:out` prints `text 320
   -> embed 64 -> block 64 -> block 64 -> out 96   (126,816 parameters)` (`nmz_net_text_line`, or the
-  server's `line`). The older grammar (`embed:64 pos:learned:1024 block:heads=4 ln vocab:tied`,
-  `vocab:tied[:nobias]`) is refused with the new form. `--vocab ascii` (default, no file) or
+  server's `line`). Every layer is `NUMBER:type:option=value`
+  (`8:conv:k=3`, `8:pool:k=2`, `64:bn`, `64:dropout:rate=0.1`, `16:res(...)`, `64:embed`); older forms
+  (`conv:8:3`, `pool:2`, `embed:64 pos:learned:1024 block:heads=4 ln vocab:tied`, ...) are refused
+  with the whole command in the current form, and a kept width that differs from the one reaching
+  the layer is refused naming the layer that set it. `--vocab ascii` (default, no file) or
   `--vocab FILE` (its characters; remotely a dataset name, uploaded first); no `--data`; `--length`,
   `--temperature`, `--end` store how it generates.
 - **`--loss bce` after a sigmoid is refused** (`new ... 1:sigmoid --loss bce`), hinting a linear
   output. `new --overwrite` replaces a server model.
 - **`new --explain` gives every defaulted choice with the library's one-line reason** (quick and
   advanced use are one command): the LSTM forget-gate bias as the resulting σ(F), a flatten inserted
-  before a dense layer after conv/pool, every part of `res(...)` and the inits used inside it, each
+  before a dense layer after conv/pool, every part of `W:res(...)` and the inits used inside it, each
   forecasting head on a line (outputs, weight, formula, target columns the data needs), a text
   model's seed (`[random]` when none was given), and the device.
 - **Presets are files the user owns, not code:** `NAME.preset` in `presets/` beside client.conf (so
