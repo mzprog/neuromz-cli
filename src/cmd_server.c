@@ -1406,7 +1406,7 @@ static int c_status(cli_state *st, int argc, char **argv) {
 
 static int is_server_word(int argc, char **argv) {
     static const char *const words[] = {"user", "grant", "revoke", "project", "quota", "retention", "settings",
-                                        "token", "jobs", "batch", "datasets", "models", "status", NULL};
+                                        "token", "jobs", "batch", "datasets", "models", "status", "release", NULL};
     int i;
     if (argc >= 2 && !strcmp(argv[0], "show") && (!strcmp(argv[1], "server") || !strcmp(argv[1], "progress-status"))) return 1;
     for (i = 0; words[i]; i++)

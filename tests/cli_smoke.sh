@@ -92,7 +92,7 @@ stdin_check() { # stdin_check WANT_RC PATTERN INPUT-FILE
 # --- basics
 check 0 "^Models$" "$B" --help   # the commands by group, one line each
 # every command of `help` has its own help
-for c in new load save import show set reinit clear train test predict pack trace step gradcheck compare generate chat \
+for c in new load save import show set reinit clear preset train test predict pack trace step gradcheck compare generate chat \
     status jobs datasets models batch project grant revoke user token quota retention settings release options version quit exit; do
     check 0 "^usage: \|Global options\|^  -m FILE" "$B" help "$c"
 done
@@ -318,6 +318,8 @@ check 0 "in this order for epoch 1, then in a new order every epoch" "$B" --verb
     "$T/m3.csv" --shuffle-files-from 2 --seed 4 --epochs 2
 check 1 "is for jobs on a neuromz-server" "$B" -m "$T/st.nmz" train "$T/m1.csv" --detach
 check 1 "is a neuromz-server.s command" "$B" batch list
+check 1 "^error: .release. is a neuromz-server.s command; this is local mode" "$B" release
+check 0 "^usage: neuromz \[OPTIONS\]" "$B" options   # help lists it: a command too
 check 0 "usage: jobs list" "$B" help jobs
 check 0 "usage: batch create" "$B" help batch
 # noise: the validation loss is best early; "Early stop" only when patience ends the run. The epochs
@@ -474,6 +476,8 @@ check 0 "winner" "$B" -m "$T/img.nmz" step --sample 1 --data "$T/img.csv" --full
 check 0 "PASS" "$B" -m "$T/img.nmz" gradcheck --sample 3 --data "$T/img.csv"
 check 0 "conv2d: 2 filters" "$B" -m "$T/img.nmz" show filters
 check 0 "prediction" "$B" -m "$T/img.nmz" show sample 4 --data "$T/img.csv"
+"$B" new 1x4x4 2:conv:k=3:relu:pad=same 2:pool:k=2 2:softmax --seed 1 -o "$T/img0.nmz" >/dev/null 2>&1
+check 1 "normalization (zscore) is not fitted yet" "$B" -m "$T/img0.nmz" show sample 4 --data "$T/img.csv"   # an error, said so
 check 0 "predicted class" "$B" -m "$T/img.nmz" predict --sample 4 --data "$T/img.csv"
 check 0 "^Training: optimizer sgd, schedule step, step-size 2, gamma 0.5 " "$B" -m "$T/img.nmz" set optimizer sgd schedule step step-size 2 gamma 0.5
 check 0 "Saved" "$B" -m "$T/img.nmz" save "$T/img2.nmz" --no-optimizer
@@ -1266,8 +1270,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "Saved model sm-conv" "$B" --profile srv -m sm-conv save "$T/conv-shown.nmz"
     check 0 "" sh -c "'$B' --profile srv -m sm-conv show filters | $NOHEAD >'$T/v-remote' &&
         '$B' --profile local -m '$T/conv-shown.nmz' show filters | $NOHEAD >'$T/v-local' && cmp '$T/v-remote' '$T/v-local'"
-    check 1 "Save it" "$B" --profile srv -m sm-xor show gates --text "ab"
-    check 1 "Save it" "$B" --profile srv -m sm-xor show attention --text "ab"
+    check 1 "show gates needs a text model with LSTM or GRU layers" "$B" --profile srv -m sm-xor show gates --text "ab"
+    check 1 "show attention needs a Transformer text model" "$B" --profile srv -m sm-xor show attention --text "ab"
     check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" --profile srv new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --seed 42 --name sm-names
     check 0 "epochs*" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4
@@ -1298,6 +1302,15 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^Assistant: " cat "$T/rchat"
     check 0 '"cached": [1-9]' "$B" --json --profile srv -m b chat --say "Hi there" --say "What is two plus two?" --seed 1
     check 1 "chat needs a text model" "$B" --profile srv -m sm-xor chat --say "Hi"
+    # show gates and attention on a server: the whole model fetched, the same view as here
+    check 0 "" "$B" --profile srv load "$T/nl.nmz"
+    "$B" --profile srv -m nl show gates --text AnnaMaria 2>/dev/null | grep -v "^=> " >"$T/rgates"
+    "$B" -m "$T/nl.nmz" show gates --text AnnaMaria >"$T/lgates" 2>/dev/null
+    check 0 "" cmp "$T/rgates" "$T/lgates"
+    check 0 "" "$B" --profile srv load "$T/g.nmz"
+    "$B" --profile srv -m g show attention --text AnnaMaria 2>/dev/null | grep -v "^=> " >"$T/ratt"
+    "$B" -m "$T/g.nmz" show attention --text AnnaMaria >"$T/latt" 2>/dev/null
+    check 0 "" cmp "$T/ratt" "$T/latt"
     # import on the server: the files the import reads, uploaded and imported there: the model a local import makes,
     # byte for byte (its folder, or its weights file); a name in use is said before anything is sent
     check 0 "^Imported tests/data/tiny-gpt2 as sm-tiny on .*: 3072 parameters, context 16 tokens$" "$B" --profile srv import tests/data/tiny-gpt2 --name sm-tiny

@@ -1134,6 +1134,15 @@ typedef struct cmd {
 
 static int cmd_help(cli_state *st, int argc, char **argv);
 
+/* options: the global options (as `help options`) */
+static int cmd_options(cli_state *st, int argc, char **argv) {
+    (void)st;
+    (void)argv;
+    if (argc > 1) return fail("usage: options  (the global options)%s", NULL);
+    cli_print_help("options");
+    return 0;
+}
+
 /* version: the program's version; --full: the builds, commits and dates of the program, library and protocol */
 static int cmd_version(cli_state *st, int argc, char **argv) {
     (void)st;
@@ -1402,6 +1411,7 @@ static const cmd k_cmds[] = {
     {"clear", cmd_clear, "clear", "Unload the current network."},
     {"help", cmd_help, "help [COMMAND]", "Show help."},
     {"version", cmd_version, "version [--full]", "The program's version; --full: the builds of the program, library and protocol."},
+    {"options", cmd_options, "options", "The global options (-m, -o, --json, --verbose, --profile, ...); the same as `help options`."},
     {"quit", cmd_quit, "quit", "Leave the shell (also: exit, Ctrl-D)."},
     {"exit", cmd_quit, "exit", NULL},
 };
@@ -1519,6 +1529,7 @@ static const struct {
     {"Models", "set", "change the training settings or the device"},
     {"Models", "reinit", "start again from new random weights"},
     {"Models", "clear", "unload the model"},
+    {"Models", "preset", "presets: files of new's arguments (list, show, save, delete, restore)"},
     {"Training", "train", "train on data files"},
     {"Training", "test", "loss and accuracy on a dataset"},
     {"Training", "predict", "the outputs for one sample, or for every row of a file"},

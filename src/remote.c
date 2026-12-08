@@ -2396,12 +2396,10 @@ int cli_remote_run(cli_state *st, int argc, char **argv, int *handled) {
         int a;
         if (!strcmp(view, "device")) return show_device_remote(st);
         if (!strcmp(view, "storage")) return remote_show_storage(st, argc, argv);
-        if (!strcmp(view, "gates") || !strcmp(view, "attention")) /* they run every weight over a text */
-            return cli_fail("`show %s` runs the whole model over a text, here: a server's model is not downloaded "
-                            "for it. Save it (`save FILE` downloads it), then show it with --profile local -m FILE",
-                            view);
         if (!need_model(st) || fetch(st)) return 1; /* the structure: names, shapes, vocabulary, classes */
-        if (!strcmp(view, "weights") || !strcmp(view, "--weights")) { /* the values it prints, no more */
+        if (!strcmp(view, "gates") || !strcmp(view, "attention")) { /* every weight runs over a text: the whole model */
+            if (fetch_whole(st)) return 1;
+        } else if (!strcmp(view, "weights") || !strcmp(view, "--weights")) { /* the values it prints, no more */
             int every = 0;
             every = cli_full();
             for (a = 2; a < argc; a++) every |= !strcmp(argv[a], "--out");

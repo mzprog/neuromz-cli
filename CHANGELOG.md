@@ -223,6 +223,12 @@ and `--explain`.
 
 ### Fixed
 
+- **Every command works on a server** (checked command by command, locally
+  and on a server): `show gates` and `show attention` fetch the whole model
+  and give the same output as locally (they were refused); `options`, which
+  `help` lists, is a command (it was unknown); `release` in local mode says
+  it is a server's command; `help` lists `preset`; `show sample` exits 1
+  when it cannot predict (it printed the error and exited 0).
 - **The dead-unit warning counts relu units only** (the library's count):
   `16:relu:he 8:leaky_relu=0.05` warned "N of 24 relu units" — the 8
   leaky_relu units were counted, though they never die.
