@@ -274,7 +274,7 @@ int cli_fseek64(FILE *f, long long offset) { /* from the start; past 2 GiB too *
 
 long long cli_file_size(const char *path) { /* -1 when it is not a file */
 #if defined(_WIN32)
-    struct _stati64 st;
+    struct _stati64 st = {0}; /* set when ok (MSVC C4701 cannot see that) */
     wchar_t *wp = widen(path);
     int ok = wp && _wstati64(wp, &st) == 0 && (st.st_mode & _S_IFREG);
     free(wp);
