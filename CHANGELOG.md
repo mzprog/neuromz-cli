@@ -12,6 +12,13 @@ and `--explain`.
 
 ### Changed
 
+- **`import` works on a server:** the files the import reads (the weights,
+  `config.json`, the tokenizer's files, an ONNX file's external data) are
+  sent in pieces that resume after a lost connection, and the server imports
+  them into a model (`--name NAME`, default the folder's or file's name;
+  `--overwrite`): the same model as a local import, byte for byte. A file
+  the server holds already is not sent again. Files are hashed in pieces
+  now (a model's weights need not fit in memory to be sent).
 - **A shipped preset you never edited follows the program:** the presets
   folder's marker records the SHA-256 of each shipped preset as written
   there, so an unedited copy is updated when a newer program ships another

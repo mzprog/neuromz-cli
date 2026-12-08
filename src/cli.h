@@ -225,6 +225,7 @@ int cli_open_to_others(const char *path, unsigned *mode);    /* group/other perm
 int cli_file_exists(const char *path);               /* a regular file */
 int cli_replace_file(const char *tmp, const char *path); /* tmp becomes path, in one step; 0 = ok */
 int cli_remove_file(const char *path);               /* 0 = removed */
+int cli_fseek64(FILE *f, long long offset);         /* from the start, past 2 GiB too; 0 = ok */
 /* a file's size and modification time (ns), for the client's hash cache; 0 = ok */
 int cli_file_stamp(const char *path, long long *size, long long *mtime);
 int cli_has_wildcard(const char *s);
@@ -296,7 +297,6 @@ int cli_remote_setup(cli_state *st, const char *profile, const char *host, const
                      const char *project);
 /* run argv in remote mode: *handled = 0 leaves it to the local command (show, help...) */
 int cli_remote_run(cli_state *st, int argc, char **argv, int *handled);
-int cli_remote_local_only(int argc, char **argv); /* chat, import: never sent to a server */
 /* compare in remote mode: a model's structure, and its last-position-only pass over text as trace events */
 int cli_remote_structure(cli_state *st, const char *name, nmz_net **out);
 int cli_remote_trace_last(cli_state *st, const char *name, const char *text, nmz_trace_recorder *rec);

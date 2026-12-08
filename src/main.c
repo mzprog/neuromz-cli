@@ -88,78 +88,6 @@ static int early_fail(const char *fmt, ...) {
     return 2;
 }
 
-/* an argument as a shell would need it typed again */
-static void put_arg(char *out, size_t n, const char *a) {
-    size_t len = strlen(out);
-    int quote = !*a || strpbrk(a, " \t\"'$`\\*?;&|<>()") != NULL;
-    if (len >= n) return;
-    if (quote) {
-        size_t k;
-        char *q = out + len, *end = out + n - 1;
-        if (len) *q++ = ' ';
-        if (q < end) *q++ = '\'';
-        for (k = 0; a[k] && q < end; k++) {
-            if (a[k] == '\'' && q + 4 < end) {
-                memcpy(q, "'\\''", 4);
-                q += 4;
-            } else {
-                *q++ = a[k];
-            }
-        }
-        if (q < end) *q++ = '\'';
-        *q = '\0';
-    } else {
-        snprintf(out + len, n - len, "%s%s", len ? " " : "", a);
-    }
-}
-
-/* a command that runs only locally, asked of a server, is refused before anything is uploaded, with the
- * command to run instead, built from the user's own arguments */
-static int refuse_local_only(int argc, char **argv, const char *model, const char *name) {
-    char cmd[2048] = "", hint[2400] = "";
-    int i, file = model && cli_file_exists(model);
-    put_arg(cmd, sizeof cmd, "neuromz");
-    put_arg(cmd, sizeof cmd, "--profile");
-    put_arg(cmd, sizeof cmd, "local");
-    for (i = 1; i < argc; i++) {
-        const char *a = argv[i];
-        if (!strcmp(a, "--")) { /* the rest as it is */
-            for (; i < argc; i++) put_arg(cmd, sizeof cmd, argv[i]);
-            break;
-        }
-        if (!strcmp(a, "--profile") || !strcmp(a, "--host") || !strcmp(a, "--token") || !strcmp(a, "--user") ||
-            !strcmp(a, "--keep-alive") || !strcmp(a, "--project")) {
-            i++; /* the server's options: not for a local run */
-            continue;
-        }
-        if (!strcmp(a, "--no-compress")) continue;
-        if ((!strcmp(a, "-m") || !strcmp(a, "--model")) && i + 1 < argc && !file) {
-            char local[120];
-            snprintf(local, sizeof local, "%s.nmz", argv[i + 1]);
-            put_arg(cmd, sizeof cmd, a);
-            put_arg(cmd, sizeof cmd, local);
-            i++;
-            continue;
-        }
-        put_arg(cmd, sizeof cmd, a);
-    }
-    if (!model || file) {
-        early_fail("%s runs locally: %s", name, cmd);
-        return 1;
-    }
-    snprintf(hint, sizeof hint, "the model is on the server: neuromz -m %s save %s.nmz, then %s", model, model, cmd);
-    {
-        char msg[200];
-        snprintf(msg, sizeof msg, "%s runs locally", name);
-        if (cli_json_enabled()) {
-            cli_json_run_error(msg, hint);
-        } else {
-            fprintf(stderr, "error: %s\nhint: %s\n", msg, hint);
-        }
-    }
-    return 1;
-}
-
 int main(int argc, char **argv) {
     cli_state st;
     const char *model = NULL;
@@ -305,10 +233,6 @@ int main(int argc, char **argv) {
         }
         st.remote.compress_level = (int)level;
         if (no_compress) st.remote.compress = 0;
-    }
-    if (st.remote.active && n_rest > 0 && cli_remote_local_only(n_rest, rest)) { /* before any upload */
-        rc = refuse_local_only(argc, argv, model, rest[0]);
-        goto done;
     }
     if (model) {
         static char k_load[] = "load";

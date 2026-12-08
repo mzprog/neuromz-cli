@@ -264,6 +264,14 @@ int cli_replace_file(const char *tmp, const char *path) {
 #endif
 }
 
+int cli_fseek64(FILE *f, long long offset) { /* from the start; past 2 GiB too */
+#if defined(_WIN32)
+    return _fseeki64(f, offset, SEEK_SET) == 0 ? 0 : -1;
+#else
+    return fseeko(f, (off_t)offset, SEEK_SET) == 0 ? 0 : -1;
+#endif
+}
+
 int cli_remove_file(const char *path) { /* UTF-8; 0 = removed */
 #if defined(_WIN32)
     wchar_t *wp = widen(path);

@@ -120,7 +120,8 @@ int server_error(cli_state *st, const reply *rp) {
     }
     if (rp->e.job[0]) fprintf(stderr, "  (job %s: `jobs show %s` tells what became of it)\n", rp->e.job, rp->e.job);
     if (rp->e.code == NMZP_E_CONFLICT && strstr(rp->e.message, "overwrite"))
-        fprintf(stderr, "  (`new ... --overwrite` replaces it, or `models delete NAME` removes it)\n");
+        fprintf(stderr, "  (`new ... --overwrite` or `import ... --overwrite` replaces it, or `models delete NAME` removes "
+                        "it)\n");
     if (rp->e.code == NMZP_E_UNAUTHORIZED)
         fprintf(stderr, st->remote.user[0] ? "  (the user name or the password is wrong)\n"
                                            : "  (the token is missing or wrong: `token =` in the profile, or --token)\n");
@@ -360,19 +361,29 @@ static int zstd_refused(const reply *rp) {
 int remote_file_sha256(const char *file, char hex[65]) {
     long long fsize = 0, mtime = 0;
     int stamped = cli_file_stamp(file, &fsize, &mtime) == 0;
-    char *abs = cli_abspath(file), *data;
-    size_t len = 0;
+    char *abs = cli_abspath(file), buf[1 << 16];
+    unsigned char d[32];
+    long long len = 0;
+    size_t got;
+    nmzp_sha256 sh;
+    FILE *f;
     if (stamped && abs && hash_lookup(abs, fsize, mtime, hex)) {
         free(abs);
         return 0;
     }
-    if (!(data = read_all(file, &len))) {
+    if (!(f = cli_fopen(file, "rb"))) { /* read in pieces: a model's weights may be gigabytes */
         free(abs);
         return 1;
     }
-    nmzp_sha256_hex(data, len, hex);
-    if (stamped && abs && (long long)len == fsize) hash_store(abs, fsize, mtime, hex);
-    free(data);
+    nmzp_sha256_init(&sh);
+    while ((got = fread(buf, 1, sizeof buf, f)) > 0) {
+        nmzp_sha256_update(&sh, buf, got);
+        len += (long long)got;
+    }
+    fclose(f);
+    nmzp_sha256_final(&sh, d);
+    nmzp_hex(d, 32, hex);
+    if (stamped && abs && len == fsize) hash_store(abs, fsize, mtime, hex);
     free(abs);
     return 0;
 }

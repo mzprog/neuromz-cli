@@ -152,9 +152,12 @@ The first six rules are the same in every NeuroMZ repository.
   is a reverse proxy's job.
 - **`-m FILE` uploads only a changed file:** hashed (see the hash cache), checked with
   `models.describe`, uploaded only when `upload_sha256` differs, else each command adds a version.
-- **`import` is local only,** refused remotely before any upload with the command to run, built
-  from the user's arguments (`neuromz --profile local ...`); the protocol has no import (import,
-  then `load FILE`).
+- **`import` on a server sends what the library's import reads** (`nmz_import_files`: the weights,
+  an ONNX file's external data, config.json and the tokenizer's files, each with its path below one
+  folder) and the server imports them at the same paths, so the stored model is the local import's,
+  byte for byte. Each file is sent by content (SHA-256, size) and resumes like a dataset
+  (`models.import_offset`, `models.import_upload`); a name in use is refused before anything is
+  sent. No command is local only any more.
 - **`chat` on a server is the local chat with its turns answered there:** the program keeps the
   history and builds each prompt (one code path, so local and remote conversations are the same
   text), and a chat session on the server (`chat.open`, `chat.turn`, `chat.close`) keeps the

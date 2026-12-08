@@ -563,6 +563,7 @@ neuromz -m story.nmz generate --length 200 --temperature 0.8 --top-k 40 --seed 1
 neuromz -m dialog.nmz chat --say "Hello"          # in the model's turn format (set chat-user, chat-agent)
 neuromz import gpt2/ -o gpt2.nmz                  # a checkpoint made elsewhere (safetensors + config.json)
 neuromz import model.f16.gguf -o m.nmz            # a GGUF file (F32/F16/BF16); .bin and ONNX weights too
+neuromz --profile srv import gpt2/ --name gpt2    # on a server: the files sent, imported there
 neuromz -m F show                                 # layers, normalisation, parameters, stored config
 ```
 
@@ -685,7 +686,7 @@ output a group matters for. Remotely it is a job too.
 | `show gates`, `show attention` | refused: they run every weight over a text here; `save` the model, then show it with `--profile local -m FILE` |
 | `step`, `gradcheck`, `compare NAME...`, `reinit`, `set` | on the server: `step` changes the model's current version in place, with no new version per step, and keeps its optimizer state, so the next step goes on from it; `set` (the training settings) is in place too, `reinit` makes a new version. The three are refused while a training job of the model is queued or running (`jobs wait ID` first). `gradcheck` and `compare` only read |
 | `chat` | a chat session on the server (capability `chat`): the same turns and answers as locally, streamed; the session computes on its device (`--device` or `set device`, else the server's default: its GPU where it has one) and keeps the model and its cache there between turns, until the chat ends (a session on the GPU holds it until then: `show device` counts them) |
-| `import` | local only: refused before anything is uploaded, with the command to run instead: `import runs locally: neuromz --profile local import DIR` |
+| `import FILE\|DIR [--name NAME] [--overwrite]` | the files the import reads (the weights, `config.json`, the tokenizer's files) are uploaded, in pieces that resume after a lost connection, and imported on the server: the model a local import makes, byte for byte; NAME defaults to the folder's or file's name; a file the server holds already is not sent again |
 | `train FILE.csv` on a text model | the rows, as locally: uploaded as a csv dataset, each row input + output with the output counted |
 
 ### Jobs without waiting, batches

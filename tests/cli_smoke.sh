@@ -818,6 +818,10 @@ cp "$T/ckpt/m.gguf" "$T/ckpt/model.gguf"
 check 1 "model.gguf: a corrupt GGUF header" "$B" import "$T/ckpt"   # found in a folder by its usual name
 printf 'PK\003\004' >"$T/ckpt/m.keras"
 check 1 "a Keras file; reading it needs the HDF5 library" "$B" import "$T/ckpt/m.keras"
+# a checkpoint of a few kilobytes (tests/make_tiny_gpt2.py): its folder or its weights file, the same model
+check 0 "^Imported tests/data/tiny-gpt2: 3072 parameters, context 16 tokens$" "$B" import tests/data/tiny-gpt2 -o "$T/tiny-l.nmz"
+check 0 "^Imported " "$B" import tests/data/tiny-gpt2/model.safetensors -o "$T/tiny-l2.nmz"
+check 0 "" cmp "$T/tiny-l.nmz" "$T/tiny-l2.nmz"
 if [ -n "${NEUROMZ_GPT2_DIR:-}" ] && [ -d "$NEUROMZ_GPT2_DIR" ]; then   # the original files: the same greedy text as 2.0.0's import
     check 0 "^Imported .*: 124.4M parameters, context 1024 tokens$" "$B" import "$NEUROMZ_GPT2_DIR" -o "$T/gpt2-imported.nmz"
     head -2 tests/gpt2_greedy.tsv | while IFS="$(printf '\t')" read -r prompt want; do
@@ -1294,6 +1298,20 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^Assistant: " cat "$T/rchat"
     check 0 '"cached": [1-9]' "$B" --json --profile srv -m b chat --say "Hi there" --say "What is two plus two?" --seed 1
     check 1 "chat needs a text model" "$B" --profile srv -m sm-xor chat --say "Hi"
+    # import on the server: the files the import reads, uploaded and imported there: the model a local import makes,
+    # byte for byte (its folder, or its weights file); a name in use is said before anything is sent
+    check 0 "^Imported tests/data/tiny-gpt2 as sm-tiny on .*: 3072 parameters, context 16 tokens$" "$B" --profile srv import tests/data/tiny-gpt2 --name sm-tiny
+    check 0 "^Saved model sm-tiny" "$B" --profile srv -m sm-tiny save "$T/tiny-r.nmz"
+    check 0 "" cmp "$T/tiny-l.nmz" "$T/tiny-r.nmz"
+    check 0 '"format": "safetensors"' "$B" --json --profile srv import tests/data/tiny-gpt2/model.safetensors --name sm-tiny2
+    check 0 "^Saved model sm-tiny2" "$B" --profile srv -m sm-tiny2 save "$T/tiny-r2.nmz"
+    check 0 "" cmp "$T/tiny-l.nmz" "$T/tiny-r2.nmz"
+    check 1 "a model named 'sm-tiny' exists on the server" "$B" --profile srv import tests/data/tiny-gpt2 --name sm-tiny
+    check 0 "^Imported " "$B" --profile srv import tests/data/tiny-gpt2 --name sm-tiny --overwrite
+    check 0 "  config.json: on the server already\|uploaded" "$B" --verbose --profile srv import tests/data/tiny-gpt2 --name sm-tiny --overwrite
+    check 1 "not a model file NeuroMZ knows" "$B" --profile srv import tests/data/tiny-gpt2/config.json --name sm-x
+    check 0 "" "$B" --profile srv -m sm-tiny generate "the" --length 3 --seed 1
+    check 0 "Deleted" "$B" --profile srv models delete sm-tiny2
     "$B" --profile srv -m b generate User: --seed 2 --continuation 2>/dev/null | tr -d '\r' | grep -a -v "^Using model\|^(generated on\|^=> " >"$T/rgs"
     "$B" -m "$T/b.nmz" generate User: --seed 2 --continuation --length 7 --temperature 0.6 --end x 2>/dev/null | tr -d '\r' >"$T/lgs"
     check 0 "" cmp "$T/rgs" "$T/lgs"

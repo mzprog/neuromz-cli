@@ -1,0 +1,14 @@
+{
+ "architectures": [
+  "GPT2LMHeadModel"
+ ],
+ "model_type": "gpt2",
+ "activation_function": "gelu_new",
+ "layer_norm_epsilon": 1e-05,
+ "n_ctx": 16,
+ "n_embd": 8,
+ "n_head": 2,
+ "n_layer": 1,
+ "n_positions": 16,
+ "vocab_size": 257
+}

@@ -1373,13 +1373,16 @@ static const cmd k_cmds[] = {
     {"save", cmd_save, "save [FILE] [--no-optimizer]",
      "Save (portable .nmz). Optimizer state is included so training can resume; --no-optimizer omits it."},
     {"load", cmd_load, "load FILE", "Load a .nmz model (format 2 or 3)."},
-    {"import", cmd_import, "import FILE|DIR",
+    {"import", cmd_import, "import FILE|DIR [--name NAME] [--overwrite]",
      "Import a model made elsewhere: a checkpoint's directory or its weights file. The format is detected\n"
      "  (safetensors, GGUF, PyTorch .bin, ONNX; Keras files are refused, saying why). A quantised GGUF file\n"
      "  (Q4_0 ... Q8_0, Q2_K ... Q8_K, IQ4_NL, IQ4_XS) is dequantised to float32, and import says so;\n"
      "  the architecture is read from config.json beside the weights, or from the GGUF file; the model\n"
      "  gets the same arithmetic and its tokenizer. A .bin is read without running any of its code.\n"
-     "  Then generate, chat, train, save. --verbose shows the format, the settings and each step."},
+     "  Then generate, chat, train, save. --verbose shows the format, the settings and each step.\n"
+     "  On a server: the files the import reads (the weights, config.json, the tokenizer's files) are sent,\n"
+     "  resuming after a lost connection and skipping what the server holds, and imported there into model\n"
+     "  NAME (--name; default the folder's or file's name; --overwrite replaces one): the same model."},
     {"set", cmd_set, "set NAME VALUE [NAME VALUE ...]",
      "Change a setting stored with the model (save to keep it; on a server, in place). Every setting is a word\n"
      "  and its value:\n"

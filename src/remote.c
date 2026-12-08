@@ -1593,6 +1593,176 @@ static int r_set(cli_state *st, int argc, char **argv) {
     return 0;
 }
 
+/* ---------------------------------------------------------------- import */
+
+static long file_read(void *user, void *buf, size_t max) {
+    size_t k = fread(buf, 1, max, (FILE *)user);
+    return k ? (long)k : (ferror((FILE *)user) ? -1 : 0);
+}
+
+/* one of an import's files on the server: what it holds already is not sent again (models.import_offset), the
+ * rest goes from there, and a lost connection resumes from what arrived. 0, or 1 with the error printed */
+static int import_file(cli_state *st, const char *model, const nmz_import_file *f, char hex[65], long long *size) {
+    static const int wait_s[] = {2, 5, 10};
+    req r;
+    reply rp;
+    int attempt, rc;
+    long long have = 0, mtime = 0;
+    if (cli_file_stamp(f->path, size, &mtime) || remote_file_sha256(f->path, hex)) return cli_fail_file(NULL, f->path);
+    for (attempt = 0;; attempt++) {
+        nmzp_client *c = remote_client(st);
+        FILE *in;
+        have = 0;
+        begin(&r, "models.import_offset");
+        nmzp_mw_kstr(&r.w, "name", model);
+        nmzp_mw_kint(&r.w, "size", *size);
+        nmzp_mw_kstr(&r.w, "sha256", hex);
+        if (remote_call(st, &r, &rp) != 0) {
+            rc = server_error(st, &rp);
+            reply_free(&rp);
+            return rc;
+        }
+        nmzp_get_int(rp.v, "offset", &have);
+        reply_free(&rp);
+        if (have < 0 || have > *size) have = 0;
+        if (have == *size) { /* there already, whole */
+            if (cli_verbose()) printf("  %s: on the server already (%.1f MiB)\n", f->rel, *size / 1048576.0);
+            return 0;
+        }
+        if (have > 0)
+            printf("(resuming the upload of %s at %.1f of %.1f MiB: the server kept what it received)\n", f->rel,
+                   have / 1048576.0, *size / 1048576.0);
+        if (!(in = cli_fopen(f->path, "rb")) || cli_fseek64(in, have)) {
+            if (in) fclose(in);
+            return cli_fail_file(NULL, f->path);
+        }
+        begin(&r, "models.import_upload");
+        nmzp_mw_kstr(&r.w, "name", model);
+        nmzp_mw_kstr(&r.w, "sha256", hex);
+        nmzp_mw_kint(&r.w, "offset", have);
+        nmzp_mw_kint(&r.w, "size", *size); /* the whole file's; the stream is the bytes from offset */
+        nmzp_mw_end_map(&r.w);
+        memset(&rp, 0, sizeof rp);
+        rp.status = c ? nmzp_call_upload(c, &r.b, (uint64_t)(*size - have), file_read, in, &rp.v, &rp.e) : -1;
+        nmzp_buf_free(&r.b);
+        fclose(in);
+        if (rp.status == 0) {
+            reply_free(&rp);
+            if (cli_verbose()) printf("  %s: uploaded (%.1f MiB)\n", f->rel, (*size - have) / 1048576.0);
+            return 0;
+        }
+        if (rp.status > 0 || attempt == 3) {
+            rc = server_error(st, &rp);
+            if (rp.status < 0)
+                fprintf(stderr, "  (the server keeps what it received for 24 hours: the same command resumes the upload)\n");
+            reply_free(&rp);
+            return rc;
+        }
+        fprintf(stderr, "(the connection to %s was lost during the upload of %s: %s; trying again in %d s, from what the "
+                        "server received)\n",
+                cli_remote_where(st), f->rel, rp.e.message, wait_s[attempt]);
+        reply_free(&rp);
+        cli_sleep_ms(wait_s[attempt] * 1000);
+    }
+}
+
+/* import on a server: the files the library's import reads (nmz_import_files) are uploaded, then imported there
+ * at the same relative paths: the same model as a local import. NAME: --name, else the file's or folder's name */
+static int r_import(cli_state *st, int argc, char **argv) {
+    nmz_import_file *fl = NULL;
+    const char *path = NULL, *named = NULL;
+    char rel[400], name[80], hexes[16][65], base[1200];
+    long long sizes[16], total = 0;
+    int nf = 0, i, overwrite = 0, rc = 1;
+    req r;
+    reply rp;
+    for (i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--name") && i + 1 < argc) named = argv[++i];
+        else if (!strcmp(argv[i], "--overwrite")) overwrite = 1;
+        else if (argv[i][0] == '-' || path) return cli_fail("usage: import FILE|DIR [--name NAME] [--overwrite] (on a server)%s", "");
+        else path = argv[i];
+    }
+    if (!path) return cli_fail("usage: import FILE|DIR [--name NAME] [--overwrite] (on a server)%s", "");
+    if (need_cap(st, "model-import", "import")) return 1;
+    if (named && !nmzp_name_valid(named)) return cli_fail("'%s' is not a model name (letters, digits, . _ -)", named);
+    if (nmz_import_files(path, &fl, &nf, rel, sizeof rel) != NMZ_OK) return cli_lib_fail("import");
+    if (nf > 16) {
+        free(fl);
+        return cli_fail("import: more than 16 files%s", "");
+    }
+    if (named) {
+        snprintf(name, sizeof name, "%s", named);
+    } else { /* the folder's name, or the file's without its extension */
+        size_t n;
+        char *dot;
+        snprintf(base, sizeof base, "%s", path);
+        while ((n = strlen(base)) > 1 && (base[n - 1] == '/' || base[n - 1] == '\\')) base[n - 1] = '\0';
+        if (!cli_is_dir(path) && (dot = strrchr(base, '.')) != NULL && !strchr(dot, '/') && !strchr(dot, '\\')) *dot = '\0';
+        name_from_file(base, name, sizeof name);
+    }
+    if (!overwrite) { /* a name in use: said before anything is sent */
+        begin(&r, "models.describe");
+        nmzp_mw_kstr(&r.w, "name", name);
+        if (remote_call(st, &r, &rp) == 0) {
+            reply_free(&rp);
+            free(fl);
+            return cli_fail_hint("a model named '%s' exists on the server", name,
+                                 "`import ... --overwrite` replaces it, `import ... --name OTHER` names this one");
+        }
+        reply_free(&rp);
+    }
+    for (i = 0; i < nf; i++) { /* each file, what the server does not hold yet */
+        if (import_file(st, name, &fl[i], hexes[i], &sizes[i])) {
+            free(fl);
+            return 1;
+        }
+        total += sizes[i];
+    }
+    begin(&r, "models.import");
+    nmzp_mw_kstr(&r.w, "name", name);
+    nmzp_mw_kstr(&r.w, "import", rel);
+    if (overwrite) nmzp_mw_kbool(&r.w, "overwrite", 1);
+    if (st->remote.save[0]) nmzp_mw_kstr(&r.w, "save", st->remote.save);
+    nmzp_mw_key(&r.w, "files");
+    nmzp_mw_arr(&r.w);
+    for (i = 0; i < nf; i++) {
+        nmzp_mw_map(&r.w);
+        nmzp_mw_kstr(&r.w, "path", fl[i].rel);
+        nmzp_mw_kstr(&r.w, "sha256", hexes[i]);
+        nmzp_mw_kint(&r.w, "size", sizes[i]);
+        nmzp_mw_end_map(&r.w);
+    }
+    nmzp_mw_end_arr(&r.w);
+    free(fl);
+    if (remote_call(st, &r, &rp) != 0) {
+        rc = server_error(st, &rp);
+        reply_free(&rp);
+        return rc;
+    }
+    {
+        long long params = 0, ctx = 0;
+        const char *fmt = nmzp_get_str(rp.v, "format"), *dq = nmzp_get_str(rp.v, "dequantised");
+        char size[32];
+        nmzp_get_int(rp.v, "params", &params);
+        nmzp_get_int(rp.v, "context", &ctx);
+        snprintf(st->remote.model, sizeof st->remote.model, "%s", name);
+        st->remote.from_file[0] = '\0';
+        st->remote.fetched = 0;
+        printf("Imported %s as %s on %s: %s parameters, context %lld tokens\n", path, name, cli_remote_where(st),
+               cli_fmt_count(params, size, sizeof size), ctx);
+        if (dq) printf("Weights dequantised to float32 from %s.\n", dq);
+        if (cli_verbose()) printf("(%d file%s, %.1f MiB; format %s)\n", nf, nf == 1 ? "" : "s", total / 1048576.0, fmt ? fmt : "?");
+        cli_json_str("name", name);
+        cli_json_str("format", fmt ? fmt : "");
+        if (dq) cli_json_str("dequantised", dq);
+        cli_json_int("params", params);
+        cli_json_int("context", ctx);
+        rc = 0;
+    }
+    reply_free(&rp);
+    return rc;
+}
+
 /* ------------------------------------------------------------------ chat */
 
 int cli_remote_chat_open(cli_state *st, char *sid, size_t n) {
@@ -2185,15 +2355,6 @@ static int job_options(cli_state *st, int *argc, char **argv) {
 
 /* commands that run here only: they follow every number of one pass, or change a model in ways a server's
  * jobs do not */
-int cli_remote_local_only(int argc, char **argv) {
-    static const char *const k[] = {"import"}; /* step, gradcheck, compare, reinit, set, chat: on the server */
-    size_t i;
-    if (argc < 1) return 0;
-    for (i = 0; i < sizeof k / sizeof k[0]; i++)
-        if (!strcmp(argv[0], k[i])) return 1;
-    return 0;
-}
-
 int cli_remote_run(cli_state *st, int argc, char **argv, int *handled) {
     const char *c = argv[0];
     *handled = 1;
@@ -2274,6 +2435,7 @@ int cli_remote_run(cli_state *st, int argc, char **argv, int *handled) {
         }
         return r_set(st, argc, argv);
     }
+    if (!strcmp(c, "import")) return r_import(st, argc, argv);
     if (!strcmp(c, "chat")) { /* the program's chat, its turns answered by a session on the server */
         if (!need_model(st) || need_cap(st, "chat", "chat") || fetch(st)) return 1;
         *handled = 0;
@@ -2282,25 +2444,6 @@ int cli_remote_run(cli_state *st, int argc, char **argv, int *handled) {
     if (!strcmp(c, "compare")) {
         *handled = 0; /* the program's compare: each model's structure and its trace from the server */
         return 0;
-    }
-    if (cli_remote_local_only(argc, argv)) { /* the command to run instead */
-        char cmd[1600];
-        int k;
-        size_t len;
-        snprintf(cmd, sizeof cmd, "neuromz --profile local -m %s", st->remote.from_file[0] ? st->remote.from_file
-                                                                     : st->remote.model[0] ? st->remote.model : "FILE");
-        if (!st->remote.from_file[0] && st->remote.model[0]) snprintf(cmd + strlen(cmd), sizeof cmd - strlen(cmd), ".nmz");
-        for (k = 0; k < argc && (len = strlen(cmd)) + 2 < sizeof cmd; k++)
-            snprintf(cmd + len, sizeof cmd - len, strchr(argv[k], ' ') ? " '%s'" : " %s", argv[k]);
-        if (st->remote.from_file[0] || !st->remote.model[0]) {
-            fprintf(stderr, "error: %s runs locally: %s\n", c, cmd);
-            return 1;
-        }
-        {
-            char hint[1800];
-            snprintf(hint, sizeof hint, "`save %s.nmz` downloads the model; then %s", st->remote.model, cmd);
-            return cli_fail_hint("%s runs locally", c, hint);
-        }
     }
     *handled = 0; /* help, quit, exit */
     return 0;

@@ -264,7 +264,7 @@ What works remotely:
 | `show device` | the server's devices, memory and version |
 | `step`, `gradcheck`, `compare`, `reinit`, `set` | on the server: `step` changes the model's current version in place (no new version), its optimizer state kept with it; `set` too; `reinit` makes a new version; all three wait while a training job of the model is queued or running; `compare NAME...` takes models on the server |
 | `chat` | the same conversation, in a chat session on the server that keeps the model's cache between turns |
-| `import` | local only: refused before anything is uploaded, with the command to run instead (`neuromz --profile local ...`) |
+| `import` | the checkpoint's files sent (resumable) and imported on the server: the same model as a local import (`--name NAME`, `--overwrite`) |
 | `show server`, `show progress-status` | the server's limits, model cache, settings and capabilities; the queue's progress, one line per batch and job |
 | `jobs list\|show\|wait\|output\|cancel\|retry\|delete`, `batch create\|list\|show\|cancel\|delete`, `models list\|delete`, `datasets list\|upload\|delete`, `new --overwrite` | the queue (read in pages; `help jobs`, `help batch`) and the store; `datasets upload FILE...` sends data without a job (`help datasets`) |
 | `--detach`, `--queue-batch B` (train, test, predict --data, show importance) | submit a job without waiting / into a batch; `jobs wait ID` follows it |
