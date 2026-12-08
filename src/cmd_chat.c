@@ -258,6 +258,7 @@ int cmd_chat(cli_state *st, int argc, char **argv) {
             reused = nmz_gen_session_reused(st->gen);
             if (failed) { /* a character the model does not know, say */
                 printf("\n");
+                fflush(stdout); /* the answer's line ends before the message */
                 cli_lib_fail("chat");
             }
         }

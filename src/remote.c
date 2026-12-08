@@ -1598,19 +1598,22 @@ static int r_set(cli_state *st, int argc, char **argv) {
 int cli_remote_chat_open(cli_state *st, char *sid, size_t n) {
     req r;
     reply rp;
+    char dev[16];
     int rc;
     if (!need_model(st) || need_cap(st, "chat", "chat")) return 1;
     begin(&r, "chat.open");
     nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    device_arg(st, &r.w); /* the session computes every turn there (without it, the server's default) */
     if (remote_call(st, &r, &rp) != 0) {
         rc = server_error(st, &rp);
         reply_free(&rp);
         return rc;
     }
     snprintf(sid, n, "%s", nmzp_get_str(rp.v, "session") ? nmzp_get_str(rp.v, "session") : "");
+    snprintf(dev, sizeof dev, "%s", nmzp_get_str(rp.v, "device") ? nmzp_get_str(rp.v, "device") : "?");
     reply_free(&rp);
     if (!sid[0]) return cli_fail("chat: %s gave no session", cli_remote_where(st));
-    cli_timing("chat: session %s on the server", sid);
+    cli_timing("chat: session %s on the server, device %s", sid, dev);
     return 0;
 }
 
@@ -1784,12 +1787,13 @@ static int show_device_remote(cli_state *st) {
             const nmzp_val *h = nmzp_get(x, "holding");
             int rel = 0;
             double idle = 0, left = 0, keep = 0, total = 0;
-            long long inuse = 0, mins = 0;
+            long long inuse = 0, mins = 0, sessions = 0;
             const char *why = h ? nmzp_get_str(h, "release_reason") : NULL;
             double ago = -1;
             if (h && h->type == NMZP_MAP) {
                 nmzp_get_bool(h, "released", &rel);
                 nmzp_get_int(h, "in_use", &inuse);
+                nmzp_get_int(h, "sessions", &sessions); /* chat sessions keep their model and cache there */
                 nmzp_get_int(h, "idle_release_minutes", &mins);
                 nmzp_get_num(h, "released_mb_total", &total);
                 char when[48] = "";
@@ -1801,9 +1805,12 @@ static int show_device_remote(cli_state *st) {
                            mins, when);
                 else if (rel) /* an older server does not say why */
                     printf("         holding: nothing (released; the next GPU job starts it again)\n");
-                else if (inuse)
-                    printf("         holding: in use by %lld job(s) or request(s)\n", inuse);
-                else if (nmzp_get_num(h, "idle_s", &idle)) {
+                else if (inuse || sessions) {
+                    printf("         holding: in use by");
+                    if (inuse) printf(" %lld job(s) or request(s)%s", inuse, sessions ? " and" : "");
+                    if (sessions) printf(" %lld chat session(s)", sessions);
+                    printf("\n");
+                } else if (nmzp_get_num(h, "idle_s", &idle)) {
                     printf("         holding: idle %.0f s", idle);
                     if (nmzp_get_num(h, "release_in_s", &left)) printf(", released in %.0f s", left);
                     else printf(" (never released: gpu_idle_release_minutes = 0)");

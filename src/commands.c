@@ -1621,7 +1621,7 @@ static int cmd_help(cli_state *st, int argc, char **argv) {
 /* commands that compute select the device first (new and train do it
  * themselves, after their own --device; show for the views that compute) */
 static int computes(const char *name) {
-    static const char *const k[] = {"test", "predict", "trace", "step", "gradcheck", "generate", "compare"};
+    static const char *const k[] = {"test", "predict", "trace", "step", "gradcheck", "generate", "chat", "compare"};
     size_t i;
     for (i = 0; i < sizeof k / sizeof k[0]; i++)
         if (!strcmp(k[i], name)) return 1;

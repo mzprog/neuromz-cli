@@ -18,6 +18,11 @@ and `--explain`.
   the model's attention cache, so a turn encodes only its new text. Locally
   too the cache is now kept between turns, and the answer is printed as it
   is generated. `--json`: each turn's `cached` positions.
+- **`chat` runs on the GPU** with `set device cuda`, locally and on a server
+  (there, without `set device`, on the server's default device): the model
+  and its attention cache stay on the GPU between turns. On a server the
+  session holds the GPU until it ends, and `show device` counts the chat
+  sessions holding it.
 - **Training settings are visible and editable:** `show` lists the main ones
   (optimizer, lr, schedule, batch, epochs, loss) and `show --full` all 24;
   `set lr 0.005 batch 16` stores them with the model (locally and on a
@@ -222,6 +227,9 @@ and `--explain`.
   `nmz_net_predict_dataset`: a windowed file's windows are cut on the device),
   with the same numbers: 863,951 windows of a small forecaster in 0.52 s of
   computing instead of 0.92 s.
+- **Local `chat` computes on the device asked for:** it ran on the CPU
+  whatever `--device` or `set device` said. SmolLM-135M, three turns of 128
+  tokens: 3.7 s on a GTX 1660 Ti instead of 18.8 s on the CPU.
 
 ## 2.0.0 — 2026-12-02
 

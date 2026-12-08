@@ -898,11 +898,17 @@ if "$B" show device --full 2>/dev/null | grep -q "^  cuda   ready"; then
     check 0 "WEIGHT UPDATE" "$B" --device cuda -m "$T/gpu.nmz" trace 1 1 --target 0
     check 0 "compute capability" "$B" --device cuda show device --full
     check 1 "out of GPU memory" env NMZ_CUDA_MEMORY=0.0001 "$B" --device cuda -m "$T/xor.nmz" train examples/xor.csv
+    # generate and chat compute on the device asked for: with almost no GPU memory they fail
+    check 0 "^Assistant: " "$B" --device cuda -m "$T/bc.nmz" chat --say "Hi" --length 4
+    check 1 "out of GPU memory" env NMZ_CUDA_MEMORY=0.0001 "$B" --device cuda -m "$T/bc.nmz" chat --say "Hi" --length 4
+    check 1 "out of GPU memory" env NMZ_CUDA_MEMORY=0.0001 "$B" --device cuda -m "$T/bc.nmz" generate "Hi" --length 4
 else
     echo "     (no usable GPU: auto is the CPU, --device cuda fails cleanly)"
     check 0 "device: cpu \[auto\]" "$B" --verbose -m "$T/xor.nmz" train examples/xor.csv --epochs 3
     check 1 "--device cuda" "$B" --device cuda new 2 4 1
     check 1 "--device cuda" "$B" -m "$T/xor.nmz" train examples/xor.csv --device cuda
+    check 1 "--device cuda" "$B" --device cuda -m "$T/bc.nmz" chat --say "Hi" --length 4
+    check 1 "--device cuda" "$B" --device cuda -m "$T/bc.nmz" generate "Hi" --length 4
     check 0 "not usable\|not built in" "$B" show device --full
 fi
 
