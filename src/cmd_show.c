@@ -82,7 +82,7 @@ static int show_sample(cli_state *st, long idx, const char *spec, int header) {
     nmz_dataset *ds = NULL;
     const float *x;
     float *xrow = NULL;
-    int i;
+    int i, rc = 0;
     if (cli_load_data(st, spec, 1, (int)idx, header, 0, &ds)) return 1;
     if (idx < 1 || idx > ds->n_samples) {
         fprintf(stderr, "error: sample %ld is out of range (1..%d)\n", idx, ds->n_samples);
@@ -129,9 +129,8 @@ static int show_sample(cli_state *st, long idx, const char *spec, int header) {
         int n = nmz_net_output_size(st->net), k, best, ncls = nmz_net_class_count(st->net);
         float *y = malloc(sizeof(float) * (size_t)n);
         /* a server's model is its structure here: the server predicts */
-        int ok = y && (nmz_net_is_structure_only(st->net) && st->remote.active
-                           ? remote_predict_one(st, x, ds->n_inputs, y, n) == 0
-                           : nmz_net_predict(st->net, x, y) == NMZ_OK),
+        int remote = nmz_net_is_structure_only(st->net) && st->remote.active,
+            ok = y && (remote ? remote_predict_one(st, x, ds->n_inputs, y, n) == 0 : nmz_net_predict(st->net, x, y) == NMZ_OK),
             classes = nmz_net_loss_kind(st->net) == NMZ_LOSS_CROSS_ENTROPY;
         if (!classes && ds->y) { /* the library's rule for accuracy: targets that are all 0 or 1 are classes too */
             size_t t, nt = (size_t)ds->n_samples * (size_t)ds->n_outputs;
@@ -162,14 +161,16 @@ static int show_sample(cli_state *st, long idx, const char *spec, int header) {
                 for (b = 0; b < bar; b++) putchar('#');
                 printf("%s\n", k == best ? "  <" : "");
             }
-        } else if (y) {
-            lib_fail("predict");
+        } else { /* no prediction: a server's error was printed with its reply */
+            if (!y) fail("out of memory%s", NULL);
+            else if (!remote) lib_fail("predict");
+            rc = 1;
         }
         free(y);
     }
     free(xrow);
     nmz_dataset_free(ds);
-    return 0;
+    return rc;
 }
 
 static void print_shape(const nmz_layer *l) {

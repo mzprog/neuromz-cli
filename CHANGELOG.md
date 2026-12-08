@@ -230,6 +230,9 @@ and `--explain`.
 - **Local `chat` computes on the device asked for:** it ran on the CPU
   whatever `--device` or `set device` said. SmolLM-135M, three turns of 128
   tokens: 3.7 s on a GTX 1660 Ti instead of 18.8 s on the CPU.
+- **`show sample` on a server exits 1 when the server's prediction fails,**
+  with the server's message only (it printed an empty `error: predict:`
+  after it and exited 0).
 
 ## 2.0.0 — 2026-12-02
 
