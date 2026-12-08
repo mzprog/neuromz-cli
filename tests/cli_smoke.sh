@@ -928,11 +928,12 @@ if "$B" show device --full 2>/dev/null | grep -q "^  cuda   ready"; then
     check 0 "PASS" "$B" --device cuda -m "$T/gpu.nmz" gradcheck 0.3 0.7 --target 1
     check 0 "WEIGHT UPDATE" "$B" --device cuda -m "$T/gpu.nmz" trace 1 1 --target 0
     check 0 "compute capability" "$B" --device cuda show device --full
-    check 1 "out of GPU memory" env NMZ_CUDA_MEMORY=0.0001 "$B" --device cuda -m "$T/xor.nmz" train examples/xor.csv
-    # generate and chat compute on the device asked for: with almost no GPU memory they fail
+    # with almost no GPU memory, training is refused before it allocates anything
+    check 1 "needs .* of the GPU's memory; 0.0 MiB is available" env NMZ_CUDA_MEMORY=0.0001 "$B" --device cuda -m "$T/xor.nmz" train examples/xor.csv
+    # generate and chat compute on the device asked for: with almost no GPU memory they are refused too
     check 0 "^Assistant: " "$B" --device cuda -m "$T/bc.nmz" chat --say "Hi" --length 4
-    check 1 "out of GPU memory" env NMZ_CUDA_MEMORY=0.0001 "$B" --device cuda -m "$T/bc.nmz" chat --say "Hi" --length 4
-    check 1 "out of GPU memory" env NMZ_CUDA_MEMORY=0.0001 "$B" --device cuda -m "$T/bc.nmz" generate "Hi" --length 4
+    check 1 "needs .* of the GPU's memory; 0.0 MiB is available" env NMZ_CUDA_MEMORY=0.0001 "$B" --device cuda -m "$T/bc.nmz" chat --say "Hi" --length 4
+    check 1 "needs .* of the GPU's memory; 0.0 MiB is available" env NMZ_CUDA_MEMORY=0.0001 "$B" --device cuda -m "$T/bc.nmz" generate "Hi" --length 4
 else
     echo "     (no usable GPU: auto is the CPU, --device cuda fails cleanly)"
     check 0 "device: cpu \[auto\]" "$B" --verbose -m "$T/xor.nmz" train examples/xor.csv --epochs 3
@@ -1388,13 +1389,13 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     "$B" --profile local compare "$T/smn.nmz" --text AnnaMaria 2>/dev/null | sed 's/smn.nmz /sm-names/' >"$T/lcmp"
     check 0 "" cmp "$T/rcmp" "$T/lcmp"
     # trace and step --verbose are made on the server with the library's views: the lines the program prints for the
-    # saved model (only they come back)
+    # saved model (only they come back); both sides through the same filter (Git Bash's grep drops the CR of a line end)
     "$B" --profile srv -m sm-names trace --text Anna 2>/dev/null | grep -v "^=> " >"$T/rtr"
-    "$B" --profile local -m "$T/smn.nmz" trace --text Anna 2>/dev/null >"$T/ltr"
+    "$B" --profile local -m "$T/smn.nmz" trace --text Anna 2>/dev/null | grep -v "^=> " >"$T/ltr"
     check 0 "" cmp "$T/rtr" "$T/ltr"
     "$B" --profile srv -m sm-xor save "$T/smx.nmz" >/dev/null 2>&1
     "$B" --profile srv -m sm-xor trace 1 1 --target 0 --explain 2>/dev/null | grep -v "^=> " >"$T/rtr"
-    "$B" --profile local -m "$T/smx.nmz" trace 1 1 --target 0 --explain 2>/dev/null >"$T/ltr"
+    "$B" --profile local -m "$T/smx.nmz" trace 1 1 --target 0 --explain 2>/dev/null | grep -v "^=> " >"$T/ltr"
     check 0 "" cmp "$T/rtr" "$T/ltr"
     "$B" --profile srv -m sm-xor step 1 1 --target 0 --full 2>/dev/null | grep -v "^=> " >"$T/rtr"
     "$B" --profile local -m "$T/smx.nmz" step 1 1 --target 0 --full 2>/dev/null | grep -v "^Saved to" >"$T/ltr"
