@@ -27,7 +27,7 @@ if(NOT NMZ_CLI_VERSION_STRING MATCHES "^${PROJECT_VERSION}(-|$)")
   message(FATAL_ERROR "NMZ_CLI_VERSION_STRING (${NMZ_CLI_VERSION_STRING}) does not match VERSION ${PROJECT_VERSION}")
 endif()
 
-set(NMZ_LIBRARY_REF "540d5885950d9e8d37af11042a3c2788a7a7e9c5" CACHE STRING
+set(NMZ_LIBRARY_REF "9829a71509d0837d1b7371b9d59c9b07401f6b2d" CACHE STRING
     "Commit of the NeuroMZ library fetched from GitHub (a full SHA on its 2.1.0-dev; a branch or tag to try one)")
 set(NMZ_LIBRARY_REPO "https://github.com/mzprog/neuromz.git" CACHE STRING "Git URL of the NeuroMZ library")
 set(NMZ_LOCAL_PATH "" CACHE PATH "Use a local checkout of the library instead of fetching it (e.g. ../neuromz)")
@@ -36,7 +36,7 @@ option(NMZ_CLI_WERROR "Treat compiler warnings in the CLI as errors" ON)
 option(NMZ_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(NMZ_OPENMP "Multi-threaded CPU kernels in the library (OpenMP, when the compiler has it; the fast kernels' threads)" ON)
 option(NMZ_CUDA "Build the library's CUDA backend: --device cuda trains on an NVIDIA GPU" OFF)
-set(NMZP_REF "7f29e371e33bba7933b8db4ada8c5f749a7778f3" CACHE STRING
+set(NMZP_REF "953b16516b6b38f5a6faca485590e714134a4a7a" CACHE STRING
     "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 2.1.0-dev; a branch or tag to try one)")
 set(NMZP_REPO "https://github.com/mzprog/neuromz-protocol.git" CACHE STRING "Git URL of neuromz-protocol")
 set(NMZP_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-protocol instead (e.g. ../neuromz-protocol)")
