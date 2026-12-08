@@ -203,10 +203,12 @@ beside `client.conf`), so a known file is not even read again. Training
 is a job on the server; the program shows its epochs as the server
 pushes them. The numbers are those of a local run with the same seed
 (the [quick start](QUICKSTART.md) trains the same model locally).
-`save FILE` downloads the model. `step`, `gradcheck`, `compare`,
-`reinit` and `set` run locally only, and `chat` and `import` too: the
-program refuses them before it uploads anything and prints the command to
-run locally instead.
+`save FILE` downloads the model. The other commands run there too:
+`step`, `set` and `reinit` change the model there (`reinit` as a new
+version), `gradcheck`, `compare`, `trace` and the views are computed
+there, `chat` keeps its conversation there, and `import` uploads the
+files an import reads. A server too old for a command refuses it, naming
+the capability it lacks; `--profile local` runs it here.
 
 ## 3. The configuration
 

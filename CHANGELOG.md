@@ -161,8 +161,8 @@ and `--explain`.
   upload and computed-on lines with `--verbose`.
 - **`-m FILE` against a server** uploads the file only when the server does
   not hold that exact file already (no new version of an unchanged model).
-- **A local-only command against a server** is refused before anything is
-  uploaded, with the command to run instead.
+- **A command an older server cannot do** is refused, naming the
+  capability it lacks; `--profile local` runs it here.
 - **`help`** lists the commands by group, one line each.
 - **`new`** prints two lines (layers, parameters); `--explain` the reasons.
 - **Training** shows one progress line on a terminal and a one-line

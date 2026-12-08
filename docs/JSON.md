@@ -229,13 +229,6 @@ fields of what each job made. `release`: `freed_mb`, `held_mb`,
  "error": {"message": "cannot read data: no file /home/me/missing.csv"}}
 ```
 
-A local-only command (`import`) asked of a server is refused before anything is sent:
-
-```json
-{"ok": false, "server": {"host": "127.0.0.1:41055", "profile": "srv"}, "model": null, "steps": [],
- "error": {"message": "import runs locally: neuromz --profile local --json import gpt2-dir"}}
-```
-
 `test 1 1` (numbers where a data file goes):
 
 ```json

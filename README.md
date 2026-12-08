@@ -1727,9 +1727,10 @@ on the CPU, gradient checks and traces on the GPU, running out of GPU
 memory; without one, `--device cuda` failing cleanly), and MNIST, Alice
 and Kalila wa-Dimna when they have been downloaded. With `-DNMZ_SERVER=PATH`
 it also starts that neuromz-server on a free port and runs the remote flows
-against it (about 200 more checks: profiles, `--host`/`--token`, new,
+against it (about 370 more checks: profiles, `--host`/`--token`, new,
 train with progress, test, predict, save and load, trace, generate, show,
-show device, local-only commands, jobs, batches, datasets, a users-mode
+show device, gate and attention views, import, step, gradcheck, compare,
+reinit and set, jobs, batches, datasets, a users-mode
 server with projects and tokens, a wrong token, no server). In a CUDA build with a
 GPU the whole script runs on the GPU (`auto`). Every command must exit with the
 expected status and never crash; `--target sanitize` runs it under ASan +
