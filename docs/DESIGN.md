@@ -158,8 +158,9 @@ The first six rules are the same in every NeuroMZ repository.
 - **`chat` on a server is the local chat with its turns answered there:** the program keeps the
   history and builds each prompt (one code path, so local and remote conversations are the same
   text), and a chat session on the server (`chat.open`, `chat.turn`, `chat.close`) keeps the
-  model and its attention cache, so the prompt's common prefix with the last one is not encoded
-  again. The structure is fetched first for the format, the tokenizer and the context.
+  model and its attention cache on the session's device (the program's device, sent with
+  `chat.open`; else the server's default), so the prompt's common prefix with the last one is not
+  encoded again. The structure is fetched first for the format, the tokenizer and the context.
 - **`--profile local`** needs no `[local]` profile, so a hint can always name it.
 - **Server messages name the user's files**, not the datasets they became.
 
