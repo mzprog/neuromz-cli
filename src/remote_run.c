@@ -377,6 +377,7 @@ int r_generate(cli_state *st, int argc, char **argv) {
     req r;
     reply rp;
     int i, k, continuation = 0, n_stops = 0, count = 0, newer = 0, stream;
+    uint64_t seed = 1; /* the server's passages: one per seed, seed + 1, ... (its default and the program's: 1) */
     char *stops[16], *prime_buf = NULL, how[96] = "";
     const char *prime = NULL;
     if (!need_model(st) || need_cap(st, "generate-settings", "generate")) return 1; /* the model's length */
@@ -385,6 +386,7 @@ int r_generate(cli_state *st, int argc, char **argv) {
         if (!strcmp(argv[i], "--top-p") || !strcmp(argv[i], "--repetition-penalty") || !strcmp(argv[i], "--stop"))
             newer = 1;
         if (!strcmp(argv[i], "--count") && i + 1 < argc) count = atoi(argv[i + 1]);
+        if (!strcmp(argv[i], "--seed") && i + 1 < argc) cli_parse_u64(argv[i + 1], &seed);
     }
     if (newer && need_cap(st, "generate-2", "top-p, several stops or the repetition penalty (generate)")) {
         free(prime_buf);
@@ -525,7 +527,7 @@ again:
             size_t skip = continuation && prime ? strlen(prime) : 0;
             for (n = 0; tx && n < tx->n; n++) {
                 const char *t = nmzp_str(tx->items[n]) ? nmzp_str(tx->items[n]) : "";
-                if (tx->n > 1) printf("--- text %lu\n", (unsigned long)n + 1);
+                if (tx->n > 1) printf("--- seed %llu\n", (unsigned long long)(seed + n)); /* as locally */
                 cli_put_text(strlen(t) >= skip ? t + skip : t, strlen(strlen(t) >= skip ? t + skip : t));
                 printf("\n");
                 if (tx->n == 1) cli_json_str("text", strlen(t) >= skip ? t + skip : t); /* as locally */
@@ -535,6 +537,7 @@ again:
                 for (n = 0; n < tx->n; n++) {
                     const char *t = nmzp_str(tx->items[n]) ? nmzp_str(tx->items[n]) : "";
                     cli_json_begin_obj(NULL);
+                    cli_json_int("seed", (long long)(seed + n));
                     cli_json_str("text", strlen(t) >= skip ? t + skip : t);
                     cli_json_end_obj();
                 }

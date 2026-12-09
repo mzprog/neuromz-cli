@@ -307,6 +307,14 @@ and `--explain`.
 
 ### Fixed
 
+- **`predict --rows` and `predict --data` with a model whose output has
+  several rows** (a dense layer on `[H, W]` inputs) printed numbers from
+  uninitialised memory after the first samples; the library's batch
+  prediction now takes every row (also in 2.0.0). A server's `predict
+  --rows` was right; its predict jobs had the same fault.
+- **`generate --count N` on a server names each passage by its seed**
+  (`--- seed 3`, and `seed` in `--json`), as locally; it said
+  `--- text 1`. The passages were already the same.
 - **Large uploads no longer stall on a busy server:** sending a model or a
   dataset waits while the server shows it lives, and gives up only when
   nothing goes out and nothing comes in for 10 s. A server writing an
