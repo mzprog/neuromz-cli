@@ -24,6 +24,13 @@ and `--explain`.
 - **`step`, `gradcheck` and `trace` are checked before they allocate:** the
   same up-front memory check as `train`, on the CPU and the GPU; refused
   with what they need and what is available.
+- **`trace` and `step` record what they print:** the pass keeps the values
+  its view prints and nothing more (of each weight's update, the rows the
+  table shows; all of them with `--full`), locally and on a server; the
+  output is the same, byte for byte. `--out FILE` still records every
+  value. SmolLM-135M's `trace` over 15 positions: a peak of 2,657 MiB
+  instead of 6,953 MiB, in 6.8 s instead of 47 s (with the GPU: 2,972
+  instead of 7,268 MiB).
 - **Loading for `generate`, `chat`, `predict`, `test` and the views holds the
   weights only:** training's gradients and optimizer state are allocated
   when training starts, and a model file's optimizer state is read back

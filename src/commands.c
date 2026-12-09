@@ -617,10 +617,12 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
     }
     if (apply && !print && !(before = params_copy(st->net))) goto lib;
     /* the pass (a trace previews the update, a step applies it), and when printed first the last step's loss
-     * alone, followed back through time: the library's, as a server makes it */
-    if (nmz_net_trace_pass(st->net, &x, &t, &a.o, apply, (print || a.out ? NMZ_PASS_RECORD : 0u) |
-                                                             (print ? NMZ_PASS_VIEWS : 0u),
-                           a.layer, &p) != NMZ_OK)
+     * alone, followed back through time: the library's, as a server makes it. Printed, it records what the view
+     * shows; --out records all of it. */
+    if ((print && !a.out ? nmz_net_trace_view(st->net, &x, &t, &a.o, apply, &eo, &seq, &p)
+                         : nmz_net_trace_pass(st->net, &x, &t, &a.o, apply,
+                                              (a.out ? NMZ_PASS_RECORD : 0u) | (print ? NMZ_PASS_VIEWS : 0u), a.layer,
+                                              &p)) != NMZ_OK)
         goto lib;
     L = p.loss;
     seq.sv = p.sv.T ? &p.sv : NULL;
@@ -703,8 +705,11 @@ static int run_trace(cli_state *st, int argc, char **argv, int apply) {
         goto out;
     }
     if (apply && !print && !(before = params_copy(st->net))) goto lib;
-    /* trace = evaluation-mode pass + preview (changes nothing); step = a real training step */
-    if (nmz_net_trace_pass(st->net, &x, &t, &a.o, apply, print || a.out ? NMZ_PASS_RECORD : 0u, -1, &p) != NMZ_OK)
+    /* trace = evaluation-mode pass + preview (changes nothing); step = a real training step. Printed, it records
+     * what the view shows; --out records all of it. */
+    if ((print && !a.out ? nmz_net_trace_view(st->net, &x, &t, &a.o, apply, &eo, NULL, &p)
+                         : nmz_net_trace_pass(st->net, &x, &t, &a.o, apply, a.out ? NMZ_PASS_RECORD : 0u, -1, &p)) !=
+        NMZ_OK)
         goto lib;
     L = p.loss;
     if (print) sample_header(apply, &a);
