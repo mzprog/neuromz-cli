@@ -177,29 +177,42 @@ int upload_file(cli_state *st, req *r, FILE *in, long long n, reply *rp) {
     return rp->status;
 }
 
-/* a dataset upload's request (§8.1): resumable from offset when the server can, compressed when it takes
- * zstd and the program may; the stream is data[offset .. total) */
-typedef struct memrd {
-    const char *p;
-    size_t left;
-} memrd;
+/* the bytes of a file from an offset, in the pieces the protocol asks for: no more than `left` (a file grown
+ * since its size was taken is sent as it was); a read error is -1 */
+typedef struct piece_rd {
+    FILE *f;
+    long long left;
+} piece_rd;
 
-static long memrd_read(void *user, void *buf, size_t max) {
-    memrd *m = (memrd *)user;
-    size_t k = m->left < max ? m->left : max;
-    memcpy(buf, m->p, k);
-    m->p += k;
-    m->left -= k;
+static long piece_read(void *user, void *buf, size_t max) {
+    piece_rd *p = (piece_rd *)user;
+    size_t k;
+    if ((long long)max > p->left) max = (size_t)p->left;
+    if (max == 0) return 0;
+    k = fread(buf, 1, max, p->f);
+    if (k == 0) return ferror(p->f) ? -1 : 0;
+    p->left -= (long long)k;
     return (long)k;
 }
 
+/* a dataset upload's request (§8.1): the file `file` of `total` bytes from `offset` on, read in pieces as it is
+ * sent (never whole in memory); resumable from offset when the server can, compressed when it takes zstd and the
+ * program may. Its SHA-256 goes with it, so that the server checks what it stored: a file changed since it was
+ * hashed is refused, not stored under the old hash's name. */
 static int upload_dataset(cli_state *st, const char *name, const char *format, const char *labels, int resume,
-                          long long offset, const char *sha, const char *data, size_t total, int zstd, reply *rp,
+                          long long offset, const char *sha, const char *file, long long total, int zstd, reply *rp,
                           uint64_t *wire) {
     nmzp_client *c = remote_client(st);
+    piece_rd in;
     req r;
     memset(rp, 0, sizeof *rp);
     *wire = 0;
+    in.left = total - offset;
+    if (!(in.f = cli_fopen(file, "rb")) || cli_fseek64(in.f, offset) != 0) { /* 2: the file, said here */
+        if (in.f) fclose(in.f);
+        cli_fail_file(NULL, file);
+        return rp->status = 2;
+    }
     begin(&r, "datasets.upload");
     nmzp_mw_kstr(&r.w, "name", name);
     nmzp_mw_kstr(&r.w, "format", format);
@@ -209,26 +222,23 @@ static int upload_dataset(cli_state *st, const char *name, const char *format, c
         nmzp_mw_kbool(&r.w, "resume", 1);
         nmzp_mw_kint(&r.w, "offset", offset);
     }
-    if (resume || zstd) nmzp_mw_kstr(&r.w, "sha256", sha); /* compressed: the server checks what it decoded */
+    nmzp_mw_kstr(&r.w, "sha256", sha);
     if (zstd) nmzp_mw_kstr(&r.w, "encoding", "zstd");
-    nmzp_mw_kint(&r.w, "size", (long long)total);
+    nmzp_mw_kint(&r.w, "size", total);
     nmzp_mw_end_map(&r.w);
     cli_timing("%s: request built", r.op);
     if (!c) {
         rp->status = -1;
     } else if (zstd) {
-        memrd m;
-        m.p = data + offset;
-        m.left = total - (size_t)offset;
-        rp->status = nmzp_call_upload_zstd(c, &r.b, (uint64_t)(total - (size_t)offset), st->remote.compress_level, memrd_read,
-                                           &m, &rp->v, &rp->e, wire);
+        rp->status = nmzp_call_upload_zstd(c, &r.b, (uint64_t)(total - offset), st->remote.compress_level, piece_read, &in,
+                                           &rp->v, &rp->e, wire);
     } else {
-        rp->status = nmzp_call_upload_mem(c, &r.b, data + offset, total - (size_t)offset, &rp->v, &rp->e);
-        *wire = rp->status == 0 ? (uint64_t)(total - (size_t)offset) : 0;
+        rp->status = nmzp_call_upload(c, &r.b, (uint64_t)(total - offset), piece_read, &in, &rp->v, &rp->e);
+        *wire = rp->status == 0 ? (uint64_t)(total - offset) : 0;
     }
+    fclose(in.f);
     nmzp_buf_free(&r.b);
-    cli_timing("%s: %.1f MiB sent%s, answered", r.op, (double)(total - (size_t)offset) / 1048576.0,
-               zstd ? " (zstd)" : "");
+    cli_timing("%s: %.1f MiB sent%s, answered", r.op, (double)(total - offset) / 1048576.0, zstd ? " (zstd)" : "");
     return rp->status;
 }
 
@@ -289,33 +299,6 @@ void name_from_file(const char *file, char *out, size_t n) {
 }
 
 /* ---------------------------------------------------------- datasets */
-
-char *read_all(const char *path, size_t *n) {
-    FILE *f = cli_fopen(path, "rb");
-    char *buf = NULL;
-    size_t len = 0, cap = 0;
-    if (!f) return NULL;
-    for (;;) {
-        size_t k;
-        if (len + 65536 + 1 > cap) {
-            char *nb;
-            cap = cap ? cap * 2 : 1 << 20;
-            if (!(nb = realloc(buf, cap))) {
-                free(buf);
-                fclose(f);
-                return NULL;
-            }
-            buf = nb;
-        }
-        k = fread(buf + len, 1, 65536, f);
-        len += k;
-        if (k < 65536) break;
-    }
-    fclose(f);
-    buf[len] = '\0';
-    *n = len;
-    return buf;
-}
 
 /* client.hashes beside client.state: "SIZE MTIME SHA256 PATH" lines, so a
  * file the server has already is not read and hashed again on every call
@@ -415,38 +398,23 @@ int remote_file_sha256(const char *file, char hex[65]) {
 }
 
 static int put_dataset(cli_state *st, const char *file, const char *format, const char *labels, char *out, size_t n) {
-    char hex[65], base[48], *abs;
-    size_t len = 0, i, w = 0;
+    char hex[65], base[48];
+    size_t i, w = 0;
     int zstd = 0;
-    long long sent_from = 0;
+    long long sent_from = 0, len = 0, mtime = 0;
     uint64_t wire = 0;
     double t0 = 0;
-    char *data = NULL;
     const char *b = file;
-    long long fsize = 0, mtime = 0;
-    int stamped = cli_file_stamp(file, &fsize, &mtime) == 0, known;
     req r;
     reply rp;
     /* float64 columns (.nmzd version 2): a server before them cannot read the file; say so before sending it */
     if (format && !strcmp(format, "nmzd") && cli_nmzd_version(file) >= 2 &&
         need_cap(st, "nmzd-f64", "a .nmzd file with float64 columns (version 2; repack it without --f64-columns)"))
         return 1;
-    abs = cli_abspath(file);
-    cli_timing("%s: size and time read", file);
-    known = stamped && abs && hash_lookup(abs, fsize, mtime, hex);
-    cli_timing("%s: client.hashes %s", file, known ? "hit (the file is not read)" : "miss");
-    if (!known) {
-        if (!(data = read_all(file, &len))) {
-            free(abs);
-            return cli_fail_file(NULL, file);
-        }
-        cli_timing("%s: read (%.1f MiB)", file, (double)len / 1048576.0);
-        nmzp_sha256_hex(data, len, hex);
-        cli_timing("%s: SHA-256", file);
-        if (stamped && abs && (long long)len == fsize) hash_store(abs, fsize, mtime, hex);
-        cli_timing("%s: client.hashes written", file);
-    }
-    free(abs);
+    /* its size, then its SHA-256 read in pieces (client.hashes: an unchanged file is not read for it); the upload
+     * reads it again in pieces as it sends: the file is never whole in memory */
+    if (cli_file_stamp(file, &len, &mtime) != 0 || remote_file_sha256(file, hex) != 0) return cli_fail_file(NULL, file);
+    cli_timing("%s: size and SHA-256 (%.1f MiB)", file, (double)len / 1048576.0);
     for (i = 0; file[i]; i++)
         if (file[i] == '/' || file[i] == '\\') b = file + i + 1;
     for (i = 0; b[i] && w < 32; i++) {
@@ -460,13 +428,11 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
     remember_name(out, file);
     if (remote_call(st, &r, &rp) == 0 && nmzp_get_str(rp.v, "sha256") && !strcmp(nmzp_get_str(rp.v, "sha256"), hex)) {
         reply_free(&rp);
-        free(data);
         return 0; /* the server has it already */
     }
     if (rp.status < 0) {
         server_error(st, &rp);
         reply_free(&rp);
-        free(data);
         return 1;
     }
     reply_free(&rp);
@@ -490,11 +456,9 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
         reply_free(&rp);
         if (found) {
             if (cli_verbose()) printf("  (%s holds this file already: no upload)\n", out);
-            free(data);
             return 0;
         }
     }
-    if (!data && !(data = read_all(file, &len))) return cli_fail_file(NULL, file);
     zstd = st->remote.compress && nmzp_client_has(remote_client(st), "upload-zstd"); /* compressed uploads */
     t0 = cli_now();
     if (nmzp_client_has(remote_client(st), "upload-resume")) { /* resumed from the server's bytes */
@@ -504,16 +468,16 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
             long long offset = 0;
             begin(&r, "datasets.upload_offset");
             nmzp_mw_kstr(&r.w, "name", out);
-            nmzp_mw_kint(&r.w, "size", (long long)len);
+            nmzp_mw_kint(&r.w, "size", len);
             nmzp_mw_kstr(&r.w, "sha256", hex);
             if (remote_call(st, &r, &rp) == 0) nmzp_get_int(rp.v, "offset", &offset);
             reply_free(&rp);
-            if (offset < 0 || offset > (long long)len) offset = 0;
+            if (offset < 0 || offset > len) offset = 0;
             if (offset > 0)
                 printf("(resuming the upload of %s at %.1f of %.1f MiB: the server kept what it received)\n", file,
-                       offset / 1048576.0, len / 1048576.0);
+                       offset / 1048576.0, (double)len / 1048576.0);
             cli_timing("%s: the server holds %lld bytes of it", file, offset);
-            upload_dataset(st, out, format, labels, 1, offset, hex, data, len, zstd, &rp, &wire);
+            upload_dataset(st, out, format, labels, 1, offset, hex, file, len, zstd, &rp, &wire);
             sent_from = offset;
             if (zstd && zstd_refused(&rp)) { /* this server's window limit (or a switch): the same bytes, uncompressed */
                 fprintf(stderr, "note: %s did not take the compressed stream (%s): sending %s uncompressed\n",
@@ -530,33 +494,32 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
             cli_sleep_ms(wait_s[attempt] * 1000);
         }
     } else {
-        upload_dataset(st, out, format, labels, 0, 0, hex, data, len, zstd, &rp, &wire);
+        upload_dataset(st, out, format, labels, 0, 0, hex, file, len, zstd, &rp, &wire);
         if (zstd && zstd_refused(&rp)) {
             fprintf(stderr, "note: %s did not take the compressed stream (%s): sending %s uncompressed\n",
                     cli_remote_where(st), rp.e.message, file);
             reply_free(&rp);
             zstd = 0;
-            upload_dataset(st, out, format, labels, 0, 0, hex, data, len, 0, &rp, &wire);
+            upload_dataset(st, out, format, labels, 0, 0, hex, file, len, 0, &rp, &wire);
         }
     }
-    free(data);
     if (rp.status != 0) {
-        int rc = server_error(st, &rp);
+        int rc = rp.status == 2 ? 1 : server_error(st, &rp); /* 2: the file could not be read (said) */
         if (rp.status < 0 && nmzp_client_has(remote_client(st), "upload-resume"))
             fprintf(stderr, "  (the server keeps what it received for 24 hours: the same command resumes the upload)\n");
         reply_free(&rp);
         return rc;
     }
     if (zstd && cli_verbose()) { /* what went over the wire; --verbose */
-        double kib = (double)(len - (size_t)sent_from) / 1024.0;
+        double kib = (double)(len - sent_from) / 1024.0;
         printf("(uploaded %s, %.1f KiB, to %s as dataset %s: %.1f KiB%s sent zstd-compressed, %.0f%%, %.1fs)\n", file,
-               len / 1024.0, cli_remote_where(st), out, (double)wire / 1024.0, sent_from ? " of the rest" : "",
+               (double)len / 1024.0, cli_remote_where(st), out, (double)wire / 1024.0, sent_from ? " of the rest" : "",
                kib > 0 ? 100.0 * ((double)wire / 1024.0) / kib : 0.0, cli_now() - t0);
     } else if (!zstd) {
-        if (cli_verbose()) printf("(uploaded %s, %.1f KiB, to %s as dataset %s)\n", file, len / 1024.0, cli_remote_where(st), out);
+        if (cli_verbose()) printf("(uploaded %s, %.1f KiB, to %s as dataset %s)\n", file, (double)len / 1024.0, cli_remote_where(st), out);
     }
-    cli_json_int("upload_bytes", (long long)len);
-    cli_json_int("upload_wire_bytes", (long long)(zstd ? wire : (uint64_t)(len - (size_t)sent_from)));
+    cli_json_int("upload_bytes", len);
+    cli_json_int("upload_wire_bytes", (long long)(zstd ? wire : (uint64_t)(len - sent_from)));
     reply_free(&rp);
     return 0;
 }
