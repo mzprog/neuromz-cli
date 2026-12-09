@@ -1059,7 +1059,10 @@ back, earlier copies of the same character, the character after such a
 copy (what came next last time), the start of the current word, the last
 space or punctuation, the first position, or more than 16 positions back —
 each against what uniform attention would give. The label is inferred
-from these numbers, not looked up in a table.
+from these numbers, not looked up in a table. A model that reads tokens
+(SmolLM, GPT-2) is measured over its tokens the same way ("the previous
+token", "earlier copies of the same token"), each query head with the
+key/value head it reads.
 
 **char-gpt on Alice** (8 000 characters of the validation part,
 `show attention --data data/alice.txt --from 130000 --chars 8000`):
@@ -1289,8 +1292,10 @@ neuromz new text ... --tokenizer gpt2/                     # or GPT-2's vocab.js
 
 `show` names the tokenizer; `generate` counts `--length` in tokens,
 `--stop TEXT` ends the output where `TEXT` appears (`\n` for a newline)
-and `--end` at `<|endoftext|>`. `trace`, `step` and `gradcheck` print
-characters, so they stay for character models.
+and `--end` at `<|endoftext|>`. `trace`, `step`, `gradcheck`, `compare`
+and `show attention` show tokens where a character model shows characters:
+a space as `␣` (`_` with `--ascii`), a line break as `⏎`, a byte that is
+no whole character as `\xNN`; `show vocab` lists the tokenizer's tokens.
 
 ### `chat`
 

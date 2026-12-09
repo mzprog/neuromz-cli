@@ -12,6 +12,33 @@ and `--explain`.
 
 ### Changed
 
+- **Every view for a model that reads tokens:** `trace`, `step`,
+  `gradcheck`, `show attention`, `compare` and `show vocab` work for BPE
+  models (SmolLM, GPT-2), locally and on a server, CPU and GPU, showing
+  tokens where a character model shows characters (a space as `␣`, a byte
+  that is no whole character as `\xNN`; a heatmap's column headed by its
+  token's first letter). Before, `trace`, `step` and `gradcheck` refused
+  them and `show attention` found no heads in a Llama-family model. `show
+  vocab` lists a tokenizer's tokens (`--json`: each token's bytes in hex);
+  `show attention --json` names the count `tokens` for such a model.
+- **`step`, `gradcheck` and `trace` are checked before they allocate:** the
+  same up-front memory check as `train`, on the CPU and the GPU; refused
+  with what they need and what is available.
+- **Loading for `generate`, `chat`, `predict`, `test` and the views holds the
+  weights only:** training's gradients and optimizer state are allocated
+  when training starts, and a model file's optimizer state is read back
+  then.
+- **Dataset uploads stream:** a dataset file is hashed and sent in pieces,
+  never whole in memory, and resumes where the server's copy stopped.
+  Uploading a 1 GiB text file: a peak of 165 MiB instead of 2.0 GiB, in the
+  same time. Its SHA-256 always goes with it, so a file that changed after
+  it was hashed is refused by a 2.1 server instead of stored.
+- **A Transformer's `trace`, `step`, `gradcheck` and `compare` differ from
+  2.0.0's in the last digits:** the library's reference attention gradients
+  round a score row once, the more exact form, where 2.0.0 rounded it twice
+  (the library's changelog). The other commands are unchanged on the GPU
+  and with the default fast CPU kernels; with `--cpu-kernels reference` a
+  Transformer's training differs in the last digits too.
 - **`trace`, `step --verbose` and `compare` of a server's model are made
   there:** the program sends its sample and choices, the server makes the
   pass and the library's views, and only the printed lines come back (a
