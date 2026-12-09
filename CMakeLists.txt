@@ -27,7 +27,7 @@ if(NOT NMZ_CLI_VERSION_STRING MATCHES "^${PROJECT_VERSION}(-|$)")
   message(FATAL_ERROR "NMZ_CLI_VERSION_STRING (${NMZ_CLI_VERSION_STRING}) does not match VERSION ${PROJECT_VERSION}")
 endif()
 
-set(NMZ_LIBRARY_REF "1dd94677e60451bc92d2390c19102d413fed07a5" CACHE STRING
+set(NMZ_LIBRARY_REF "d2bc96cfb2657673be89fa9776f7a0d89a59617e" CACHE STRING
     "Commit of the NeuroMZ library fetched from GitHub (a full SHA on its 2.1.0-dev; a branch or tag to try one)")
 set(NMZ_LIBRARY_REPO "https://github.com/mzprog/neuromz.git" CACHE STRING "Git URL of the NeuroMZ library")
 set(NMZ_LOCAL_PATH "" CACHE PATH "Use a local checkout of the library instead of fetching it (e.g. ../neuromz)")
@@ -51,6 +51,9 @@ add_library(cli_flags INTERFACE)
 if(MSVC)
   target_compile_options(cli_flags INTERFACE /W4 /wd4244 /wd4267 /wd4305 /utf-8 $<$<BOOL:${NMZ_CLI_WERROR}>:/WX>)
   target_compile_definitions(cli_flags INTERFACE _CRT_SECURE_NO_WARNINGS)
+  if(CMAKE_C_COMPILER_ID MATCHES "Clang") # clang-cl contracts a·b + c as Clang does (MSVC's cl does not)
+    target_compile_options(cli_flags INTERFACE /clang:-ffp-contract=off)
+  endif()
 else()
   target_compile_options(cli_flags INTERFACE -Wall -Wextra -pedantic -Wshadow -Wstrict-prototypes
                                              -Wmissing-prototypes -Wvla -ffp-contract=off
