@@ -1359,9 +1359,9 @@ static void tensor_arg(nmzp_mw *w, const char *k, const nmz_tensor *t) {
 
 static int train_args(int argc, char **argv, nmzp_mw *w, int *n_out);
 
-int cli_remote_view(cli_state *st, int apply, const nmz_tensor *x, const nmz_tensor *t, int argc, char **argv,
-                    const nmz_explain_opts *eo, const nmz_explain_seq *seq, double *loss, long *step, char **lines,
-                    size_t *n_lines) {
+int cli_remote_view(cli_state *st, int apply, const nmz_tensor *x, const nmz_tensor *t, const int *classes, int argc,
+                    char **argv, const nmz_explain_opts *eo, const nmz_explain_seq *seq, double *loss, long *step,
+                    char **lines, size_t *n_lines) {
     req r;
     reply rp;
     nmzp_buf text;
@@ -1392,7 +1392,20 @@ int cli_remote_view(cli_state *st, int apply, const nmz_tensor *x, const nmz_ten
     }
     nmzp_mw_end_map(&r.w);
     tensor_arg(&r.w, "x", x); /* the program's own sample, as its trace reads it */
-    tensor_arg(&r.w, "t", t);
+    if (classes) { /* the target as classes, x's shape: one-hot it would be T x V floats (PROTOCOL §12.6) */
+        int i;
+        nmzp_mw_key(&r.w, "t");
+        nmzp_mw_map(&r.w);
+        nmzp_mw_key(&r.w, "shape");
+        nmzp_mw_arr(&r.w);
+        for (i = 0; i < x->rank; i++) nmzp_mw_int(&r.w, x->shape[i]);
+        nmzp_mw_end_arr(&r.w);
+        nmzp_mw_key(&r.w, "ids");
+        nmzp_mw_i32(&r.w, classes, x->size);
+        nmzp_mw_end_map(&r.w);
+    } else {
+        tensor_arg(&r.w, "t", t);
+    }
     if (train_args(argc, argv, &r.w, NULL)) {
         nmzp_buf_free(&r.b);
         return 1;
@@ -1924,15 +1937,12 @@ void cli_remote_chat_close(cli_state *st, const char *sid) {
 int cli_remote_survival(cli_state *st, const char *name, const int *ids, int n, int layer_n, nmzp_val **out) {
     req r;
     reply rp;
-    int i;
     *out = NULL;
     if (need_cap(st, "trace-views", "compare")) return 1;
     begin(&r, "models.survival");
     nmzp_mw_kstr(&r.w, "name", name);
     nmzp_mw_key(&r.w, "ids"); /* the text as the program encoded it */
-    nmzp_mw_arr(&r.w);
-    for (i = 0; i < n; i++) nmzp_mw_int(&r.w, ids[i]);
-    nmzp_mw_end_arr(&r.w);
+    nmzp_mw_i32(&r.w, ids, (size_t)n);
     nmzp_mw_kint(&r.w, "layer", layer_n);
     device_arg(st, &r.w);
     if (remote_call(st, &r, &rp) != 0) {

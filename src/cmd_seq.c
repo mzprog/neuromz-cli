@@ -254,20 +254,23 @@ static int survival_of(cmp_model *m, const int *ids, int T, int layer_n) {
     return cli_lib_fail(m->path);
 }
 
+/* one number per step, a bin of float64 (PROTOCOL §12.6), or nil */
 static int doubles_of(const nmzp_val *a, int T, double **out) {
-    int i;
+    size_t n = 0;
+    const unsigned char *b = nmzp_bin(a, &n);
     *out = NULL;
     if (!a || nmzp_is_nil(a)) return 0;
-    if (a->type != NMZP_ARRAY || (int)a->n != T || !(*out = calloc((size_t)T, sizeof **out))) return 1;
-    for (i = 0; i < T; i++) nmzp_num(a->items[i], &(*out)[i]);
+    if (!b || n != (size_t)T * 8 || !(*out = malloc((size_t)T * sizeof **out))) return 1;
+    nmzp_f64_read(b, (size_t)T, *out);
     return 0;
 }
 
 static int survival_remote(cli_state *st, cmp_model *m, const int *ids, int T, int layer_n) {
     nmzp_val *v = NULL;
-    const nmzp_val *nk;
+    const unsigned char *nk;
+    size_t nn = 0;
     long long x = 0;
-    int i, bad;
+    int bad;
     if (cli_remote_survival(st, m->path, ids, T + 1, layer_n, &v)) return 1;
     nmzp_get_int(v, "steps", &x);
     m->sv.T = (int)x;
@@ -280,14 +283,9 @@ static int survival_remote(cli_state *st, cmp_model *m, const int *ids, int T, i
     bad = m->sv.T != T || doubles_of(nmzp_get(v, "h"), T, &m->sv.h) || doubles_of(nmzp_get(v, "c"), T, &m->sv.c) ||
           doubles_of(nmzp_get(v, "gate_prod"), T, &m->sv.gate_prod) || doubles_of(nmzp_get(v, "x"), T, &m->sv.x) ||
           !m->sv.h;
-    nk = nmzp_get(v, "n_keep");
-    if (!bad && nk && nk->type == NMZP_ARRAY && (int)nk->n == T && (m->sv.n_keep = calloc((size_t)T, sizeof(int)))) {
-        for (i = 0; i < T; i++) {
-            long long q = 0;
-            nmzp_int(nk->items[i], &q);
-            m->sv.n_keep[i] = (int)q;
-        }
-    }
+    nk = nmzp_bin(nmzp_get(v, "n_keep"), &nn); /* a bin of int32, or nil */
+    if (!bad && nk && nn == (size_t)T * 4 && (m->sv.n_keep = malloc((size_t)T * sizeof(int))))
+        nmzp_i32_read(nk, (size_t)T, m->sv.n_keep);
     nmzp_val_free(v);
     if (bad) return cli_fail("the server's numbers for %s cannot be read", m->path);
     return 0;

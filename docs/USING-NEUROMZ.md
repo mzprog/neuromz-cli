@@ -640,7 +640,9 @@ line of column names.
 input) reads one sample per line (numbers separated by commas or spaces)
 and prints each as a single `predict` does. Remotely they go in as few
 requests as the server's frame limit allows (about 260 rows of 4,000 inputs
-in a 4 MiB frame), the same numbers as locally; for a whole file,
+in a 4 MiB frame), the same numbers as locally; a row larger than a frame
+(or its answer) goes alone, as a stream, to a server that takes one
+(protocol 1.1, `large-messages`); for a whole file,
 `predict --data` (a job) is faster still. A remote run says once where it
 runs (`=> server HOST:PORT (profile)`); `--quiet` never.
 

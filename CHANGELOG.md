@@ -275,6 +275,15 @@ and `--explain`.
 
 ### Added
 
+- **Any size on a server (protocol 1.1, `large-messages`):** a request
+  larger than the server's frame goes as a stream, and so does an answer
+  larger than the program's: `trace` and `step` of a long text, `predict
+  --rows` with a row (or its answer) larger than a frame, one row a
+  request, `generate --file` with a prime past 4 MiB, `show gates` and
+  `compare` over long texts give the same output as locally. `trace` and
+  `step` send a text model's targets as token or character ids (a SmolLM
+  trace of 132 tokens: 528 bytes instead of 26.0 MB of one-hot rows); before,
+  a trace past about 21 tokens was refused by the server.
 - **`import` reads quantised GGUF files** (dequantised to float32, said in one line).
 - **`show` names a tokenizer's digit rule** when it is not the default (imported models).
 - **`import` reads GGUF, PyTorch `.bin` and ONNX weights** too, and decoders with RMSNorm, rotary

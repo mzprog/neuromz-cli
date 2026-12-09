@@ -492,16 +492,17 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
     return 0;
 }
 
+/* the sample's ids [1, T] and (t not NULL) its next ids one-hot [1, T, V] */
 static int seq_tensors(const seq_args *a, int V, int last_only, nmz_tensor *x, nmz_tensor *t) {
     int xs[2], ts[3], k;
     xs[0] = ts[0] = 1;
     xs[1] = ts[1] = a->T;
     ts[2] = V;
-    if (nmz_tensor_reshape(x, 2, xs) != NMZ_OK || nmz_tensor_reshape(t, 3, ts) != NMZ_OK) return 1;
-    nmz_tensor_zero(t);
+    if (nmz_tensor_reshape(x, 2, xs) != NMZ_OK || (t && nmz_tensor_reshape(t, 3, ts) != NMZ_OK)) return 1;
+    if (t) nmz_tensor_zero(t);
     for (k = 0; k < a->T; k++) {
         x->data[k] = (float)a->ids[k];
-        if (!last_only || k == a->T - 1) t->data[(size_t)k * V + a->tgt[k]] = 1.0f;
+        if (t && (!last_only || k == a->T - 1)) t->data[(size_t)k * V + a->tgt[k]] = 1.0f;
     }
     return 0;
 }
@@ -594,7 +595,7 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
     }
     /* the whole trace on the screen: trace without --out, step with --verbose */
     print = apply ? cli_verbose() || cli_full() : !a.out || cli_verbose();
-    if (seq_tensors(&a, V, 0, &x, &t)) goto lib;
+    if (seq_tensors(&a, V, 0, &x, remote ? NULL : &t)) goto lib; /* a server takes the targets as ids */
     eo = view_opts(&a.po);
     memset(&seq, 0, sizeof seq);
     seq.unit = a.unit;
@@ -605,7 +606,7 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
     if (remote) { /* (remote mode hands over only a printed view: --out and a step's two lines are its own) */
         char *lines = NULL;
         size_t n = 0;
-        if (cli_remote_view(st, apply, &x, &t, argc, argv, &eo, &seq, &L, &step, &lines, &n)) goto out;
+        if (cli_remote_view(st, apply, &x, NULL, a.tgt, argc, argv, &eo, &seq, &L, &step, &lines, &n)) goto out;
         seq_header(st, apply, a.T);
         fwrite(lines ? lines : "", 1, n, stdout);
         free(lines);
@@ -694,7 +695,7 @@ static int run_trace(cli_state *st, int argc, char **argv, int apply) {
     if (on_server(st)) { /* (remote mode hands over only a printed view) */
         char *lines = NULL;
         size_t n = 0;
-        if (cli_remote_view(st, apply, &x, &t, argc, argv, &eo, NULL, &L, &step, &lines, &n)) goto out;
+        if (cli_remote_view(st, apply, &x, &t, NULL, argc, argv, &eo, NULL, &L, &step, &lines, &n)) goto out;
         sample_header(apply, &a);
         fwrite(lines ? lines : "", 1, n, stdout);
         free(lines);
@@ -1314,7 +1315,7 @@ static const cmd k_cmds[] = {
      "  Remotely --detach makes it a job and returns (`jobs wait ID` prints the loss)."},
     {"predict", cmd_predict, "predict X1 ... Xn  |  predict --rows FILE|-  |  predict --sample N [--data SPEC]  |  predict --data FILE [--out FILE.csv] [--limit N]",
      "Run one sample forward and print the outputs; --rows FILE (- = standard input): one sample per line,\n"
-     "  printed as single predictions are (remotely in as few requests as the server's max_frame allows);\n"
+     "  printed as single predictions are (remotely in as few requests as the server's frames allow);\n"
      "  with --data FILE (and no --sample): every row of the file, one line each with 9 significant digits,\n"
      "  to --out FILE or standard output (remotely: a job on the server; --detach, --queue-batch B)."},
     {"trace", cmd_trace_fwd, "trace (X1 ... Xn --target T... | --sample N [--data SPEC] | --text TEXT) [--at F,Y,X] [--unit J] [--layer N] [--head H] [--pos P] [--out FILE.json [--no-weights]]",

@@ -284,6 +284,7 @@ The keys you are most likely to change (defaults from `--print-config`):
 | `[jobs] max_concurrent`, `queue_size`, `max_held`, `max_held_per_user` | 2, 16, 1000, 100 | jobs at once; jobs waiting; batch jobs held past the queue's limits, server-wide and per user |
 | `[jobs] keep_finished_hours`, `dir` | 24, state path | how long finished jobs stay listed; the queue on disk |
 | `[limits] max_epochs` | 10000 | the epochs of one job |
+| `[limits] max_frame_mb`, `max_message_mb` | 4, 256 | the largest frame a client sends; the largest request or answer that goes as a stream when it does not fit a frame (a long text, a large sample or answer; 0 = none) |
 | `[logging] level`, `file`, `audit_file` | `info`, stderr, state path | the log; logins and admin actions |
 
 A server that stores large models works best with its data folder (the

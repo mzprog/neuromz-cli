@@ -121,7 +121,8 @@ int r_test(cli_state *st, int argc, char **argv) {
 }
 
 /* predict --rows FILE|-: the rows in requests that fit the server's
- * max_frame, and their answers in its max_frame_out (PROTOCOL §12.5) */
+ * max_frame, and their answers in its max_frame_out (PROTOCOL §12.5); a row
+ * larger than a frame, or its answer, alone, as a stream (§8.3) */
 static int r_predict_rows(cli_state *st, const char *path, int ce) {
     nmzp_client *c = remote_client(st);
     reply info;
@@ -148,8 +149,10 @@ static int r_predict_rows(cli_state *st, const char *path, int ce) {
         long long by_in = room_in / (4 * n_in), by_out = room_out / (4 * n_out + 12);
         long long p = by_in < by_out ? by_in : by_out;
         if (p > 100000) p = 100000; /* the reference server's own limit per request */
+        if (p < 1 && c->max_message > 0) p = 1; /* a row larger than a frame: one a request, as a stream */
         if (p < 1) {
-            cli_fail("one row of the model's inputs does not fit the server's max_frame: use predict --data FILE (a job)%s", NULL);
+            cli_fail("one row of the model's inputs or outputs does not fit a frame, and the server takes no larger "
+                     "request (large-messages): use predict --data FILE (a job)%s", NULL);
             goto out;
         }
         per = (int)p;

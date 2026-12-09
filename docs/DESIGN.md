@@ -229,7 +229,8 @@ The first six rules are the same in every NeuroMZ repository.
   need every weight and are refused with the way (`save`, then `--profile local`). Only `save`
   downloads; an older server gets whole downloads, with a note.
 - **`predict --rows FILE|-`** reads a sample per line; remote `models.predict` requests are sized by
-  `max_frame` and `max_frame_out`, with local output.
+  `max_frame` and `max_frame_out`, with local output; a row (or its answer) larger than a frame goes alone, as a
+  stream (`large-messages`).
 
 ## Devices
 

@@ -304,10 +304,11 @@ int cli_remote_structure(cli_state *st, const char *name, nmz_net **out);
 struct nmzp_val;
 int cli_remote_survival(cli_state *st, const char *name, const int *ids, int n, int layer_n, struct nmzp_val **out);
 /* trace and step of a server's model: the program's sample and view choices go there; the pass and its view are
- * made there and the view's lines are printed here (seq NULL: a model of one sample) */
-int cli_remote_view(cli_state *st, int apply, const nmz_tensor *x, const nmz_tensor *t, int argc, char **argv,
-                    const nmz_explain_opts *eo, const nmz_explain_seq *seq, double *loss, long *step, char **lines,
-                    size_t *n_lines);
+ * made there and the view's lines are printed here (seq NULL: a model of one sample). The target is t, or classes
+ * (a text model's next ids, one per element of x: sent as ids, not one-hot) */
+int cli_remote_view(cli_state *st, int apply, const nmz_tensor *x, const nmz_tensor *t, const int *classes, int argc,
+                    char **argv, const nmz_explain_opts *eo, const nmz_explain_seq *seq, double *loss, long *step,
+                    char **lines, size_t *n_lines);
 /* show gates, show attention of a server's model: the statistics computed by the server (text NULL: of the
  * model's training data there, chars from character `from`, 0 = its default); dataset gets the training
  * data's name */
