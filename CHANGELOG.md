@@ -23,7 +23,16 @@ and `--explain`.
   `show attention --json` names the count `tokens` for such a model.
 - **`step`, `gradcheck` and `trace` are checked before they allocate:** the
   same up-front memory check as `train`, on the CPU and the GPU; refused
-  with what they need and what is available.
+  with what they need and what is available. That check, and those of
+  `show attention`, `show gates` and `compare`, plan each view's own
+  passes from the layers' memory reports (the library's memory test: within
+  5 % of the measured peak, on the CPU and on the GPU's memory): before,
+  passes that fit were refused (on a GPU capped at 791 MiB, `compare` on
+  SmolLM-135M asked for 1.2 GiB; it needs 788.6 MiB).
+- **A server's idle memory never refuses a view or a job:** before a
+  refusal for memory the server gives back what it keeps idle (the GPU
+  states of requests that ended, the cached models no request uses) and
+  looks again; an open chat session and a running job keep theirs.
 - **`trace` and `step` record what they print:** the pass keeps the values
   its view prints and nothing more (of each weight's update, the rows the
   table shows; all of them with `--full`), locally and on a server; the
