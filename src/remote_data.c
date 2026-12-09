@@ -378,6 +378,7 @@ int remote_file_sha256(const char *file, char hex[65]) {
     FILE *f;
     if (stamped && abs && hash_lookup(abs, fsize, mtime, hex)) {
         free(abs);
+        cli_timing("%s: client.hashes hit (the file is not read)", file);
         return 0;
     }
     if (!(f = cli_fopen(file, "rb"))) { /* read in pieces: a model's weights may be gigabytes */
@@ -392,6 +393,7 @@ int remote_file_sha256(const char *file, char hex[65]) {
     fclose(f);
     nmzp_sha256_final(&sh, d);
     nmzp_hex(d, 32, hex);
+    cli_timing("%s: client.hashes miss, SHA-256 read in pieces (%.1f MiB)", file, (double)len / 1048576.0);
     if (stamped && abs && len == fsize) hash_store(abs, fsize, mtime, hex);
     free(abs);
     return 0;
@@ -414,7 +416,6 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
     /* its size, then its SHA-256 read in pieces (client.hashes: an unchanged file is not read for it); the upload
      * reads it again in pieces as it sends: the file is never whole in memory */
     if (cli_file_stamp(file, &len, &mtime) != 0 || remote_file_sha256(file, hex) != 0) return cli_fail_file(NULL, file);
-    cli_timing("%s: size and SHA-256 (%.1f MiB)", file, (double)len / 1048576.0);
     for (i = 0; file[i]; i++)
         if (file[i] == '/' || file[i] == '\\') b = file + i + 1;
     for (i = 0; b[i] && w < 32; i++) {
