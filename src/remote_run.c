@@ -607,7 +607,7 @@ static int inspect_call(cli_state *st, const char *op, const char *text, long fr
         reply_free(rp);
         return rc ? rc : 1;
     }
-    nmzp_get_int(rp->v, "characters", &c);
+    if (!nmzp_get_int(rp->v, "characters", &c)) nmzp_get_int(rp->v, "tokens", &c); /* the text's length in its units */
     *n = (int)c;
     snprintf(dataset, dn, "%s", nmzp_get_str(rp->v, "dataset") ? nmzp_get_str(rp->v, "dataset") : "");
     return 0;

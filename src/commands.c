@@ -366,13 +366,9 @@ typedef struct seq_args {
 } seq_args;
 
 static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
-    const nmz_vocab *v = nmz_net_vocab(st->net);
     int i;
     long n;
     memset(a, 0, sizeof *a); /* first: the callers free a->ids and a->tgt even when this fails */
-    if (!v && nmz_net_tokenizer(st->net))
-        return fail("trace, step and gradcheck show characters: this model reads BPE tokens (use generate or chat)%s",
-                    NULL);
     a->o = *nmz_net_train_config(st->net);
     a->unit = -1;
     a->layer = -1;
@@ -422,35 +418,36 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
         }
         return fail("unexpected '%s' (for a text model: trace --text \"some text\" or --sample N --data FILE)", s);
     }
-    if (a->text) {
-        uint32_t *cp = NULL;
-        size_t m = 0, bad = 0, k;
-        if (nmz_utf8_decode(a->text, strlen(a->text), &cp, &m, &bad) != NMZ_OK) return lib_fail("--text");
-        m = nmz_text_normalize(cp, m, v->normalize); /* the model's normalisation (e.g. no tashkeel) */
-        if (m < 2 || m > 10000) {
-            free(cp);
-            return fail("--text needs at least 2 characters (the net predicts each next one)%s", NULL);
+    if (a->text) { /* in the model's units: its characters (normalised as it was trained, e.g. no tashkeel), tokens */
+        int *u = NULL, m = 0, k;
+        uint32_t bad = 0;
+        if (!nmz_net_unit_count(st->net) || nmz_net_unit_count(st->net) != nmz_net_output_size(st->net))
+            return fail("--text needs a text model (a vocabulary or tokenizer of its output's size)%s", NULL);
+        if (nmz_net_encode(st->net, a->text, strlen(a->text), &u, &m, &bad) != NMZ_OK) {
+            char lbl[24];
+            if (!bad) return lib_fail("--text");
+            fprintf(stderr, "error: '%s' (U+%04X) is not in the model's vocabulary (`show vocab` lists it)\n",
+                    cli_char_label(bad, lbl, sizeof lbl), (unsigned)bad);
+            return 1;
         }
-        a->T = (int)m - 1;
-        a->ids = malloc(m * sizeof *a->ids);
-        a->tgt = malloc(m * sizeof *a->tgt);
+        if (m < 2 || m > 10000) {
+            free(u);
+            fprintf(stderr, "error: --text has %d %s; it needs %s (the net predicts each next one)\n", m,
+                    nmz_net_unit_name(st->net, 1), m < 2 ? "at least 2" : "at most 10000");
+            return 1;
+        }
+        a->T = m - 1;
+        a->ids = malloc((size_t)m * sizeof *a->ids);
+        a->tgt = malloc((size_t)m * sizeof *a->tgt);
         if (!a->ids || !a->tgt) {
-            free(cp);
+            free(u);
             return fail("out of memory%s", NULL);
         }
         for (k = 0; k < m; k++) {
-            int id = nmz_vocab_index(v, cp[k]);
-            if (id < 0) {
-                char lbl[24];
-                fprintf(stderr, "error: '%s' (U+%04X) is not in the model's vocabulary (`show vocab` lists it)\n",
-                        cli_char_label(cp[k], lbl, sizeof lbl), (unsigned)cp[k]);
-                free(cp);
-                return 1;
-            }
-            if (k + 1 < m) a->ids[k] = id;
-            if (k > 0) a->tgt[k - 1] = id;
+            if (k + 1 < m) a->ids[k] = u[k];
+            if (k > 0) a->tgt[k - 1] = u[k];
         }
-        free(cp);
+        free(u);
     } else if (a->sample) {
         nmz_dataset *ds = NULL;
         int t;
@@ -483,8 +480,8 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
     {
         int ctx = nmz_net_context_length(st->net);
         if (ctx > 0 && a->T > ctx) {
-            fprintf(stderr, "error: the text has %d positions but the model's context window is %d characters (use a "
-                            "shorter --text)\n", a->T, ctx);
+            fprintf(stderr, "error: the text has %d positions but the model's context window is %d %s (use a "
+                            "shorter --text)\n", a->T, ctx, nmz_net_unit_name(st->net, 1));
             return 1;
         }
     }
@@ -583,7 +580,6 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
     seq_args a;
     nmz_trace_pass p;
     nmz_tensor x = NMZ_TENSOR_EMPTY, t = NMZ_TENSOR_EMPTY;
-    const nmz_vocab *v = nmz_net_vocab(st->net);
     nmz_explain_opts eo;
     nmz_explain_seq seq;
     double L = 0, L_after = 0, t0 = cli_now();
@@ -592,8 +588,8 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
     int rc = 1, V = nmz_net_output_size(st->net), print, remote = on_server(st);
     memset(&p, 0, sizeof p);
     if (parse_seq_args(st, argc, argv, &a)) goto out;
-    if (!v || v->size != V) {
-        fail("this sequence model has no matching vocabulary%s", NULL);
+    if (nmz_net_unit_count(st->net) != V) {
+        fail("this sequence model has no vocabulary or tokenizer of its output's size%s", NULL);
         goto out;
     }
     /* the whole trace on the screen: trace without --out, step with --verbose */

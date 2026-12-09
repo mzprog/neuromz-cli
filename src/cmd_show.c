@@ -591,6 +591,58 @@ static int write_weights_csv(cli_state *st, const char *path) {
     return 0;
 }
 
+/* `show vocab` of a model that reads BPE tokens: the tokenizer, its special tokens, then its tokens by id (the
+ * first 512 without --full) */
+static int show_tokens(cli_state *st) {
+    const nmz_bpe *bp = nmz_net_tokenizer(st->net);
+    int n = nmz_bpe_size(bp), ns = nmz_bpe_special_count(bp), shown = cli_full() ? n : n < 512 ? n : 512, k, col = 0;
+    char lbl[160];
+    printf("Vocabulary: %d tokens (byte-level BPE: %d merges, %d special token%s); a token shows its text, %s = a space,"
+           " \\xNN a byte that is no whole character\n",
+           n, nmz_bpe_merge_count(bp), ns, ns == 1 ? "" : "s", sym("␣", "_"));
+    cli_json_int("size", n);
+    cli_json_begin_arr("tokens");
+    for (k = 0; cli_json_enabled() && k < n; k++) {
+        size_t len = 0, i;
+        const unsigned char *b = nmz_bpe_token(bp, k, &len);
+        char *hex = malloc(2 * len + 1);
+        if (!hex) return fail("out of memory%s", NULL);
+        for (i = 0; i < len; i++) snprintf(hex + 2 * i, 3, "%02x", b[i]);
+        hex[2 * len] = '\0';
+        cli_json_begin_obj(NULL);
+        cli_json_int("id", k);
+        cli_json_str("bytes", hex); /* exact, also for a token that is no whole character */
+        cli_json_end_obj();
+        free(hex);
+    }
+    cli_json_end_arr();
+    if (ns) {
+        printf("  special:");
+        for (k = 0; k < ns; k++) printf(" %d %s", nmz_bpe_special_id(bp, k),
+                                       nmz_net_unit_label(st->net, nmz_bpe_special_id(bp, k), print_is_ascii(), lbl, sizeof lbl));
+        printf("\n");
+    }
+    for (k = 0; k < shown; k++) { /* four to a line, each in 18 columns */
+        int w = 0, c;
+        nmz_net_unit_label(st->net, k, print_is_ascii(), lbl, sizeof lbl);
+        for (c = 0; lbl[c]; c++) w += ((unsigned char)lbl[c] & 0xC0) != 0x80;
+        if (w > 12) { /* a long token: its first 11 characters and an ellipsis */
+            int q, cut = 0;
+            for (q = 0; lbl[q]; q++)
+                if (((unsigned char)lbl[q] & 0xC0) != 0x80 && ++cut == 12) break;
+            snprintf(lbl + q, sizeof lbl - (size_t)q, "%s", sym("…", "~"));
+            w = 12;
+        }
+        printf("  %6d %s%*s", k, lbl, 12 - w, "");
+        if (++col == 4 || k == shown - 1) {
+            printf("\n");
+            col = 0;
+        }
+    }
+    if (shown < n) printf("  %s %d more tokens (--full lists all)\n", sym("…", "..."), n - shown);
+    return 0;
+}
+
 int cmd_show(cli_state *st, int argc, char **argv) {
     int i, j, weights = 0, filters = 0, n_cls, fitted = 0, groups = 0, header = -1, full = cli_full();
     nmz_explain_opts eo = cli_explain_opts();
@@ -648,6 +700,7 @@ int cmd_show(cli_state *st, int argc, char **argv) {
         const nmz_vocab *v = nmz_net_vocab(st->net);
         uint64_t total = 0, mx = 1;
         int k;
+        if (!v && nmz_net_tokenizer(st->net)) return show_tokens(st);
         if (!v) return fail("this model has no vocabulary (it is not a text model)%s", NULL);
         for (k = 0; k < v->size; k++) {
             total += v->counts[k];
@@ -696,7 +749,7 @@ int cmd_show(cli_state *st, int argc, char **argv) {
         printf("  input        ");
         if (nmz_net_is_sequence(st->net)) {
             const nmz_vocab *v = nmz_net_vocab(st->net);
-            printf("text: T character ids per sequence (any T)%s\n",
+            printf("text: T %s ids per sequence (any T)%s\n", nmz_net_unit_count(st->net) ? nmz_net_unit_name(st->net, 0) : "character",
                    v && v->items ? ", one item per line" : "");
             if (v) printf("  vocabulary   %d characters (`show vocab` lists them)%s\n", v->size,
                           v->normalize ? ", Arabic text normalization on" : "");

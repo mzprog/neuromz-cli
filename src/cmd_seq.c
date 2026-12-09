@@ -6,7 +6,7 @@
  *               many units stay mostly open, and the memory "half-life"
  *               of the most open ones.
  *   compare     the centrepiece of the gated layers: for 2+ trained models and the
- *               same text, how much of the LAST character's loss gradient
+ *               same text, how much of the LAST character's (token's) loss gradient
  *               survives k steps back — side by side, per step, along h
  *               and (for an LSTM) along the cell state c; for a Transformer
  *               at the input of its first block (attention's direct path).
@@ -38,12 +38,12 @@ int seq_recurrent_layer(const nmz_net *net, int n) {
     return -1;
 }
 
-/* text → ids with the model's vocabulary and normalisation (the library's, as a server's); NULL on error
- * (message printed). `what` names the source in messages. */
-static int *encode(const nmz_vocab *v, const char *text, size_t len, int *n, const char *what) {
+/* text → ids in the model's units: its vocabulary and normalisation, or its tokenizer (the library's, as a
+ * server's); NULL on error (message printed). `what` names the source in messages. */
+static int *encode(const nmz_net *net, const char *text, size_t len, int *n, const char *what) {
     int *ids = NULL;
     uint32_t bad = 0;
-    if (nmz_vocab_encode(v, text, len, &ids, n, &bad) != NMZ_OK) {
+    if (nmz_net_encode(net, text, len, &ids, n, &bad) != NMZ_OK) {
         char lbl[24];
         if (bad)
             fprintf(stderr, "error: '%s' (U+%04X) is not in the vocabulary of %s (`show vocab` lists it)\n",
@@ -165,7 +165,6 @@ static char *text_copy(const text_src *ts) {
 int show_gates(cli_state *st, int argc, char **argv) {
     text_src ts;
     nmz_gate_stats gs;
-    const nmz_vocab *v;
     int *ids = NULL, n = 0, i, rc = 1, gated = 0, remote;
     char dataset[80] = "", *t = NULL;
     const char *source;
@@ -174,8 +173,8 @@ int show_gates(cli_state *st, int argc, char **argv) {
     memset(&gs, 0, sizeof gs);
     if (!cli_need_net(st)) return 1;
     remote = on_server(st);
-    v = nmz_net_vocab(st->net);
-    if (!v || !nmz_net_is_sequence(st->net)) return cli_fail("show gates needs a text model with LSTM or GRU layers%s", NULL);
+    if (!nmz_net_unit_count(st->net) || !nmz_net_is_sequence(st->net))
+        return cli_fail("show gates needs a text model with LSTM or GRU layers%s", NULL);
     for (i = 1; i < argc; i++) {
         int r = text_src_option(argc, argv, &i, &ts);
         if (r < 0) return 1;
@@ -190,14 +189,15 @@ int show_gates(cli_state *st, int argc, char **argv) {
     t0 = cli_now();
     if (remote && !ts.text && !ts.data) { /* the training data is on the server */
         if (remote_gate_stats(st, NULL, ts.from, ts.chars, &gs, &n, dataset, sizeof dataset)) goto out;
-        printf("(no --text or --data: using %d characters of the training data, dataset %s on %s)\n", n, dataset,
+        printf("(no --text or --data: using %d %s of the training data, dataset %s on %s)\n", n,
+               nmz_net_unit_name(st->net, 1), dataset,
                cli_remote_where(st));
     } else {
         if (text_src_load(&ts, 20000, remote ? NULL : st->net, 2000)) goto out;
         if (remote) {
             if (!(t = text_copy(&ts)) || remote_gate_stats(st, t, 0, 0, &gs, &n, dataset, sizeof dataset)) goto out;
         } else {
-            if (!(ids = encode(v, ts.s, ts.len, &n, "the model"))) goto out;
+            if (!(ids = encode(st->net, ts.s, ts.len, &n, "the model"))) goto out;
             if (n < 1) {
                 cli_fail("the text is empty%s", NULL);
                 goto out;
@@ -209,8 +209,8 @@ int show_gates(cli_state *st, int argc, char **argv) {
         }
     }
     source = ts.data ? ts.data : dataset[0] ? dataset : NULL;
-    printf("Gate activity over %d characters%s%s (evaluation mode, state carried through the text, %.1fs)\n", n,
-           source ? " of " : "", source ? source : "", cli_now() - t0);
+    printf("Gate activity over %d %s%s%s (evaluation mode, state carried through the text, %.1fs)\n", n,
+           nmz_net_unit_name(st->net, 1), source ? " of " : "", source ? source : "", cli_now() - t0);
     printf("A gate value is a fraction: 0 = closed (blocks), 1 = open (passes everything).\n");
     {
         nmz_explain_opts eo = cli_explain_opts();
@@ -301,6 +301,23 @@ static void put_pad(const char *s, int w, int right) {
     else printf("%s%*s", s, n < w ? w - n : 0, "");
 }
 
+/* unit `id` of the model in a cell of w columns: its label (`show vocab`'s, a token's text), cut with an ellipsis
+ * when longer */
+static void put_unit_cell(const nmz_net *net, int id, int w) {
+    char lbl[160];
+    int n = 0, q, cut;
+    nmz_net_unit_label(net, id, print_is_ascii(), lbl, sizeof lbl);
+    for (q = 0; lbl[q]; q++) n += ((unsigned char)lbl[q] & 0xC0) != 0x80;
+    if (n <= w) {
+        put_pad(lbl, w, 0);
+        return;
+    }
+    for (q = 0, cut = 0; lbl[q]; q++) /* the first w - 1 characters, then the ellipsis */
+        if (((unsigned char)lbl[q] & 0xC0) != 0x80 && ++cut == w) break;
+    lbl[q] = '\0';
+    printf("%s%s", lbl, sym("…", "~"));
+}
+
 static const char *base_name(const char *p) {
     const char *b = strrchr(p, '/');
     return b ? b + 1 : p;
@@ -351,7 +368,7 @@ int cmd_compare(cli_state *st, int argc, char **argv) {
     cmp_model ms[6];
     series se[18];
     text_src ts;
-    int nm = 0, ns = 0, i, k, rc = 1, T = 0, *ids0 = NULL, n0 = 0, full = cli_full();
+    int nm = 0, ns = 0, i, k, rc = 1, T = 0, *ids0 = NULL, n0 = 0, full = cli_full(), cw;
     long layer_n = 1;
     double lo = 1e-6;
     int remote = st->remote.active; /* the models are a server's: their names */
@@ -387,30 +404,29 @@ int cmd_compare(cli_state *st, int argc, char **argv) {
     if (text_src_load(&ts, 65, NULL, 0)) goto out;
     for (i = 0; i < nm; i++) {
         int *ids, n, li;
-        const nmz_vocab *v;
         if (remote ? cli_remote_structure(st, ms[i].path, &ms[i].net) != 0
                    : nmz_net_load(&ms[i].net, ms[i].path) != NMZ_OK) {
             if (!remote) cli_lib_fail(ms[i].path);
             goto out;
         }
-        v = nmz_net_vocab(ms[i].net);
-        if (!v || !nmz_net_is_sequence(ms[i].net)) {
+        if (!nmz_net_unit_count(ms[i].net) || !nmz_net_is_sequence(ms[i].net)) {
             fprintf(stderr, "error: %s is not a text model\n", ms[i].path);
             goto out;
         }
-        if (!(ids = encode(v, ts.s, ts.len, &n, ms[i].path))) goto out;
+        if (!(ids = encode(ms[i].net, ts.s, ts.len, &n, ms[i].path))) goto out;
         if (n < 3) {
             free(ids);
-            cli_fail("the text needs at least 3 characters%s", NULL);
+            cli_fail("the text needs at least 3 %s", nmz_net_unit_name(ms[i].net, 1));
             goto out;
         }
         if (i == 0) {
             n0 = n;
-            ids0 = ids; /* kept for printing (model A's vocabulary) */
-        } else if (n != n0) {
+            ids0 = ids; /* kept for printing (model A's units) */
+        } else if (n != n0 || strcmp(nmz_net_unit_name(ms[0].net, 0), nmz_net_unit_name(ms[i].net, 0)) != 0) {
+            fprintf(stderr, "error: %s reads the text as %d %s, %s as %d %s: compare models with the same text "
+                            "settings\n", ms[0].path, n0, nmz_net_unit_name(ms[0].net, 1), ms[i].path, n,
+                    nmz_net_unit_name(ms[i].net, 1));
             free(ids);
-            fprintf(stderr, "error: %s normalises the text to %d characters, %s to %d: compare models with the "
-                            "same text settings\n", ms[0].path, n0, ms[i].path, n);
             goto out;
         }
         T = n - 1;
@@ -454,8 +470,9 @@ int cmd_compare(cli_state *st, int argc, char **argv) {
                      ms[i].sv.c ? sym("Π f", "prod f") : sym("Π z", "prod z"));
         }
     }
-    printf("GRADIENT SURVIVAL   how much of the LAST character's loss gradient reaches each earlier step\n\n");
-    printf("text (%d steps; the models predict the last character from all before it):\n  ", T);
+    printf("GRADIENT SURVIVAL   how much of the LAST %s's loss gradient reaches each earlier step\n\n",
+           nmz_net_unit_name(ms[0].net, 0));
+    printf("text (%d steps; the models predict the last %s from all before it):\n  ", T, nmz_net_unit_name(ms[0].net, 0));
     fwrite(ts.s, 1, ts.len, stdout);
     printf("\n\nmodels (recurrent layer %ld of each):\n", layer_n);
     cli_json_begin_arr("models");
@@ -473,7 +490,7 @@ int cmd_compare(cli_state *st, int argc, char **argv) {
     printf("\n|dL/dh| (and |dL/dc|) k steps back, relative to the last step: 1 = all of it, 0.01 = 1%%.\n");
     for (i = 0; cli_explain() && i < nm; i++) /* the legends: --explain */
         if (!strcmp(ms[i].sv.kind, "gpt")) {
-            printf("gpt x: for a Transformer, |dL/dx_t| at the input of its first block (character + position\n"
+            printf("gpt x: for a Transformer, |dL/dx_t| at the input of its first block (embedding + position\n"
                    "vector): there is no chain of steps, attention reaches every earlier position directly.\n");
             break;
         }
@@ -482,7 +499,8 @@ int cmd_compare(cli_state *st, int argc, char **argv) {
                "cell-state (LSTM) or direct (GRU) path alone would pass back.\n",
                sym("Π", "prod"), sym("Π", "prod"));
     printf("\n");
-    printf("  %4s  %-5s", "back", "char");
+    cw = nmz_net_vocab(ms[0].net) ? 5 : 10; /* a character's column, a token's text */
+    printf("  %4s  %-*s", "back", cw, cw == 5 ? "char" : "token");
     for (k = 0; k < ns; k++) {
         putchar(' ');
         put_pad(se[k].label, 10, 1);
@@ -490,16 +508,9 @@ int cmd_compare(cli_state *st, int argc, char **argv) {
     printf("\n");
     for (k = 0; k < T; k++) {
         int t = T - 1 - k, j;
-        char lbl[24];
         if (!full && k > 12 && k != T - 1 && k % (T > 100 ? 16 : 8) != 0) continue;
         printf("  %4d  ", k);
-        {
-            int w = 0, q;
-            const nmz_vocab *v = nmz_net_vocab(ms[0].net);
-            cli_char_label(v->codepoints[ids0[t]], lbl, sizeof lbl);
-            for (q = 0; lbl[q]; q++) w += ((unsigned char)lbl[q] & 0xC0) != 0x80;
-            printf("%s%*s", lbl, w < 5 ? 5 - w : 0, "");
-        }
+        put_unit_cell(ms[0].net, ids0[t], cw);
         for (j = 0; j < ns; j++) {
             double r = rel(&se[j], t, T);
             char b[24];
@@ -585,7 +596,6 @@ int show_attention(cli_state *st, int argc, char **argv) {
     text_src ts;
     nmz_attn_stats as;
     nmz_tensor w = NMZ_TENSOR_EMPTY;
-    const nmz_vocab *v;
     int i, n = 0, *ids = NULL, *first = NULL, rc = 1, layer, remote, W;
     long layer_n = 1, head_n = 1;
     char dataset[80] = "", *t = NULL;
@@ -595,8 +605,7 @@ int show_attention(cli_state *st, int argc, char **argv) {
     memset(&as, 0, sizeof as);
     if (!cli_need_net(st)) return 1;
     remote = on_server(st);
-    v = nmz_net_vocab(st->net);
-    if (!v || !net_has_attention(st->net))
+    if (!nmz_net_unit_count(st->net) || !net_has_attention(st->net))
         return cli_fail("show attention needs a Transformer text model (e.g. new --preset char-gpt)%s", NULL);
     for (i = 2; i < argc; i++) {
         int r = text_src_option(argc, argv, &i, &ts);
@@ -618,7 +627,8 @@ int show_attention(cli_state *st, int argc, char **argv) {
         if (remote_attention_stats(st, NULL, ts.from, ts.chars, (int)layer_n, (int)head_n, &as, &first, &n, dataset,
                                    sizeof dataset))
             goto out;
-        printf("(no --text or --data: using %d characters of the training data, dataset %s on %s)\n", n, dataset,
+        printf("(no --text or --data: using %d %s of the training data, dataset %s on %s)\n", n,
+               nmz_net_unit_name(st->net, 1), dataset,
                cli_remote_where(st));
     } else {
         if (text_src_load(&ts, 4000, remote ? NULL : st->net, 2000)) goto out;
@@ -627,9 +637,9 @@ int show_attention(cli_state *st, int argc, char **argv) {
                 remote_attention_stats(st, t, 0, 0, (int)layer_n, (int)head_n, &as, &first, &n, dataset, sizeof dataset))
                 goto out;
         } else {
-            if (!(ids = encode(v, ts.s, ts.len, &n, "the model"))) goto out;
+            if (!(ids = encode(st->net, ts.s, ts.len, &n, "the model"))) goto out;
             if (n < 3) {
-                cli_fail("the text needs at least 3 characters%s", NULL);
+                cli_fail("the text needs at least 3 %s", nmz_net_unit_name(st->net, 1));
                 goto out;
             }
             if (nmz_net_attention_stats(st->net, ids, n, layer, (int)head_n - 1, &as) != NMZ_OK) {
@@ -646,10 +656,10 @@ int show_attention(cli_state *st, int argc, char **argv) {
     }
     W = as.window;
     source = ts.data ? ts.data : dataset[0] ? dataset : NULL;
-    printf("Attention over %d characters%s%s (%d window%s of up to %d positions, evaluation mode, %.1fs)\n", n,
-           source ? " of " : "", source ? source : "", (n + W - 1) / W, (n + W - 1) / W == 1 ? "" : "s", W,
+    printf("Attention over %d %s%s%s (%d window%s of up to %d positions, evaluation mode, %.1fs)\n", n,
+           nmz_net_unit_name(st->net, 1), source ? " of " : "", source ? source : "", (n + W - 1) / W, (n + W - 1) / W == 1 ? "" : "s", W,
            cli_now() - t0);
-    cli_json_int("characters", n);
+    cli_json_int(nmz_net_unit_name(st->net, 1), n); /* "characters" or "tokens" */
     cli_json_int("window", W);
     cli_json_int("layer", layer_n);
     cli_json_int("head", head_n);
