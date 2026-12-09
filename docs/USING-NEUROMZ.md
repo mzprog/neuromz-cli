@@ -739,10 +739,12 @@ delete their own jobs, its owners every job, readers none. `help jobs`,
 
 **Uploads survive a dropped link.** Against a server with `upload-resume`
 the program sends a file so that the server keeps what arrived: when the
-link goes (noticed within ten seconds: nothing could be sent), it tries
-again three times, from the server's byte, and later the same command
-resumes there too (the server keeps the bytes for 24 hours). The whole
-file is checked against its SHA-256 at the end.
+link goes (noticed within ten seconds: nothing went out and nothing came
+in), it tries again three times, from the server's byte, and later the
+same command resumes there too (the server keeps the bytes for 24 hours).
+The whole file is checked against its SHA-256 at the end. A 2.1 server
+whose disk holds back a write says meanwhile that it lives, and the
+program waits for it however long the disk takes.
 
 **Uploads are compressed.** Against a server with `upload-zstd` a dataset
 file goes as zstd (a 128 MiB window, as `zstd --long=27`, level 9): a

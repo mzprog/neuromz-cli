@@ -291,6 +291,13 @@ and `--explain`.
 
 ### Fixed
 
+- **Large uploads no longer stall on a busy server:** sending a model or a
+  dataset waits while the server shows it lives, and gives up only when
+  nothing goes out and nothing comes in for 10 s. A server writing an
+  upload to a disk that holds back writes reads nothing for seconds; the
+  program gave up after 10 s ("sending to … stalled") and the upload had
+  to be started again. A 2.1 server sends PING while it is held; with a
+  2.0 server an upload can still stall on such a disk.
 - **Every command works on a server** (checked command by command, locally
   and on a server): `show gates` and `show attention` fetch the whole model
   and give the same output as locally (they were refused); `options`, which
