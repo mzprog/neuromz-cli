@@ -786,7 +786,10 @@ if [ -n "${NEUROMZ_GPT2:-}" ] && [ -f "$NEUROMZ_GPT2" ]; then
 else
     echo "skip GPT-2 greedy checks (set NEUROMZ_GPT2 to gpt2.nmz, made by \`import DIR\`)"
 fi
-check 1 "reads BPE tokens" "$B" -m "$T/b.nmz" trace --text "Hi"
+# the views of a model that reads BPE tokens: its text in tokens
+check 0 "^TRACE of one sequence (1 position) through a Transformer" "$B" -m "$T/b.nmz" trace --text "Hi"
+check 1 "has 1 token; it needs at least 2 tokens" "$B" -m "$T/b.nmz" trace --text "H"
+check 0 "^Attention over [0-9]* tokens" "$B" -m "$T/b.nmz" show attention --text "Hi there"
 # chat: the turn format is the model's (set chat-user / chat-agent); none: refused, saying how to set it
 check 1 "has no chat format" "$B" -m "$T/b.nmz" chat --say "Hi"
 check 1 'set chat-user "User said:\\n" chat-agent "Agent said:\\n"' "$B" -m "$T/b.nmz" chat --say "Hi"

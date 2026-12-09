@@ -432,8 +432,8 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
         }
         if (m < 2 || m > 10000) {
             free(u);
-            fprintf(stderr, "error: --text has %d %s; it needs %s (the net predicts each next one)\n", m,
-                    nmz_net_unit_name(st->net, 1), m < 2 ? "at least 2" : "at most 10000");
+            fprintf(stderr, "error: --text has %d %s; it needs %s %s (the net predicts each next one)\n", m,
+                    nmz_net_unit_name(st->net, m != 1), m < 2 ? "at least 2" : "at most 10000", nmz_net_unit_name(st->net, 1));
             return 1;
         }
         a->T = m - 1;
@@ -555,11 +555,11 @@ static nmz_explain_opts view_opts(const print_opts *po) {
 
 static void seq_header(cli_state *st, int apply, int T) {
     if (net_has_attention(st->net))
-        printf("%s of one sequence (%d positions) through a Transformer: attention step by step\n", apply ? "STEP" : "TRACE",
-               T);
+        printf("%s of one sequence (%d position%s) through a Transformer: attention step by step\n",
+               apply ? "STEP" : "TRACE", T, T == 1 ? "" : "s");
     else
-        printf("%s of one sequence (%d steps): every value of the forward and backward pass, unrolled through time\n",
-               apply ? "STEP" : "TRACE", T);
+        printf("%s of one sequence (%d step%s): every value of the forward and backward pass, unrolled through time\n",
+               apply ? "STEP" : "TRACE", T, T == 1 ? "" : "s");
 }
 
 static void sample_header(int apply, const sample_args *a) {
