@@ -286,6 +286,10 @@ The keys you are most likely to change (defaults from `--print-config`):
 | `[limits] max_epochs` | 10000 | the epochs of one job |
 | `[logging] level`, `file`, `audit_file` | `info`, stderr, state path | the log; logins and admin actions |
 
+A server that stores large models works best with its data folder (the
+state directory: `models_dir`, `datasets_dir`, the jobs) on a disk of its
+own, where their reads and writes do not wait behind the system's.
+
 The GPU keys and the caches have their own sections below. Every key is
 read at start: a change needs a restart.
 
