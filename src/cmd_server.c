@@ -1046,6 +1046,39 @@ static int c_store(cli_state *st, int argc, char **argv, int models) {
         cli_json_end_arr();
         return 0;
     }
+    if (models && !strcmp(sub, "rename")) { /* a model with its saved versions; a client model becomes the server's */
+        const nmzp_val *rn;
+        size_t k, nv = 0, len = strlen(argv[argc > 2 ? 2 : 0]);
+        if (argc != 4) return cli_fail("usage: models rename OLD NEW%s", "");
+        if (!has_cap(st, "model-rename", "models rename")) return 1;
+        begin(&r, "models.rename");
+        nmzp_mw_kstr(&r.w, "name", argv[2]);
+        nmzp_mw_kstr(&r.w, "new_name", argv[3]);
+        nmzp_mw_kstr(&r.w, "save", "server"); /* a named model is the server's (save downloads it) */
+        if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+        rn = nmzp_get(rp.v, "renamed");
+        for (k = 0; rn && k < rn->n; k++) nv += strchr(str_or(rn->items[k], "to", ""), '@') != NULL;
+        printf("Renamed model %s to %s on %s", argv[2], argv[3], cli_remote_where(st));
+        if (nv) {
+            size_t shown = 0;
+            printf(", with its %zu saved version%s (", nv, nv == 1 ? "" : "s");
+            for (k = 0; rn && k < rn->n; k++)
+                if (strchr(str_or(rn->items[k], "to", ""), '@')) printf("%s%s", shown++ ? ", " : "", str_or(rn->items[k], "to", "?"));
+            printf(")");
+        }
+        printf("; stored on the server\n");
+        /* the session's model goes with it: OLD as NEW, OLD@LABEL as NEW@LABEL */
+        if (!strncmp(st->remote.model, argv[2], len) && (!st->remote.model[len] || st->remote.model[len] == '@')) {
+            char now[sizeof st->remote.model];
+            snprintf(now, sizeof now, "%s%s", argv[3], st->remote.model + len);
+            snprintf(st->remote.model, sizeof st->remote.model, "%s", now);
+            st->remote.fetched = 0;
+        }
+        cli_json_str("model", argv[3]);
+        remote_json_val("renamed", rn);
+        reply_free(&rp);
+        return 0;
+    }
     if (!strcmp(sub, "delete") && argc > 2) {
         /* NAME deletes the model and its saved versions, NAME@LABEL one version, --latest only the current
          * model, which continues from its newest version */
@@ -1181,7 +1214,7 @@ static int c_store(cli_state *st, int argc, char **argv, int models) {
         cli_free_files(files, nf);
         return rc;
     }
-    return cli_fail(models ? "usage: models list | models delete [--latest] NAME...%s"
+    return cli_fail(models ? "usage: models list | models rename OLD NEW | models delete [--latest] NAME...%s"
                            : "usage: datasets list | datasets upload FILE... | datasets derive NEW --from OLD --columns-file FILE | "
                              "datasets delete NAME...%s", "");
 }

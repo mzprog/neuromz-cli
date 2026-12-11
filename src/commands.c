@@ -1245,7 +1245,7 @@ static const cmd k_cmds[] = {
      "  Presets (files of these arguments: `help preset`): mnist-mlp mnist-cnn cifar10-cnn names-lstm char-gpt\n"
      "           arabic-gpt; new --preset NAME [more options]\n"
      "  options: --loss mse|ce|huber[:delta=D]|gauss|bce|heads (e.g. mse:0-1,bce:2) --normalize none|minmax|zscore\n"
-     "           --seed N; remotely --name NAME --overwrite (the model's name on the server)\n"
+     "           --seed N; --name NAME [--overwrite]: locally written to NAME.nmz, on a server a model of its store\n"
      "           --optimizer sgd|adam|adamw --lr X --momentum X --beta1 X --beta2 X --eps X\n"
      "           --weight-decay X --decay-all --warmup N (batches)\n"
      "           --schedule constant|step|cosine|warmup-cosine --step-size N --gamma X --min-lr X\n"
@@ -1500,14 +1500,17 @@ static const struct {
      "  (also test, predict --data, show importance) puts a job into it; `list` and `show progress-status` show each batch's jobs and mini-batches; `show B`\n"
      "  lists its jobs; `cancel B` stops its queued and running jobs; `delete B` forgets a finished batch and\n"
      "  its jobs. (--batch N is something else: the mini-batch size of training.)"},
-    {"models", "models list | models delete [--latest] NAME...",
+    {"models", "models list | models rename OLD NEW | models delete [--latest] NAME...",
      "The models on the server (remote mode), in the current project: `list` shows each one's version,\n"
      "  size, owner and storage (server, or client: kept until downloaded, then by retention). `delete NAME`\n"
      "  removes the model and its saved versions (NAME@stage1, NAME@checkpoint ...); `delete NAME@LABEL` one\n"
      "  version; `delete --latest NAME` only the current model, which then continues from its newest version\n"
      "  (that version's weights, trainable again; the version stays; with no version left the model goes).\n"
-     "  Each is refused while a job uses what it would delete. Use one with -m NAME or `load NAME`; `save FILE`\n"
-     "  downloads it (the only command that does: `show` describes it without the weights)."},
+     "  Each is refused while a job uses what it would delete. `rename OLD NEW` gives a model and its saved\n"
+     "  versions the new name (OLD@stage1 becomes NEW@stage1) and keeps them in the server's store (a client\n"
+     "  model becomes a named server model); refused while a job uses them or when NEW is taken. Use one with\n"
+     "  -m NAME or `load NAME`; `save FILE` downloads it (the only command that does: `show` describes it\n"
+     "  without the weights)."},
     {"project", "project create NAME [--owner USER] | project list | project show [NAME] | project delete NAME [--force] | project use NAME|-",
      "Projects group a server's models and datasets (users mode). `create` makes one (you, or --owner USER, own\n"
      "  it); `list` and `show` give its members and their roles; `delete` removes an empty one (--force: with\n"
@@ -1583,7 +1586,7 @@ static const struct {
     {"Server", "status", "a model's training stages: done, running (time left), waiting"},
     {"Server", "jobs", "the server's jobs: list, show, wait, output, cancel, retry, delete"},
     {"Server", "datasets", "datasets on the server: list, upload, delete"},
-    {"Server", "models", "models on the server: list, delete"},
+    {"Server", "models", "models on the server: list, rename, delete"},
     {"Server", "batch", "groups of jobs: create, list, show, cancel, delete"},
     {"Server", "project", "projects: create, list, show, delete, use"},
     {"Server", "grant", "give a user a role in a project (revoke takes it back)"},

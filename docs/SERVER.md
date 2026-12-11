@@ -195,8 +195,10 @@ $ neuromz -m iris save iris.nmz
 Saved model iris to iris.nmz (965 B)
 ```
 
-`new … --name NAME` builds a model in the server's store; `-m NAME` uses
-it. Data files named on the command line are uploaded when a command
+`new … --name NAME` builds a model in the server's store (named from the
+start, whatever the profile's `save` says); `-m NAME` uses it, and
+`models rename OLD NEW` renames it with its saved versions (a client
+model, made without a name, becomes a named model of the store). Data files named on the command line are uploaded when a command
 needs them, once: the server names a dataset after the file and its
 SHA-256, and the program remembers each file's hash (in `client.hashes`
 beside `client.conf`), so a known file is not even read again. Training

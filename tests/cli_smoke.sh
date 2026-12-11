@@ -430,6 +430,13 @@ check_not 0 "^> new" sh -c "\"$B\" < '$T/piped'"   # a piped shell does not echo
 check 0 "^> new" sh -c "\"$B\" --echo < '$T/piped'"
 printf '\357\273\277new 2 3 1\nshow\n' >"$T/piped-bom"   # a UTF-8 BOM first (Windows PowerShell 5.1 writes one)
 check 0 "^> new 2 3 1" sh -c "\"$B\" --echo < '$T/piped-bom'"
+# new --name NAME: the model's file, NAME.nmz, written at once; a taken name is refused unless --overwrite
+check 0 "^Saved to named-local.nmz" sh -c "cd '$T' && '$B' new 2 4 1 --name named-local"
+check 0 "^Network .*named-local.nmz" "$B" -m "$T/named-local.nmz" show
+check 1 "a model of that name exists here (named-local.nmz): --overwrite replaces it" sh -c "cd '$T' && '$B' new 2 4 1 --name named-local"
+check 0 "^Saved to named-local.nmz" sh -c "cd '$T' && '$B' new 2 4 1 --name named-local --overwrite"
+check 0 "^Saved to named-local.nmz" sh -c "cd '$T' && printf 'new 2 4 1 --name named-local --overwrite\nset lr 0.1\nsave\n' | '$B'"
+check 1 "not a valid model name" "$B" new 2 4 1 --name "a/b"
 check 0 "Saved" "$B" new 2 4 1 --normalize zscore -o "$T/nz.nmz"
 check 0 "fitted on $T/m2.csv: 60 rows" "$B" -m "$T/nz.nmz" train "$T/m1.csv" --normalize-from "$T/m2.csv" --epochs 1
 check 0 "Saved" "$B" new 2 4 1 --normalize zscore -o "$T/nz2.nmz"
@@ -970,8 +977,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     esac
     NMZ_TEST_PORTS="$NMZ_TEST_PORTS $PORT"
     echo "     (a neuromz-server on port $PORT: the remote checks run)"
-    printf 'default = local\n[srv]\nhost = 127.0.0.1:%s\ntoken = %s\nsave = server\n[local]\nmode = local\n' \
-        "$PORT" "$TOK" >"$T/client.conf"
+    printf 'default = local\n[srv]\nhost = 127.0.0.1:%s\ntoken = %s\nsave = server\n[srvc]\nhost = 127.0.0.1:%s\ntoken = %s\nsave = client\n[local]\nmode = local\n' \
+        "$PORT" "$TOK" "$PORT" "$TOK" >"$T/client.conf"
     printf 'default = srv\n[srv]\nhost = 127.0.0.1\nport = %s\ntoken = %s\n' "$PORT" "$TOK" >"$T/client2.conf"
     NEUROMZ_CLIENT_CONFIG="$T/client.conf"
     export NEUROMZ_CLIENT_CONFIG
@@ -1087,6 +1094,23 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 '"restored": \[{"model": "sm-xor", "from": "sm-xor@stage2"' "$B" --json --profile srv models delete --latest sm-xor
     check 0 "sm-xor@stage2" "$B" --profile srv models list
     check 1 "not a saved version" "$B" --profile srv models delete --latest sm-xor@stage1
+    # names: new --name makes a server model whatever the profile's save; models rename takes the versions along
+    check 0 "^17 parameters" "$B" --profile srvc new 2 4 1 --name sm-named
+    check 0 "^  sm-named  *server " "$B" --profile srv models list
+    CM=$("$B" --json --profile srvc new 2 4 1 2>/dev/null | sed -n 's/.*"name": "\([^"]*\)".*/\1/p')
+    check 0 "^  $CM  *client " "$B" --profile srv models list
+    check 0 "^Trained" "$B" --profile srvc -m "$CM" train examples/xor.csv --epochs 1 --as stage1
+    check 0 "^Renamed model $CM to sm-renamed on .*, with its 1 saved version (sm-renamed@stage1); stored on the server" \
+        "$B" --profile srv models rename "$CM" sm-renamed
+    check 0 "^  sm-renamed@stage1  *server " "$B" --profile srv models list
+    check 0 "^  sm-renamed  *server " "$B" --profile srv models list
+    check_not 0 "$CM" "$B" --profile srv models list
+    check 1 "conflict: a model named 'sm-named' exists" "$B" --profile srv models rename sm-renamed sm-named
+    check 1 "not a saved version\|the versions go with their model" "$B" --profile srv models rename sm-renamed@stage1 x
+    check 0 '"renamed": \[' "$B" --json --profile srv models rename sm-renamed sm-renamed2
+    # the session's model follows its rename (a version: its new name, so training it is refused by that name)
+    check 1 "sm-renamed3@stage1 is a saved version" sh -c "printf 'load sm-renamed2@stage1\nmodels rename sm-renamed2 sm-renamed3\ntrain examples/xor.csv --epochs 1\n' | '$B' --profile srv 2>&1"
+    check 0 "Deleted model sm-renamed3" "$B" --profile srv models delete sm-renamed3 sm-named
     # the queue: a long job, one behind it on the same model; pause, move, resume, cancel
     awk 'BEGIN { for (i = 0; i < 16000; i++) printf "%d,%d,%d\n", int(i / 2) % 2, i % 2, (int(i / 2) + i) % 2 }' > "$T/qbig.csv"
     "$B" --profile srv -m sm-xor train "$T/qbig.csv" --inputs 0-1 --targets 2 --epochs 10000 --target-loss 0 --detach >/dev/null 2>&1

@@ -555,7 +555,13 @@ In local mode they say they need a server.
   `NAME@LABEL`; `NAME@LABEL` one version; `--latest NAME` only the current model, which reverts to
   its newest version's weights (writable; with none left the model goes). Refused while a job uses
   the target. The line counts versions (`--verbose` names them); JSON `deleted`, `restored`. An
-  older server deletes the name only; `--latest` needs `model-delete`.
+  older server deletes the name only; `--latest` needs `model-delete`. `models rename OLD NEW`
+  (`model-rename`) sends `save: "server"`: a name is for a model of the store; the session's model
+  follows (`OLD@LABEL` becomes `NEW@LABEL`); JSON `model`, `renamed`.
+- **`new --name NAME`:** on a server it sends `save: "server"` (a named model is the store's, whatever
+  the profile's `save`; without a name the profile decides); locally it writes `NAME.nmz` at once
+  (a name is the model's, so it exists from the start, as on a server) and the session's file is that
+  one; a taken name (a model, or the file) is refused unless `--overwrite`.
 - **Training settings are words, like the generation settings:** `set NAME VALUE` (lr, batch,
   shuffle on|off, loss SPEC, ...) changes what the model stores and `train --NAME VALUE` one run, so
   the two cannot be confused; the names, values and checks are the library's

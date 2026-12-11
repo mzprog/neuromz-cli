@@ -12,6 +12,16 @@ and `--explain`.
 
 ### Changed
 
+- **Names for models:** `new ... --name NAME` makes a named model
+  locally and on a server. On a server it is a model of the server's store
+  from the start (before, a profile or server whose `save` was `client`
+  made it a client model); locally the model is written at once to
+  `NAME.nmz`, and `save` writes it there again. A name that is taken is
+  refused unless `--overwrite`. `models rename OLD NEW` (on a server with
+  `model-rename`) gives a model and all its saved versions the new name
+  (`OLD@stage1` becomes `NEW@stage1`) and keeps them in the server's store:
+  a client model becomes a named server model, with no download. `save`
+  is still the only command that downloads a model.
 - **`--detach` waits until the job has started, and reports a failure at
   once:** the command returns once the server has read the model and the
   data and started the job (not when its work is done), or at once with the

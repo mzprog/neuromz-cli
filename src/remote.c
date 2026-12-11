@@ -76,7 +76,7 @@ static int r_new(cli_state *st, int argc, char **argv) {
     req r;
     reply rp;
     char name[80] = "", ds[96];
-    int i, rc = 1, overwrite = 0;
+    int i, rc = 1, overwrite = 0, named = 0;
     begin(&r, "models.create");
     nmzp_mw_key(&r.w, "args");
     nmzp_mw_arr(&r.w);
@@ -84,6 +84,7 @@ static int r_new(cli_state *st, int argc, char **argv) {
         const char *a = argv[i];
         if (!strcmp(a, "--name") && i + 1 < argc) {
             snprintf(name, sizeof name, "%s", argv[++i]);
+            named = 1;
         } else if (!strcmp(a, "--overwrite")) { /* a rerun replaces the model of that name */
             overwrite = 1;
         } else if (!strcmp(a, "--vocab") && i + 1 < argc && strcmp(argv[i + 1], "ascii")) { /* the file goes to the server */
@@ -108,7 +109,8 @@ static int r_new(cli_state *st, int argc, char **argv) {
     }
     nmzp_mw_kstr(&r.w, "name", name);
     if (overwrite) nmzp_mw_kbool(&r.w, "overwrite", 1);
-    if (st->remote.save[0]) nmzp_mw_kstr(&r.w, "save", st->remote.save);
+    if (named) nmzp_mw_kstr(&r.w, "save", "server"); /* a model with a name is the server's from the start */
+    else if (st->remote.save[0]) nmzp_mw_kstr(&r.w, "save", st->remote.save);
     if (remote_call(st, &r, &rp) == 0) {
         const nmzp_val *ex = nmzp_get(rp.v, "explanation"), *m = nmzp_get(rp.v, "model");
         size_t k;

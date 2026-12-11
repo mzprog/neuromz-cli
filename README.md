@@ -255,7 +255,7 @@ What works remotely:
 
 | command | remotely |
 |---|---|
-| `new ... --name NAME` | builds the model on the server (with the explanation); `--name` names it there |
+| `new ... --name NAME` | builds the model on the server (with the explanation); `--name` names it there, a model of the server's store from the start; `models rename OLD NEW` renames one with its saved versions |
 | `-m NAME` / `load NAME` | uses a model on the server; `load FILE` uploads a file |
 | `save FILE` | downloads the current model: the only command that does (work runs where the model is) |
 | `train`, `test`, `predict`, `generate` | run on the server, with every option; `train` shows the epochs live (events pushed by the server on the same connection) |

@@ -537,21 +537,48 @@ int cmd_preset(cli_state *st, int argc, char **argv) {
     return cli_fail(PRESET_USAGE " (got '%s')", sub);
 }
 
+/* --name NAME: the model's file, NAME.nmz (NAME as a server's model names are: letters, digits, . _ -) */
+static int named_file(const char *name, int overwrite, char *path, size_t n) {
+    size_t len = strlen(name);
+    int has_ext = len > 4 && !strcmp(name + len - 4, ".nmz");
+    char base[80];
+    snprintf(base, sizeof base, "%.*s", (int)(has_ext ? len - 4 : len), name);
+    if (len >= sizeof base || !nmzp_name_valid(base))
+        return cli_fail("'%s' is not a valid model name (letters, digits, . _ -; at most 64)", name);
+    snprintf(path, n, "%s.nmz", base);
+    if (!overwrite && cli_file_exists(path))
+        return cli_fail("a model of that name exists here (%s): --overwrite replaces it", path);
+    return 0;
+}
+
 int cmd_new(cli_state *st, int argc, char **argv) {
-    char **av;
+    char **av, path[96] = "";
     cli_args pa;
     new_ctx c;
     nmz_model_env env;
     nmz_net *net = NULL;
     nmz_status s;
-    int i, n = 0;
+    int i, n = 0, overwrite = 0;
+    const char *name = NULL;
     if (cli_preset_args(argc, argv, &pa)) return 1; /* --preset NAME: the preset's arguments, then these */
     if (!(av = calloc((size_t)pa.argc + 1, sizeof *av))) {
         cli_args_free(&pa);
         return cli_fail("out of memory%s", NULL);
     }
-    for (i = 1; i < pa.argc; i++) { /* --device is the program's: the session's device from now on */
+    for (i = 1; i < pa.argc; i++) { /* --device, --name and --overwrite are the program's */
         const char *a = pa.argv[i];
+        if (!strcmp(a, "--name") || !strncmp(a, "--name=", 7)) { /* the model's name: its file, NAME.nmz */
+            if (!(name = a[6] == '=' ? a + 7 : cli_opt_value(pa.argc, pa.argv, &i))) {
+                free(av);
+                cli_args_free(&pa);
+                return 1;
+            }
+            continue;
+        }
+        if (!strcmp(a, "--overwrite")) {
+            overwrite = 1;
+            continue;
+        }
         if (!strcmp(a, "--device") || !strncmp(a, "--device=", 9)) {
             const char *v = a[8] == '=' ? a + 9 : cli_opt_value(pa.argc, pa.argv, &i);
             if (!v || cli_device_set(st, v, 1)) {
@@ -562,6 +589,11 @@ int cmd_new(cli_state *st, int argc, char **argv) {
             continue;
         }
         av[n++] = pa.argv[i];
+    }
+    if (name && named_file(name, overwrite, path, sizeof path)) {
+        free(av);
+        cli_args_free(&pa);
+        return 1;
     }
     c.st = st;
     c.reported = 0;
@@ -577,7 +609,13 @@ int cmd_new(cli_state *st, int argc, char **argv) {
         if (!c.reported && nmz_last_error()[0]) fprintf(stderr, "error: %s\n", nmz_last_error());
         return 1;
     }
-    cli_replace_net(st, net, NULL);
+    if (path[0] && nmz_net_save(net, path) != NMZ_OK) { /* a named model exists from the start, as on a server */
+        char why[600];
+        snprintf(why, sizeof why, "%s: %s", path, nmz_last_error());
+        nmz_net_free(net);
+        return cli_fail("cannot write %s", why);
+    }
+    cli_replace_net(st, net, path[0] ? path : NULL);
     { /* the summary */
         int k, n_l = nmz_net_layer_count(net);
         char **descs = calloc((size_t)n_l + 1, sizeof *descs), buf[256], train[512];
@@ -599,6 +637,11 @@ int cmd_new(cli_state *st, int argc, char **argv) {
         free(descs);
         free(types);
     }
-    if (st->oneshot && !st->output) printf("(not saved: add -o FILE to keep it)\n");
+    if (path[0]) {
+        printf("Saved to %s (`save` writes it again)\n", path);
+        cli_json_file(path);
+    } else if (st->oneshot && !st->output) {
+        printf("(not saved: add -o FILE or --name NAME to keep it)\n");
+    }
     return 0;
 }

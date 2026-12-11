@@ -209,7 +209,8 @@ show ID`: `job`. `quota show`, `retention show`, `settings show`:
 `level`, `target`, `settings`, `usage`?. `models delete` and `datasets
 delete`: `deleted` (every name deleted: a model's saved versions too);
 `models delete --latest`: `restored` (`model`, `from`) for each model that
-went back to a version. `datasets upload`: `datasets` (`file`, `name`,
+went back to a version. `models rename`: `model` (the new name), `renamed`
+(`from`, `to` for the model and each version). `datasets upload`: `datasets` (`file`, `name`,
 `upload_bytes`?, `upload_wire_bytes`?, `ok`). A job run with `--detach`:
 `job`, `state`, `detached`, and `error` when it failed while it prepared. `jobs wait`: `jobs`, `succeeded`, and the
 fields of what each job made. `release`: `freed_mb`, `held_mb`,

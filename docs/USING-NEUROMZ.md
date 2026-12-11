@@ -89,8 +89,10 @@ neuromz --profile gpu show device
 
 How remote work is organised:
 
-* Models on the server have names: `new ... --name NAME` builds one there,
-  `-m NAME` uses it, `load FILE` uploads a local `.nmz`.
+* Models on the server have names: `new ... --name NAME` builds one there
+  (a model of the server's store from the start), `-m NAME` uses it, `load
+  FILE` uploads a local `.nmz`, `models rename OLD NEW` renames one with its
+  saved versions, and `save FILE` downloads it.
 * Data files named on the command line are uploaded when a command needs
   them, once: the server names a dataset after the file name and its
   SHA-256, so a file it already has is not sent again.
@@ -161,7 +163,7 @@ neuromz --profile work token create ci --scope read   # an API token for scripts
 | `jobs show ID` / `jobs cancel ID` / `jobs retry ID` | one job; retry runs a failed, cancelled or interrupted job again (`jobs wait\|output\|delete`, `batch ...`: section 7) |
 | `datasets list` / `datasets upload FILE...` / `datasets delete NAME...` | the project's datasets (`upload [--format csv\|nmzd\|text]`: section 7) |
 | `datasets derive NEW --from OLD --columns-file FILE` | a new dataset on the server: OLD (CSV) with FILE's columns replacing those of the same names or added; OLD unchanged |
-| `models list` / `models delete [--latest] NAME...` | the project's models; `delete NAME` removes it with its saved versions, `NAME@LABEL` one version, `--latest NAME` goes back to the newest version; `new ... --overwrite` replaces one |
+| `models list` / `models rename OLD NEW` / `models delete [--latest] NAME...` | the project's models; `rename` gives a model and its saved versions a new name (`OLD@stage1` becomes `NEW@stage1`) and keeps them in the server's store; `delete NAME` removes it with its saved versions, `NAME@LABEL` one version, `--latest NAME` goes back to the newest version; `new ... --overwrite` replaces one |
 | `project create\|list\|show\|delete\|use` | projects (`create NAME --owner USER`; `delete --force` with their contents; `use -` forgets the choice) |
 | `grant USER ROLE` / `revoke USER` | members of the current (or `--project`) project |
 | `user create\|list\|show\|delete\|passwd` | accounts (an admin's: `create NAME [--admin] [--password-stdin \| --no-password]`; `passwd [NAME] [--password-stdin]` changes your own) |
@@ -406,8 +408,10 @@ neuromz new --preset mnist-cnn -o m.nmz           # a preset
 ```
 
 `new` prints a table of every choice and its reason (`[default]`,
-`[yours]`, `[auto]`). `-o FILE` saves; in remote mode
-`--name NAME` names the model on the server.
+`[yours]`, `[auto]`). `-o FILE` saves; `--name NAME` names the model:
+locally it is written at once to `NAME.nmz` (and `save` writes it there
+again), on a server it is a model of the server's store. A name that is
+taken is refused unless `--overwrite`.
 
 **Layer grammar** (each layer one argument):
 
@@ -675,7 +679,7 @@ output a group matters for. Remotely it is a job too.
 
 | command | with a server profile |
 |---|---|
-| `new ... --name NAME` | built on the server |
+| `new ... --name NAME` | built on the server, a model of its store under that name (whatever the profile's `save`) |
 | `-m NAME`, `load NAME` / `load FILE` | a stored model / upload a file |
 | `train`, `test`, `predict`, `generate`, `trace` | run on the server (data uploaded once; the program remembers each file's hash, so a known file is not even read again); `train` shows the epochs live |
 | `predict --data`, `test --out`, `show importance` | jobs on the server; the rows (or the ranking) come back |
