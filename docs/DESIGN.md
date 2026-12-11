@@ -278,7 +278,15 @@ The first six rules are the same in every NeuroMZ repository.
   Tab lists them); Left/Right/Home/End, Ctrl-A/E/B/F, Backspace over UTF-8, Delete, Ctrl-U/K,
   Up/Down over the session's last 200 lines, Ctrl-D on an empty line ends. POSIX uses raw mode
   (termios) per line, keeping ISIG for Ctrl-C; Windows reads key events (`ReadConsoleInputW`),
-  converting UTF-16 to UTF-8. Non-terminals read plain lines, so scripts are unaffected.
+  converting UTF-16 to UTF-8. Non-terminals and `TERM=dumb` read plain lines, so scripts are
+  unaffected. A line takes as many rows as it needs: each redraw goes back to its first row, clears
+  down and writes it again, placing each character as the terminal wraps (a wide character that does
+  not fit starts the next row) with its display width from a small table (East Asian wide and
+  full-width: two columns; combining marks: none; the prompt's ANSI colours: none). POSIX moves the
+  cursor with ANSI sequences; Windows with `SetConsoleCursorPosition`, as cursor moves do not depend on
+  VT processing. A resize (SIGWINCH, waited for with `pselect` so none is missed; the console's
+  `WINDOW_BUFFER_SIZE_EVENT`) reads the width again; the terminal has reflowed the drawn line, so the
+  cursor's row is worked out at the new width.
 
 ## Data
 

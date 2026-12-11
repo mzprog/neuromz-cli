@@ -170,7 +170,8 @@ check 1 "^error: load: no file $(abs_pat "$(pwd)/nope-model.nmz")$" "$B" -m nope
 # the shell's prompt in colour on a terminal, not with NO_COLOR (script(1) gives the program a terminal)
 if command -v script >/dev/null 2>&1 && script -qec true /dev/null >/dev/null 2>&1; then
     check 0 "$(printf '\033')\[1;36mneuromz" sh -c "printf 'quit\n' | script -qec '$B' /dev/null"
-    check_not 0 "$(printf '\033')" sh -c "printf 'quit\n' | NO_COLOR=1 script -qec '$B' /dev/null"
+    # NO_COLOR: no colour code (the line editor's cursor moves are not colours)
+    check_not 0 "$(printf '\033')\[[0-9;]*m" sh -c "printf 'quit\n' | NO_COLOR=1 script -qec '$B' /dev/null"
     check_not 0 "$(printf '\033')" sh -c "printf 'quit\n' | '$B'"   # no terminal: no colour
 else
     echo "     (no script(1) with -e: the prompt's colours are not checked)"
