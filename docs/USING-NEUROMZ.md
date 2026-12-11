@@ -679,7 +679,7 @@ output a group matters for. Remotely it is a job too.
 | `-m NAME`, `load NAME` / `load FILE` | a stored model / upload a file |
 | `train`, `test`, `predict`, `generate`, `trace` | run on the server (data uploaded once; the program remembers each file's hash, so a known file is not even read again); `train` shows the epochs live |
 | `predict --data`, `test --out`, `show importance` | jobs on the server; the rows (or the ranking) come back |
-| `--detach` (train, test, predict --data, show importance) | the job is submitted, its id printed, and the command returns (`jobs wait`) |
+| `--detach` (train, test, predict --data, show importance) | the job is submitted, its id printed, and the command returns once the server has started it; a job that fails while it prepares is reported at once with its reason (`jobs wait`) |
 | `--queue-batch B` | the job joins batch B (`batch create LABEL`) |
 | `jobs wait\|output\|delete`, `batch create\|list\|show\|cancel\|delete` | follow jobs to their end, fetch a predict job's rows, forget finished jobs and batches (below) |
 | `train` with several files, columns, windows | one job; windows are cut on the server from the series you upload |

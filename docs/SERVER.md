@@ -495,7 +495,7 @@ same model run in the order they were submitted.
 
 ```
 $ neuromz -m names train names_en.txt --epochs 2 --detach
-Job j3 (train) is preparing on server 127.0.0.1:6769; detached: `jobs wait j3` follows it to the end
+Job j3 (train) is running on server 127.0.0.1:6769; detached: `jobs wait j3` follows it to the end
 
 $ neuromz -m iris train iris_train.csv --epochs 50 --detach
 …
@@ -520,10 +520,26 @@ Job j4 (train of iris on iris-train-csv-c62f436bfe) succeeded:
 2 of 2 job(s) succeeded
 ```
 
+`--detach` returns once the server has started the job (it has read the
+model and the data), not when the job's work is done; a job that waits for
+something the server names (a job ahead on its model, a pause, the GPU, a
+limit) is reported at once with the reason, and one queued while every
+worker is busy after a few seconds. A job that fails while it prepares is
+reported then, with its reason, and the command fails:
+
+```
+$ neuromz -m iris train wide.csv --inputs 0-3 --targets 4 --detach
+error: job j5 (train) failed on server 127.0.0.1:6769: wide.csv has 4 input(s) and 1 target value(s) per sample, but the model has 2 input(s) and 1 output(s)
+```
+
 Progress counts mini-batches of the job's maximum (a run that converges
 early, as j1, ends below 100%). `jobs show ID` prints one job with its
 setup time and result; `jobs wait ID…` follows each job to its end and
-exits with 0 only when all succeeded.
+exits with 0 only when all succeeded. On a terminal it shows the job's
+progress line while it waits, updated in place, as an attached `train`
+does: a training job's epoch (and how far into it), loss, validation loss
+and time; a predict job's rows; an importance job's passes; while the job
+is queued, why. `jobs show ID --follow` does the same for one job.
 
 ### Batches
 

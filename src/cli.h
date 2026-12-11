@@ -331,6 +331,9 @@ typedef struct cli_prog {
 void cli_prog_init(cli_prog *p, int max_epochs, int every, int has_val, int ce, int quiet);
 void cli_prog_batch(cli_prog *p, long epoch, long batch, long n_batches);
 void cli_prog_epoch(cli_prog *p, const nmz_epoch_info *info);
+/* the line as TEXT (a server's job that waits, prepares, or counts rows or passes), with the time since t0 if
+ * timed */
+void cli_prog_text(cli_prog *p, const char *text, int timed);
 void cli_prog_end(cli_prog *p);
 /* how a training run ended, for its summary line */
 typedef struct cli_train_end {

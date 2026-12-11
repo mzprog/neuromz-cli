@@ -12,6 +12,20 @@ and `--explain`.
 
 ### Changed
 
+- **`--detach` waits until the job has started, and reports a failure at
+  once:** the command returns once the server has read the model and the
+  data and started the job (not when its work is done), or at once with the
+  reason when the job waits for something the server names (a job ahead on
+  its model, a pause, the GPU, a limit). A job that fails while it
+  prepares (data that does not fit the model, a missing file) is printed
+  then, with its reason, and the command fails; before, it said the job
+  was queued and the failure showed only in `jobs show` or `jobs wait`.
+- **`jobs wait` shows the job's progress:** on a terminal, the same live
+  line as an attached `train`, updated in place, for every job type: a
+  training job's epoch (and how far into it), loss, validation loss and
+  time; a predict job's rows; an importance job's passes; while it is
+  queued, why. Then the same final line as before. `jobs show ID --follow`
+  is now `jobs wait ID`. A cancelled job's end no longer ends in ": ?".
 - **Every view for a model that reads tokens:** `trace`, `step`,
   `gradcheck`, `show attention`, `compare` and `show vocab` work for BPE
   models (SmolLM, GPT-2), locally and on a server, CPU and GPU, showing

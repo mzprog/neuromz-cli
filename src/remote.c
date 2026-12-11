@@ -405,7 +405,7 @@ static int on_event(void *user, const char *event, long long seq, const nmzp_val
         snprintf(s->state, sizeof s->state, "%s", nmzp_get_str(j, "state") ? nmzp_get_str(j, "state") : "?");
         snprintf(s->out, sizeof s->out, "%s", nmzp_get_str(j, "output_model") ? nmzp_get_str(j, "output_model") : "");
         snprintf(s->err_name, sizeof s->err_name, "%s", nmzp_get_str(err, "name") ? nmzp_get_str(err, "name") : "");
-        snprintf(s->err_msg, sizeof s->err_msg, "%s", nmzp_get_str(err, "message") ? nmzp_get_str(err, "message") : "?");
+        snprintf(s->err_msg, sizeof s->err_msg, "%s", nmzp_get_str(err, "message") ? nmzp_get_str(err, "message") : "");
         snprintf(s->type, sizeof s->type, "%s", nmzp_get_str(j, "type") ? nmzp_get_str(j, "type") : "train");
         snprintf(s->model, sizeof s->model, "%s", nmzp_get_str(j, "model") ? nmzp_get_str(j, "model") : "?");
         snprintf(s->dataset, sizeof s->dataset, "%s", nmzp_get_str(j, "dataset") ? nmzp_get_str(j, "dataset") : "?");
@@ -669,29 +669,6 @@ static void job_extras(cli_state *st, nmzp_mw *w) {
     }
 }
 
-/* --detach: the job is the server's from here; say how to find it */
-static int print_detached(cli_state *st, const char *jid, const char *what, int has_output) {
-    snprintf(st->remote.last_job, sizeof st->remote.last_job, "%s", jid); /* for train --stages */
-    req r;
-    reply rp;
-    char state[24] = "queued", why[240] = "";
-    begin(&r, "jobs.status"); /* queued, or held for room in the queue */
-    nmzp_mw_kstr(&r.w, "id", jid);
-    if (remote_call(st, &r, &rp) == 0) {
-        snprintf(state, sizeof state, "%s", nmzp_get_str(rp.v, "state") ? nmzp_get_str(rp.v, "state") : "queued");
-        if (!strcmp(state, "held") && nmzp_get_str(rp.v, "waiting"))
-            snprintf(why, sizeof why, " (%s)", nmzp_get_str(rp.v, "waiting"));
-    }
-    reply_free(&rp);
-    printf("Job %s (%s) %s on %s%s%s%s; detached: `jobs wait %s` follows it to the end%s\n", jid, what, cli_job_state_phrase(state),
-           cli_remote_where(st), st->remote.queue_batch[0] ? ", in batch " : "", st->remote.queue_batch, why, jid,
-           has_output ? ", `jobs output ID --out FILE` then fetches its rows" : "");
-    cli_json_str("job", jid);
-    cli_json_str("state", state);
-    cli_json_bool("detached", 1);
-    if (st->remote.queue_batch[0]) cli_json_str("batch", st->remote.queue_batch);
-    return 0;
-}
 
 /* follow a job to its end on this connection (its progress lines unless quiet) */
 /* Ctrl-C while the program follows a job: the job goes on on the server; the program says how to follow it
@@ -715,6 +692,139 @@ static void detach_begin(cli_state *st, const char *jid) {
 
 static void detach_end(void) {
     if (g_old_int != SIG_ERR) signal(SIGINT, g_old_int ? g_old_int : SIG_DFL);
+}
+
+/* a job's jobs.status: 0 with the reply, or 1 (the reply freed; the error is the caller's to report, or not) */
+static int job_status(cli_state *st, const char *jid, reply *rp) {
+    req r;
+    begin(&r, "jobs.status");
+    nmzp_mw_kstr(&r.w, "id", jid);
+    if (remote_call(st, &r, rp) == 0) return 0;
+    reply_free(rp);
+    return 1;
+}
+
+static int job_ended(const char *state) {
+    return !strcmp(state, "succeeded") || !strcmp(state, "failed") || !strcmp(state, "cancelled") ||
+           !strcmp(state, "interrupted");
+}
+
+/* the progress line from a job's status, for every job type: while it waits, its state and why; while it
+ * prepares, the time so far; a train's epoch, how far into it, its loss and validation loss; a predict's rows
+ * and an importance's passes; and the job's time (the server's, so it is right however late the program came) */
+static void draw_status(cli_prog *p, const nmzp_val *v) {
+    const char *state = nmzp_get_str(v, "state"), *waiting = nmzp_get_str(v, "waiting");
+    const char *type = nmzp_get_str(v, "type"), *unit = nmzp_get_str(v, "unit");
+    const nmzp_val *pr = nmzp_get(v, "progress");
+    char text[200];
+    double el = 0;
+    long long done = 0, total = 0;
+    if (!state) return;
+    if (!strcmp(state, "queued") || !strcmp(state, "held")) {
+        snprintf(text, sizeof text, "%s%s%s", state, waiting ? ": " : "", waiting ? waiting : "");
+        cli_prog_text(p, text, 0);
+        return;
+    }
+    if (!strcmp(state, "preparing") || !pr || pr->type != NMZP_MAP) {
+        if (nmzp_get_num(v, "setup_s", &el)) p->t0 = cli_now() - el;
+        cli_prog_text(p, "preparing: reading the model and the data", 1);
+        return;
+    }
+    if (nmzp_get_num(pr, "elapsed_s", &el)) p->t0 = cli_now() - el;
+    if (!type || !strcmp(type, "train")) {
+        long long ep = 0, eps = 0, b = 0, bs = 0;
+        nmzp_get_int(pr, "epoch", &ep);
+        nmzp_get_int(pr, "epochs", &eps);
+        nmzp_get_int(pr, "batch", &b);
+        nmzp_get_int(pr, "batches", &bs);
+        p->max_epochs = (int)eps;
+        p->loss = num_or_nan(pr, "loss");
+        p->val = num_or_nan(pr, "val_loss");
+        if (b > 0 && b < bs) cli_prog_batch(p, (long)ep + 1, (long)b, (long)bs); /* within the next epoch */
+        else cli_prog_batch(p, (long)ep, 1, 1);                                  /* at the end of one */
+        return;
+    }
+    nmzp_get_int(v, "done", &done);
+    nmzp_get_int(v, "total", &total);
+    if (total > 0) snprintf(text, sizeof text, "%s %lld/%lld %3d%%", unit ? unit : "done", done, total, (int)(100 * done / total));
+    else snprintf(text, sizeof text, "%s %lld", unit ? unit : "done", done);
+    cli_prog_text(p, text, 1);
+}
+
+/* jobs wait: on a terminal, the job's progress line from its status every second until it ends (then erased);
+ * the end itself is follow_job's to read and report, as is an error of the status */
+static void watch_job(cli_state *st, const char *jid) {
+    cli_prog line;
+    cli_prog_init(&line, 0, 1, 0, 0, 0);
+    if (!line.tty) return;
+    detach_begin(st, jid);
+    for (;;) {
+        reply rp;
+        const char *state;
+        int ended;
+        if (job_status(st, jid, &rp)) break;
+        state = nmzp_get_str(rp.v, "state");
+        ended = !state || job_ended(state);
+        if (!ended) draw_status(&line, rp.v);
+        reply_free(&rp);
+        if (ended) break;
+        cli_sleep_ms(1000);
+    }
+    detach_end();
+    cli_prog_end(&line);
+}
+
+/* --detach: the program waits until the server has started the job or it failed (not for its work): while it
+ * prepares (reads the model and the data), and a few seconds while it is queued with nothing ahead of it (about
+ * to start). A job that waits for something the server names (a model's job ahead, a pause, the GPU, a limit),
+ * or is held, is reported with the reason at once. A failure is printed at once with its reason, and the
+ * command fails. */
+static int print_detached(cli_state *st, const char *jid, const char *what, int has_output) {
+    reply rp;
+    char state[24] = "queued", why[240] = "", err[700] = "";
+    double t0 = cli_now();
+    cli_prog line;
+    snprintf(st->remote.last_job, sizeof st->remote.last_job, "%s", jid); /* for train --stages */
+    cli_prog_init(&line, 0, 1, 0, 0, 0);
+    detach_begin(st, jid);
+    for (;;) {
+        const char *s, *waiting;
+        if (job_status(st, jid, &rp)) break; /* the job was accepted; what it does now `jobs show` tells */
+        s = nmzp_get_str(rp.v, "state");
+        waiting = nmzp_get_str(rp.v, "waiting");
+        snprintf(state, sizeof state, "%s", s ? s : "queued");
+        why[0] = '\0';
+        if (waiting) snprintf(why, sizeof why, " (%s)", waiting);
+        if (job_ended(state)) {
+            const nmzp_val *e = nmzp_get(rp.v, "error");
+            const char *msg = nmzp_get_str(e, "message"), *name = nmzp_get_str(e, "name");
+            snprintf(err, sizeof err, "%s", msg ? msg : name ? name : "");
+        }
+        if (!(!strcmp(state, "preparing") || (!strcmp(state, "queued") && !waiting && cli_now() - t0 < 5))) {
+            reply_free(&rp);
+            break;
+        }
+        draw_status(&line, rp.v);
+        reply_free(&rp);
+        cli_sleep_ms(250);
+    }
+    detach_end();
+    cli_prog_end(&line);
+    cli_json_str("job", jid);
+    cli_json_str("state", state);
+    cli_json_bool("detached", 1);
+    if (st->remote.queue_batch[0]) cli_json_str("batch", st->remote.queue_batch);
+    if (job_ended(state) && strcmp(state, "succeeded")) {
+        char named[1600];
+        cli_json_str("error", err);
+        fprintf(stderr, "error: job %s (%s) %s on %s%s%s\n", jid, what, state, cli_remote_where(st), err[0] ? ": " : "",
+                err[0] ? with_files(err, named, sizeof named) : "");
+        return 1;
+    }
+    printf("Job %s (%s) %s on %s%s%s%s; detached: `jobs wait %s` follows it to the end%s\n", jid, what,
+           cli_job_state_phrase(state), cli_remote_where(st), st->remote.queue_batch[0] ? ", in batch " : "",
+           st->remote.queue_batch, why, jid, has_output ? ", `jobs output ID --out FILE` then fetches its rows" : "");
+    return 0;
 }
 
 static int follow_job(cli_state *st, const char *jid, follow *s) {
@@ -745,8 +855,8 @@ static int follow_job(cli_state *st, const char *jid, follow *s) {
     }
     if (strcmp(s->state, "succeeded")) {
         char named[1600];
-        fprintf(stderr, "error: job %s %s on %s: %s\n", jid, s->state, cli_remote_where(st),
-                with_files(s->err_msg[0] ? s->err_msg : "cancelled", named, sizeof named));
+        fprintf(stderr, "error: job %s %s on %s%s%s\n", jid, s->state, cli_remote_where(st), s->err_msg[0] ? ": " : "",
+                s->err_msg[0] ? with_files(s->err_msg, named, sizeof named) : ""); /* a cancel has no message */
         return 1;
     }
     return 0;
@@ -2260,27 +2370,26 @@ out:
 
 /* jobs wait ID...: each job followed to its end, its outcome printed as
  * the command that made it would; 0 when every one succeeded */
-static int jobs_wait_ex(cli_state *st, int n, char **ids, int quiet);
-
-int remote_jobs_wait(cli_state *st, int n, char **ids) { return jobs_wait_ex(st, n, ids, 1); }
-
 /* jobs show ID --follow: the job's progress line, live, then its end as `jobs wait` says it */
 int remote_jobs_follow(cli_state *st, const char *id) {
     char *ids[1];
     ids[0] = (char *)id;
-    return jobs_wait_ex(st, 1, ids, 0);
+    return remote_jobs_wait(st, 1, ids);
 }
 
-static int jobs_wait_ex(cli_state *st, int n, char **ids, int quiet) {
+/* jobs wait: each job's progress line until it ends (watch_job), then its end in a line, as an attached command
+ * says it */
+int remote_jobs_wait(cli_state *st, int n, char **ids) {
     int k, ok = 0;
     for (k = 0; k < n; k++) {
         follow s;
         nmzp_val *res;
         memset(&s, 0, sizeof s);
-        s.quiet = quiet;
+        s.quiet = 1; /* the line is watch_job's */
         s.every = 1;
         s.loss = s.acc = s.vloss = s.target = NAN;
         s.t0 = cli_now();
+        watch_job(st, ids[k]); /* the progress line until it ends; then its end, as before */
         if (follow_job(st, ids[k], &s)) {
             nmzp_buf_free(&s.result);
             continue;

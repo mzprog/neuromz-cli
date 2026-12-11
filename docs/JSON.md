@@ -211,7 +211,7 @@ delete`: `deleted` (every name deleted: a model's saved versions too);
 `models delete --latest`: `restored` (`model`, `from`) for each model that
 went back to a version. `datasets upload`: `datasets` (`file`, `name`,
 `upload_bytes`?, `upload_wire_bytes`?, `ok`). A job run with `--detach`:
-`job`, `state`, `detached`. `jobs wait`: `jobs`, `succeeded`, and the
+`job`, `state`, `detached`, and `error` when it failed while it prepared. `jobs wait`: `jobs`, `succeeded`, and the
 fields of what each job made. `release`: `freed_mb`, `held_mb`,
 `context_released`.
 

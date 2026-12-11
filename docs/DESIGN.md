@@ -513,7 +513,10 @@ In local mode they say they need a server.
   datasets held by jobs and the per-job limit, and the `model_cache` line (models held and in use,
   MiB of the bound, idle release, hits, misses, or off: `model_cache_mb = 0`; `model-cache`).
 - **Jobs:** `--detach` (train, test, predict --data, show importance) prints the id and returns
-  (JSON `"job"`, `"detached": true`); `--queue-batch B` joins batch B; `--tag T` (repeatable) tags.
+  once the server has started the job (JSON `"job"`, `"detached": true`): it polls `jobs.status` while
+  the job prepares, and up to 5 s while it is queued with no reason given (about to start, or every
+  worker busy); a named reason (a job ahead, paused, the GPU, a limit) or `held` returns at once with
+  it. A job that fails while it prepares is printed then with its reason (exit 1, JSON `"error"`); `--queue-batch B` joins batch B; `--tag T` (repeatable) tags.
   `jobs list` (`--state S`, `--tag T`; paged) says what it counts ("N with state S in batch B");
   progress names its unit (mini-batches, rows, passes), keeping "batch" for queue batches; an
   unstarted job shows `-`, a preparing one its setup time. `jobs show ID` (`--json` with `history`;
@@ -521,8 +524,12 @@ In local mode they say they need a server.
   rows).
 - **Following:** `jobs wait ID...` follows jobs on one connection to their end however long they
   queue (subscription and heartbeat), printing each outcome as its command would (`Job j7 (train of
-  m on d): ` and the summary, a row count, a ranking); exit 0 only if all succeeded. `jobs show ID
-  --follow` shows progress, then that summary. Ctrl-C detaches (`(detached: job j7 goes on on server
+  m on d): ` and the summary, a row count, a ranking); exit 0 only if all succeeded. On a terminal,
+  first the job's progress line from `jobs.status` every second, the same for every job type (a
+  train's epoch, loss, validation loss; a predict's rows; an importance's passes; a waiting job's
+  reason; the job's own elapsed time, so the line is right however late the program comes): the
+  subscription pushes only a training job's epochs. Then the subscription for the end. `jobs show ID
+  --follow` is `jobs wait ID`. Ctrl-C detaches (`(detached: job j7 goes on on server
   ...; jobs wait j7 follows it again, ...)`, status 130).
 - **Held jobs:** a batch job beyond the queue's limits is `held`, with its `waiting` reason in `jobs
   list|show`; batch lines (`batch list|show`, `show progress-status`) add ", N held for room in the

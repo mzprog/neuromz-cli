@@ -63,6 +63,17 @@ static void prog_clear(cli_prog *p) {
     p->drawn = 0;
 }
 
+/* the line in place of the one drawn, cut to the terminal's width */
+static void prog_put(cli_prog *p, char *line) {
+    int n = (int)strlen(line);
+    if (n > p->width - 1) n = p->width - 1; /* ASCII only, so bytes = columns */
+    line[n] = '\0';
+    printf("\r%s", line);
+    if (p->drawn > n) printf("%*s\r%s", p->drawn - n, "", line); /* a shorter line: blank the old tail */
+    p->drawn = n;
+    fflush(stdout);
+}
+
 static void prog_draw(cli_prog *p, int pct) {
     char line[256];
     int n;
@@ -75,13 +86,15 @@ static void prog_draw(cli_prog *p, int pct) {
     if (!isnan(p->loss)) n += snprintf(line + n, sizeof line - (size_t)n, "  loss %.5g", p->loss);
     if (!isnan(p->val)) n += snprintf(line + n, sizeof line - (size_t)n, "  val %.5g", p->val);
     if (n < (int)sizeof line) snprintf(line + n, sizeof line - (size_t)n, "  %.1fs", now - p->t0);
-    n = (int)strlen(line);
-    if (n > p->width - 1) n = p->width - 1; /* ASCII only, so bytes = columns */
-    line[n] = '\0';
-    printf("\r%s", line);
-    if (p->drawn > n) printf("%*s\r%s", p->drawn - n, "", line); /* a shorter line: blank the old tail */
-    p->drawn = n;
-    fflush(stdout);
+    prog_put(p, line);
+}
+
+void cli_prog_text(cli_prog *p, const char *text, int timed) {
+    char line[256];
+    if (p->quiet || !p->tty) return;
+    if (timed) snprintf(line, sizeof line, "  %s  %.1fs", text, cli_now() - p->t0);
+    else snprintf(line, sizeof line, "  %s", text);
+    prog_put(p, line);
 }
 
 void cli_prog_batch(cli_prog *p, long epoch, long batch, long n_batches) {

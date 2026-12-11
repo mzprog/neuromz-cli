@@ -1058,10 +1058,15 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         "$B" --profile srv -m sm-lin show importance --data "$T/inv.csv" --repeats 3
     check 0 '"verdict": "below_zero"' "$B" --json --profile srv -m sm-lin show importance --data "$T/inv.csv" --repeats 3
     # jobs without waiting, batches, deleting
-    check 0 "detached: .jobs wait" "$B" --profile srv -m sm-st train "$T/m1.csv" --epochs 2 --detach
+    # --detach waits until the server has started the job, or it failed: then the failure at once, with its reason
+    check 0 "^Job j[0-9]* (train) \(is running\|has succeeded\) on .*detached: .jobs wait" \
+        "$B" --profile srv -m sm-st train "$T/m1.csv" --epochs 2 --detach
     JD=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
     check 0 "Job $JD (train of sm-st" "$B" --profile srv jobs wait "$JD"
     check 0 "^Job j[0-9]* (train of sm-st on [^)]*): Trained [0-9]* epoch" "$B" --profile srv jobs wait "$JD"   # train's line
+    printf '1,2,3,4,5\n2,3,4,5,6\n' >"$T/fourcols.csv"
+    check 1 "^error: job j[0-9]* (train) failed on .*has 4 input(s) and 1 target value(s) per sample, but the model has 2" \
+        "$B" --profile srv -m sm-xor train "$T/fourcols.csv" --inputs 0-3 --targets 4 --detach
     check 0 "sm-xor .*made by j[0-9]" "$B" --profile srv models list   # the job that made it
     # a training plan, one job per file in order; status per stage
     check 0 "^Job j[0-9]* (train of sm-xor on xor-csv[^)]*): [A-Z]" "$B" --profile srv -m sm-xor train examples/xor.csv "$T/m1.csv" --inputs 0-1 --targets 2 --epochs 2 --stages
@@ -1407,6 +1412,10 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     # a step, a set or a reinit waits for a training job of the model
     RJ=$("$B" --profile srv -m sm-names train examples/names_en.txt --epochs 2000 --patience 100000 --detach 2>/dev/null | awk '/^Job / {print $2; exit}')
     check 1 "has a training job queued or running ($RJ)" "$B" --profile srv -m sm-names step --text "Anna"
+    # jobs wait on a terminal: the job's progress line, updated in place (script(1) gives it a terminal)
+    if command -v script >/dev/null 2>&1 && script -qec true /dev/null >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+        check 124 "epoch [0-9]*/2000 .*loss [0-9].*s$(printf '\r')" timeout 3 script -qec "'$B' --profile srv jobs wait $RJ" /dev/null
+    fi
     # Ctrl-C while following a job detaches (the job goes on), with how to follow it again
     if [ "$can_sigint" = 1 ] && command -v timeout >/dev/null 2>&1; then
         check 130 "detached: job $RJ goes on" timeout -s INT --preserve-status 3 "$B" --profile srv jobs wait "$RJ"
