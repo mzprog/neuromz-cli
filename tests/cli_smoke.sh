@@ -622,6 +622,24 @@ check 0 "^Generation: length none (generate --length N, or set length N), temper
 check 1 "set length needs" "$B" -m "$T/asc2.nmz" set length -3
 check 0 "^step 1 done in " "$B" -m "$T/asc.nmz" step --text 'two\nlines'
 check_not 1 "^a" "$B" -m "$T/st.nmz" generate 'a\\b' --length 5   # a text the model refuses is not printed
+# generate --out FILE: each result in its file, not on the screen ({n} with --count above 1; folders made);
+# --run CMD after each, through this machine's shell ({out}, {n}); a failing CMD does not stop the next result
+"$B" -m "$T/asc.nmz" generate "ab" --length 8 --seed 4 >"$T/go-screen" 2>&1
+check 0 "^Wrote $T/go/one.txt (10 bytes)$" "$B" -m "$T/asc.nmz" generate "ab" --length 8 --seed 4 --out "$T/go/one.txt"
+check 0 "" sh -c "{ cat '$T/go/one.txt'; echo; } | cmp - '$T/go-screen'"   # the text the screen shows
+check 0 "" sh -c "'$B' -m '$T/asc.nmz' generate ab --length 8 --seed 4 --continuation --out '$T/go/c.txt' >/dev/null && printf ab | cat - '$T/go/c.txt' | cmp - '$T/go/one.txt'"
+check 0 "ran 3 .*t-3.txt" "$B" -m "$T/asc.nmz" generate "ab" --length 8 --count 3 --out "$T/go/t-{n}.txt" --run "echo ran {n} {out}"
+check 0 "" test -f "$T/go/t-2.txt"
+check 0 "^ran 1$" "$B" -m "$T/asc.nmz" generate "ab" --length 8 --run "echo ran {n}"   # without --out: the screen's text
+check 1 "put {n} (the result's number, 1..N) in --out" "$B" -m "$T/asc.nmz" generate "ab" --length 8 --count 2 --out "$T/go/x.txt"
+check 1 "{out} in --run is the file --out writes" "$B" -m "$T/asc.nmz" generate "ab" --length 8 --run "echo {out}"
+check 1 "^error: --run for result 1 exited with code 3: exit 3$" "$B" -m "$T/asc.nmz" generate "ab" --length 8 --count 2 --out "$T/go/f-{n}.txt" --run "exit 3"
+check 0 "" test -f "$T/go/f-2.txt"                                      # the next result went on
+check 1 '"outputs": \[{"n": 1, "file": ".*f-1.txt", "run_exit": 3}' "$B" --json -m "$T/asc.nmz" generate "ab" --length 8 --count 2 --out "$T/go/f-{n}.txt" --run "exit 3"
+# ! COMMAND in the shell: the system's shell, here; a non-zero exit code shown
+check 0 "^hello from the shell$" sh -c "printf '! echo hello from the shell\n' | '$B'"
+check 1 "^(exit code 3)$" sh -c "printf '! exit 3\n' | '$B'"
+check 1 "is a line of the shell" "$B" '!' echo hi
 
 # --- a text model trained on CSV rows and on items; the validation rows taken at random
 {
@@ -1328,6 +1346,10 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" --profile srv new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --seed 42 --name sm-names
     check 0 "epochs*" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4
+    # --out and --run with a server's model: the files and the commands are this machine's
+    check 0 "Wrote $T/rgo/n-1.txt.*ran 1 Wrote $T/rgo/n-2.txt.*ran 2" sh -c "'$B' --profile srv -m sm-names generate --count 2 --seed 4 --out '$T/rgo/n-{n}.txt' --run 'echo ran {n}' | tr '\n' ' '"
+    check 0 " 1\. $(cat "$T/rgo/n-1.txt" 2>/dev/null)$" "$B" --profile srv -m sm-names generate --count 2 --seed 4   # the item shown
+    check 0 "^here$" sh -c "printf '! echo here\n' | '$B' --profile srv"   # ! runs here, not on the server
     # generation on the server: streamed, top-p, stops, the penalty, a BPE model
     check 0 "Uploaded" "$B" --verbose --profile srv load "$T/b.nmz"
     # without the CRs of Windows on both sides: Git Bash's grep keeps or drops a CR depending on how the

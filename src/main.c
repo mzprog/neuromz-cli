@@ -36,6 +36,18 @@ static char *shell_line(const cli_state *st) {
     return cli_read_line(stdin);
 }
 
+/* `! CMD`: CMD through the system's shell on this machine (with a server too: never there), its output as it
+ * comes (--json: on standard error), then its exit code when it is not 0. Returns 0, or 1 when it failed. */
+static int shell_command(const char *cmd) {
+    int code;
+    while (*cmd == ' ' || *cmd == '\t') cmd++;
+    if (!*cmd) return cli_fail("`! COMMAND` runs COMMAND through the system's shell%s", "");
+    code = cli_shell_run(cmd, cli_json_enabled());
+    if (code < 0) return cli_fail("the system's shell could not run: %s", cmd);
+    if (code) fprintf(stderr, "(exit code %d)\n", code);
+    return code != 0;
+}
+
 static int repl(cli_state *st) {
     int errors = 0, first = 1;
     if (st->interactive) {
@@ -54,8 +66,16 @@ static int repl(cli_state *st) {
         if (first && !strncmp(line, "\xEF\xBB\xBF", 3)) /* a UTF-8 BOM: Windows PowerShell 5.1 writes one into */
             memmove(line, line + 3, strlen(line + 3) + 1); /* files (Set-Content -Encoding utf8) and pipes */
         first = 0;
-        n = cli_tokenize(line, &tok, &err);
-        if (n < 0) {
+        n = line[strspn(line, " \t")] == '!' ? 0 : cli_tokenize(line, &tok, &err);
+        if (n == 0 && line[strspn(line, " \t")] == '!') { /* ! CMD: the rest of the line, as typed, for the shell */
+            if (!st->interactive && st->echo && !cli_json_enabled()) printf("> %s\n", line);
+            if (shell_command(line + strspn(line, " \t") + 1)) errors++;
+            if (!st->interactive && st->marker) {
+                fflush(stderr);
+                printf("%s\n", st->marker);
+            }
+            fflush(stdout);
+        } else if (n < 0) {
             fprintf(stderr, "error: %s\n", err);
             errors++;
         } else if (n > 0) {

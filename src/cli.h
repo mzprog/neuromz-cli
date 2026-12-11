@@ -172,6 +172,18 @@ void cli_unescape(char *s);                           /* \n -> newline, \\ -> ba
 void cli_unescape_text_options(int argc, char **argv); /* --text, --stop, --say, --end */
 /* generate's text: its first argument, or --file FILE (*owned: the file's text, to free) */
 int cli_generate_text(int argc, char **argv, const char **text, char **owned);
+/* generate --out FILE and --run CMD: each result written to FILE ({n}: its number, 1..N) and CMD run after it
+ * ({out}: that file, {n}), on this machine whether the model is here or on a server; never stored */
+typedef struct cli_gen_dest {
+    const char *out, *run;
+    int results, failed; /* results put; --run commands that failed */
+    char **files;        /* the files written, for --json */
+    int *codes;          /* each --run's exit code (-1: none ran) */
+} cli_gen_dest;
+int cli_gen_dest_option(cli_gen_dest *d, const char *opt, const char *val); /* 1: --out or --run taken */
+int cli_gen_dest_check(const cli_gen_dest *d, long count);                    /* 0, or 1 with the error printed */
+int cli_gen_dest_put(cli_gen_dest *d, int n, const char *prime, const char *text); /* 0, or 1: the file failed */
+int cli_gen_dest_end(cli_gen_dest *d); /* --json's "outputs"; 1 when a file or a --run failed */
 /* generation settings stored with a text model: set length N | temperature X | end TEXT */
 typedef struct cli_gen_set {
     int has_length, length, has_temperature, has_end, has_chat_user, has_chat_agent;
@@ -212,6 +224,9 @@ int cli_home_dir(char *out, size_t n); /* HOME / USERPROFILE; 0 = found */
 int cli_read_password(const char *prompt, char *out, size_t n);
 /* the first line a shell command prints (password_command); 0 = it exited 0 */
 int cli_command_line(const char *cmd, char *out, size_t n);
+/* CMD through the system's shell on this machine; its exit code, or -1 (platform.c) */
+int cli_shell_run(const char *cmd, int out_to_err);
+int cli_make_parents(const char *file); /* the folders of a file's path, made where missing; 0 = there */
 /* an environment variable as UTF-8 (Windows: not the ANSI code page); 0 = set and not empty */
 int cli_env_utf8(const char *name, char *out, size_t n);
 /* Windows: UTF-8 console output and UTF-8 argv; elsewhere nothing */

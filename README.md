@@ -538,7 +538,10 @@ the model writes it), `--top-k K`, `--seed N` (same seed, same text),
 what `--seed` + k gives alone), `--new-only` (skip names that are already in
 the training data: `train` stores the file's path and, for one-item-per-line
 data, a hash of every item in the model, so this works without the file;
-`--data FILE` uses another list). `show vocab` lists the characters with their
+`--data FILE` uses another list), `--out FILE` (each result to a file;
+`{n}` its number with `--count`) and `--run CMD` (a command on this machine
+after each result, `{out}` its file). In the shell, `! COMMAND` runs a
+command of the system's shell here. `show vocab` lists the characters with their
 counts. The perplexity e^loss reads as "as unsure as a uniform choice among
 that many characters".
 

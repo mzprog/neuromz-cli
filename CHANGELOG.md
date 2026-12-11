@@ -308,6 +308,20 @@ and `--explain`.
 
 ### Added
 
+- **`generate --out FILE` and `--run CMD`:** `--out` writes each result to
+  FILE instead of the screen (with `--continuation`, only what follows the
+  prime), making its folders; with `--count N` above 1 the name must hold
+  `{n}`, the result's number (1..N). `--run` runs CMD after each result
+  through this machine's shell, also when the model is on a server, with
+  `{out}` (the file) and `{n}` replaced; a failing command is reported with
+  its exit code and the next result goes on (the run then exits 1).
+  Neither is stored in a model or a setting. E.g. `generate "table"
+  --count 10 --out data/generated/table-{n}.txt --run "python3
+  scripts/convert.py {out}"`. JSON: `outputs` (`n`, `file`, `run_exit`).
+- **`! COMMAND` in the shell** runs COMMAND through the system's shell on
+  this machine (never on a server), shows its output and, when it is not 0,
+  its exit code, which counts as a failed command for a piped script.
+
 - **Any size on a server (protocol 1.1, `large-messages`):** a request
   larger than the server's frame goes as a stream, and so does an answer
   larger than the program's: `trace` and `step` of a long text, `predict

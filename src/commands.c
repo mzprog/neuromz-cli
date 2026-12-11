@@ -1194,6 +1194,16 @@ static int cmd_version(cli_state *st, int argc, char **argv) {
     }
     return 0;
 }
+/* `! COMMAND` is a line of the shell (main.c runs it with the line as typed); a one-shot command has the
+ * user's own shell around it */
+static int cmd_shell_escape(cli_state *st, int argc, char **argv) {
+    (void)st;
+    (void)argc;
+    (void)argv;
+    return fail("`! COMMAND` is a line of the shell (start `neuromz`, then type it); outside it, your own shell runs "
+                "commands%s", NULL);
+}
+
 static int cmd_quit(cli_state *st, int argc, char **argv) {
     (void)argc;
     (void)argv;
@@ -1352,7 +1362,7 @@ static const cmd k_cmds[] = {
      "  program ships another version. `preset save NAME ARGS...` writes one (e.g. `preset save tiny 2 8:relu 1\n"
      "  --loss bce`); `preset restore [NAME]` writes the shipped ones (or one) again, replacing yours."},
     {"generate", cmd_generate,
-     "generate [TEXT | --file FILE] [--length N] [--temperature X] [--end TEXT] [--stop TEXT ...] [--top-k K] [--top-p P] [--repetition-penalty R] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--continuation] [--escape]",
+     "generate [TEXT | --file FILE] [--length N] [--temperature X] [--end TEXT] [--stop TEXT ...] [--top-k K] [--top-p P] [--repetition-penalty R] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--continuation] [--escape] [--out FILE] [--run CMD]",
      "Continue TEXT (generate \"hello\"; --file FILE: the text of a file). The model stores its length,\n"
      "  temperature and end (new --length N --temperature X --end TEXT, or `set length N`, `set temperature X`,\n"
      "  `set end TEXT`); --length, --temperature and --end here apply to this run only. There is no default\n"
@@ -1377,7 +1387,11 @@ static const cmd k_cmds[] = {
      "  --stop, --end, --say); --escape prints the text on one line, a newline as \\n, ready for the next generate.\n"
      "  In the shell the model stays loaded and a Transformer's cache is kept between generates: a text\n"
      "  that extends the previous one (text and output) encodes only its new part (a chat's history).\n"
-     "  A program driving the shell: `neuromz --marker TEXT` prints TEXT after each command."},
+     "  A program driving the shell: `neuromz --marker TEXT` prints TEXT after each command.\n"
+     "  --out FILE writes each result to FILE, not the screen (--continuation: what follows the prime);\n"
+     "  --count N above 1 needs {n} in FILE, the result's number (--out data/table-{n}.txt). --run CMD runs\n"
+     "  CMD after each result through this machine's shell, also for a server's model ({out}: its file, {n});\n"
+     "  a failing CMD is reported and the next result goes on. Neither is stored in the model or a setting."},
     {"chat", cmd_chat, "chat [--say TEXT ...] [--length N] [--temperature X] [--top-k K] [--seed S]",
      "A conversation with a text model (characters or BPE tokens) in the format it was trained on, stored with\n"
      "  the model: set chat-user \"User said:\\n\" chat-agent \"Agent said:\\n\" (or new ... --chat-user TEXT\n"
@@ -1447,6 +1461,11 @@ static const cmd k_cmds[] = {
     {"version", cmd_version, "version [--full]", "The program's version; --full: the builds of the program, library and protocol."},
     {"options", cmd_options, "options", "The global options (-m, -o, --json, --verbose, --profile, ...); the same as `help options`."},
     {"quit", cmd_quit, "quit", "Leave the shell (also: exit, Ctrl-D)."},
+    {"!", cmd_shell_escape, "! COMMAND",
+     "In the shell: run COMMAND through the system's shell (sh; cmd.exe on Windows) on this machine, also\n"
+     "  when the model is on a server (never there), with the line as typed after the !. Its output shows as\n"
+     "  it comes (--json: on standard error), then its exit code when it is not 0, which counts as a failed\n"
+     "  command for a piped script's exit status. E.g. `! ls data`, `! python3 scripts/convert.py out.txt`."},
     {"exit", cmd_quit, "exit", NULL},
 };
 
@@ -1598,6 +1617,7 @@ static const struct {
     {"Other", "options", "the global options (-m, --json, --verbose, --profile, ...)"},
     {"Other", "version", "the program's version (--full: the builds)"},
     {"Other", "quit", "leave the shell (also exit, Ctrl-D)"},
+    {"Other", "!", "! COMMAND in the shell: COMMAND through the system's shell, on this machine"},
 };
 
 static const char k_options_help[] =

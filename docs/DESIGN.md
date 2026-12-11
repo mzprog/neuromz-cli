@@ -269,6 +269,12 @@ The first six rules are the same in every NeuroMZ repository.
 - **A piped shell prints results only** (no prompt, no echo of lines, which would double what a
   script reads; `--echo` restores it). `--marker TEXT` prints TEXT after each command, so a driving
   program knows where a streamed reply ends.
+- **`! COMMAND` and `generate --run`** go to `cli_shell_run` (`system`; `_wsystem` on Windows,
+  where the line is wrapped in one more pair of quotes for `cmd /c`): always this machine, never a
+  request. Its output is the program's standard output, standard error under `--json` (the JSON
+  stays one object). A shell `!` line is taken before tokenizing, so the command is as typed.
+  `generate --out` writes each result whole (no streaming to the screen); `{n}` and `{out}` are
+  replaced as raw text (quoting is the user's), and a server's results are written here.
 - **A shell line is a command, not a command line:** command-line options are refused with the
   shell's way (`load FILE` for `-m`); a leading `~/` is HOME (USERPROFILE).
 - **Colour** (ANSI prompt) only on a terminal with `NO_COLOR` unset and `TERM` not `dumb`; on

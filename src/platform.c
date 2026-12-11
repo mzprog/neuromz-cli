@@ -9,6 +9,7 @@
  *   file names           fopen                    _wfopen on the UTF-16 name
  *   absolute paths       realpath                 _wfullpath
  *   monotonic time       clock_gettime            QueryPerformanceCounter
+ *   a shell command      system (sh -c)           _wsystem (cmd.exe /c) on the UTF-16 line
  *
  * Anything else is the C standard library. */
 #if defined(_WIN32)
@@ -27,6 +28,7 @@
 #include <limits.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <signal.h>
 #include <termios.h>
 #include <time.h>
@@ -415,6 +417,89 @@ int cli_env_utf8(const char *name, char *out, size_t n) {
     snprintf(out, n, "%s", v);
     return 0;
 #endif
+}
+
+/* CMD through the system's shell (sh -c; on Windows cmd.exe /c), on this machine, its input and output the
+ * program's (out_to_err: its standard output goes to the program's standard error, so --json keeps standard
+ * output to itself). Returns its exit code (128 + N when signal N ended it), or -1 when no shell could run it. */
+int cli_shell_run(const char *cmd, int out_to_err) {
+    int rc, saved = -1;
+    fflush(stdout);
+    fflush(stderr);
+#if defined(_WIN32)
+    if (out_to_err && (saved = _dup(1)) >= 0) _dup2(2, 1);
+    {
+        /* as in cli_command_line: cmd.exe drops the first and the last quote of a line with more than two, so
+         * one more pair around it keeps the command as written */
+        size_t l = strlen(cmd);
+        char *q = malloc(l + 3);
+        wchar_t *w = NULL;
+        if (q) {
+            q[0] = '"';
+            memcpy(q + 1, cmd, l);
+            q[l + 1] = '"';
+            q[l + 2] = '\0';
+            w = widen(q);
+        }
+        rc = w ? (int)_wsystem(w) : -1;
+        free(q);
+        free(w);
+    }
+    if (saved >= 0) {
+        _dup2(saved, 1);
+        _close(saved);
+    }
+#elif defined(NMZ_POSIX)
+    if (out_to_err && (saved = dup(1)) >= 0) dup2(2, 1);
+    {
+        int status = system(cmd);
+        if (status == -1) rc = -1;
+        else if (WIFEXITED(status)) rc = WEXITSTATUS(status);
+        else if (WIFSIGNALED(status)) rc = 128 + WTERMSIG(status);
+        else rc = -1;
+    }
+    if (saved >= 0) {
+        dup2(saved, 1);
+        close(saved);
+    }
+#else
+    (void)cmd;
+    (void)out_to_err;
+    (void)saved;
+    rc = -1;
+#endif
+    return rc;
+}
+
+/* the folders a file's path names, made where missing (as `mkdir -p` on its folder); 0 = they are there */
+int cli_make_parents(const char *file) {
+    char *p = cli_strdup(file), *s;
+    int rc = 0;
+    if (!p) return -1;
+    for (s = p + 1; *s && !rc; s++) {
+        char c = *s;
+        if (c != '/' && c != '\\') continue;
+#if !defined(_WIN32)
+        if (c == '\\') continue;
+#endif
+        if (s[-1] == ':' || s[-1] == '/' || s[-1] == '\\') continue; /* C:\, // */
+        *s = '\0';
+#if defined(_WIN32)
+        {
+            wchar_t *wp = widen(p);
+            rc = wp && (CreateDirectoryW(wp, NULL) || GetLastError() == ERROR_ALREADY_EXISTS) ? 0 : -1;
+            free(wp);
+        }
+#else
+        {
+            struct stat st;
+            rc = !stat(p, &st) ? (S_ISDIR(st.st_mode) ? 0 : -1) : mkdir(p, 0777) ? -1 : 0; /* the umask decides */
+        }
+#endif
+        *s = c;
+    }
+    free(p);
+    return rc;
 }
 
 /* the first line a command prints (password_command): 0 = it ran and exited 0 */

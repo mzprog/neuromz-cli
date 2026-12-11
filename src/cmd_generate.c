@@ -132,6 +132,117 @@ static int print_piece(void *user, const char *p, size_t n) {
     return 0;
 }
 
+/* ------------------------------------------------------------ --out, --run */
+
+int cli_gen_dest_option(cli_gen_dest *d, const char *opt, const char *val) {
+    if (!strcmp(opt, "--out")) d->out = val;
+    else if (!strcmp(opt, "--run")) d->run = val;
+    else return 0;
+    return 1;
+}
+
+int cli_gen_dest_check(const cli_gen_dest *d, long count) {
+    if (d->out && !*d->out) return cli_fail("--out needs a file name%s", "");
+    if (d->run && !*d->run) return cli_fail("--run needs a command%s", "");
+    if (d->out && count > 1 && !strstr(d->out, "{n}"))
+        return cli_fail("--count above 1 writes a file per result: put {n} (the result's number, 1..N) in --out, "
+                        "e.g. --out %s", "out-{n}.txt");
+    if (d->run && strstr(d->run, "{out}") && !d->out)
+        return cli_fail("{out} in --run is the file --out writes: give --out FILE%s", "");
+    return 0;
+}
+
+/* pattern with {n} and {out} filled in (malloc'd; NULL without memory) */
+static char *fill(const char *pattern, int n, const char *file) {
+    char num[24];
+    size_t cap = strlen(pattern) + 1, len = 0;
+    const char *p;
+    char *s;
+    snprintf(num, sizeof num, "%d", n);
+    for (p = pattern; (p = strchr(p, '{')) != NULL; p++) /* room for every replacement */
+        cap += strlen(num) + (file ? strlen(file) : 0);
+    if (!(s = malloc(cap))) return NULL;
+    for (p = pattern; *p;) {
+        const char *with = !strncmp(p, "{n}", 3) ? num : file && !strncmp(p, "{out}", 5) ? file : NULL;
+        if (with) {
+            size_t w = strlen(with);
+            memcpy(s + len, with, w);
+            len += w;
+            p += with == num ? 3 : 5;
+        } else {
+            s[len++] = *p++;
+        }
+    }
+    s[len] = '\0';
+    return s;
+}
+
+int cli_gen_dest_put(cli_gen_dest *d, int n, const char *prime, const char *text) {
+    char *file = NULL, **files;
+    int *codes, rc = 0, code = -1;
+    if (!d->out && !d->run) return 0;
+    files = realloc(d->files, (size_t)(d->results + 1) * sizeof *files);
+    if (files) d->files = files;
+    codes = realloc(d->codes, (size_t)(d->results + 1) * sizeof *codes);
+    if (codes) d->codes = codes;
+    if (!files || !codes) return cli_fail("out of memory%s", "");
+    if (d->out) { /* the text as generated: the prime and what follows (--continuation: what follows) */
+        size_t a = prime ? strlen(prime) : 0, b = text ? strlen(text) : 0;
+        FILE *f = NULL;
+        if (!(file = fill(d->out, n, NULL))) return cli_fail("out of memory%s", "");
+        if (cli_make_parents(file) || !(f = cli_fopen(file, "wb")) || fwrite(prime ? prime : "", 1, a, f) != a ||
+            fwrite(text ? text : "", 1, b, f) != b) {
+            if (f) fclose(f);
+            rc = cli_fail("--out: cannot write %s", file);
+        } else if (fclose(f)) {
+            rc = cli_fail("--out: cannot write %s", file);
+        } else {
+            printf("Wrote %s (%zu bytes)\n", file, a + b);
+        }
+    }
+    if (!rc && d->run) { /* here, through the system's shell, whatever --out said */
+        char *cmd = fill(d->run, n, file);
+        if (!cmd) {
+            rc = cli_fail("out of memory%s", "");
+        } else {
+            if (cli_verbose()) printf("Running: %s\n", cmd);
+            code = cli_shell_run(cmd, cli_json_enabled());
+            if (code) {
+                d->failed++;
+                if (code < 0) fprintf(stderr, "error: --run for result %d: the system's shell could not run: %s\n", n, cmd);
+                else fprintf(stderr, "error: --run for result %d exited with code %d: %s\n", n, code, cmd);
+            }
+            free(cmd);
+        }
+    }
+    d->files[d->results] = file;
+    d->codes[d->results++] = code;
+    fflush(stdout);
+    return rc;
+}
+
+int cli_gen_dest_end(cli_gen_dest *d) {
+    int k, bad = d->failed;
+    if (d->results) {
+        cli_json_begin_arr("outputs");
+        for (k = 0; k < d->results; k++) {
+            cli_json_begin_obj(NULL);
+            cli_json_int("n", k + 1);
+            if (d->files[k]) cli_json_str("file", d->files[k]);
+            if (d->run) cli_json_int("run_exit", d->codes[k]);
+            cli_json_end_obj();
+            free(d->files[k]);
+        }
+        cli_json_end_arr();
+    }
+    if (d->failed) fprintf(stderr, "error: --run failed for %d of %d result(s)\n", d->failed, d->results);
+    free(d->files);
+    free(d->codes);
+    d->files = NULL;
+    d->codes = NULL;
+    return bad ? 1 : 0;
+}
+
 void cli_gen_session_drop(cli_state *st) {
     nmz_gen_session_free(st->gen);
     st->gen = NULL;
@@ -183,6 +294,8 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     char **seen = NULL, *stops[NMZ_GEN_MAX_STOPS], *prime_buf = NULL;
     const char *prime_pending = NULL; /* printed with the first generated piece */
     int n_stops = 0;
+    cli_gen_dest dest;
+    memset(&dest, 0, sizeof dest);
     if (!need_net(st)) return 1;
     v = nmz_net_vocab(st->net);
     tk = nmz_net_tokenizer(st->net);
@@ -217,7 +330,8 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
             rc = 1;
             goto out;
         }
-        if (!strcmp(a, "--end")) { /* this run's end text instead of the model's */
+        if (cli_gen_dest_option(&dest, a, val)) { /* --out FILE, --run CMD: each result's */
+        } else if (!strcmp(a, "--end")) { /* this run's end text instead of the model's */
             g.stop = *val ? val : NULL;
         } else if (!strcmp(a, "--top-p")) {
             if (!cli_parse_double(val, &d) || d < 0 || d > 1) {
@@ -285,6 +399,10 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     }
     g.stops = (const char *const *)stops;
     g.n_stops = n_stops;
+    if (cli_gen_dest_check(&dest, count)) {
+        rc = 1;
+        goto out;
+    }
     if (g.length <= 0) { /* no default length */
         rc = fail("no output length: set length N, or generate ... --length N%s", "");
         goto out;
@@ -308,7 +426,7 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
         char *out = NULL;
         nmz_status s;
         g.seed = seed;
-        if (!cli_json_enabled()) {
+        if (!cli_json_enabled() && !dest.out) { /* streamed to the screen (--out: to the file, at the end) */
             g.on_text = print_piece;
             g.user = &prime_pending;
             prime_pending = continuation ? NULL : g.prime;
@@ -332,10 +450,11 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
             }
             cli_json_str("text", text ? text : out); /* the prime and what follows (--continuation: what follows) */
             free(text);
-        } else {
+        } else if (!dest.out) {
             if (prime_pending) cli_put_text(prime_pending, strlen(prime_pending)); /* nothing was generated */
             printf("\n");
         }
+        rc = cli_gen_dest_put(&dest, 1, continuation ? NULL : g.prime, out);
         cli_json_int("cached_tokens", nmz_gen_session_reused(st->gen));
         cli_timing("generate: %d positions of the prime from the session's cache", nmz_gen_session_reused(st->gen));
         free(out);
@@ -356,10 +475,13 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
         }
         cli_json_begin_arr("texts");
         for (i = 0; i < count; i++) {
-            printf("--- seed %llu\n", (unsigned long long)(seed + (uint64_t)i));
-            if (!continuation && g.prime) cli_put_text(g.prime, strlen(g.prime));
-            cli_put_text(outs[i], strlen(outs[i]));
-            printf("\n");
+            if (!dest.out) { /* on the screen (--out: in its files) */
+                printf("--- seed %llu\n", (unsigned long long)(seed + (uint64_t)i));
+                if (!continuation && g.prime) cli_put_text(g.prime, strlen(g.prime));
+                cli_put_text(outs[i], strlen(outs[i]));
+                printf("\n");
+            }
+            if (!rc) rc = cli_gen_dest_put(&dest, i + 1, continuation ? NULL : g.prime, outs[i]);
             cli_json_begin_obj(NULL);
             cli_json_int("seed", (long long)(seed + (uint64_t)i));
             cli_json_str("text", outs[i]);
@@ -414,7 +536,11 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
                 continue;
             }
             seen[made++] = out;
-            printf("  %2d. %s%s%s\n", made, g.prime ? g.prime : "", out, known ? "   (in the training data)" : "");
+            if (!dest.out) printf("  %2d. %s%s%s\n", made, g.prime ? g.prime : "", out, known ? "   (in the training data)" : "");
+            if (cli_gen_dest_put(&dest, made, continuation ? NULL : g.prime, out)) {
+                rc = 1;
+                count = made; /* no more: the file could not be written */
+            }
             if (made == 1) cli_json_begin_arr("items");
             cli_json_begin_obj(NULL);
             cli_json_str("text", out);
@@ -428,6 +554,7 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     for (i = 0; i < made; i++) free(seen[i]);
     free(seen);
 out:
+    if (cli_gen_dest_end(&dest)) rc = 1;
     for (i = 0; i < n_stops; i++) free(stops[i]);
     free(prime_buf);
     return rc;

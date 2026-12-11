@@ -380,6 +380,8 @@ int r_generate(cli_state *st, int argc, char **argv) {
     uint64_t seed = 1; /* the server's passages: one per seed, seed + 1, ... (its default and the program's: 1) */
     char *stops[16], *prime_buf = NULL, how[96] = "";
     const char *prime = NULL;
+    cli_gen_dest dest; /* --out and --run: this machine's, never sent */
+    memset(&dest, 0, sizeof dest);
     if (!need_model(st) || need_cap(st, "generate-settings", "generate")) return 1; /* the model's length */
     if (cli_generate_text(argc, argv, &prime, &prime_buf)) return 1; /* the first argument, or --file */
     for (i = 1; i < argc; i++) { /* first: what the request needs from the server */
@@ -387,12 +389,15 @@ int r_generate(cli_state *st, int argc, char **argv) {
             newer = 1;
         if (!strcmp(argv[i], "--count") && i + 1 < argc) count = atoi(argv[i + 1]);
         if (!strcmp(argv[i], "--seed") && i + 1 < argc) cli_parse_u64(argv[i + 1], &seed);
+        if (i + 1 < argc && cli_gen_dest_option(&dest, argv[i], argv[i + 1])) i++;
     }
-    if (newer && need_cap(st, "generate-2", "top-p, several stops or the repetition penalty (generate)")) {
+    if (cli_gen_dest_check(&dest, count) ||
+        (newer && need_cap(st, "generate-2", "top-p, several stops or the repetition penalty (generate)"))) {
         free(prime_buf);
         return 1;
     }
-    stream = nmzp_client_has(remote_client(st), "generate-stream") && count <= 1 && !cli_json_enabled();
+    /* streamed to the screen as it comes; --out: whole, into its file */
+    stream = nmzp_client_has(remote_client(st), "generate-stream") && count <= 1 && !cli_json_enabled() && !dest.out;
 again:
     begin(&r, stream ? "models.generate_stream" : "models.generate");
     nmzp_mw_kstr(&r.w, "name", st->remote.model);
@@ -417,6 +422,10 @@ again:
         }
         if (!strcmp(argv[i], "--continuation")) {
             continuation = 1;
+            continue;
+        }
+        if ((!strcmp(argv[i], "--out") || !strcmp(argv[i], "--run")) && i + 1 < argc) { /* taken above */
+            i++;
             continue;
         }
         if (!strcmp(argv[i], "--escape")) { /* printed here */
@@ -501,7 +510,7 @@ again:
             goto done_rc;
         }
         if (cli_verbose()) printf("(generated on %s%s)\n", cli_remote_where(st), how);
-        k = 0;
+        k = cli_gen_dest_put(&dest, 1, NULL, NULL); /* --run (no --out: the text was the screen's) */
         goto done_rc;
     }
     if (remote_call(st, &r, &rp) != 0) {
@@ -517,9 +526,12 @@ again:
             const nmzp_val *it = nmzp_get(rp.v, "items");
             for (n = 0; it && n < it->n; n++) {
                 int known = 0;
+                const char *t = nmzp_get_str(it->items[n], "text") ? nmzp_get_str(it->items[n], "text") : "";
                 nmzp_get_bool(it->items[n], "known", &known);
-                printf("  %2lu. %s%s\n", (unsigned long)n + 1, nmzp_get_str(it->items[n], "text"),
-                       known ? "   (in the training data)" : "");
+                if (!dest.out) printf("  %2lu. %s%s\n", (unsigned long)n + 1, t, known ? "   (in the training data)" : "");
+                size_t pl = continuation && prime && !strncmp(t, prime, strlen(prime)) ? strlen(prime) : 0;
+                /* the item as the server gives it, the prime first (--continuation: what follows it) */
+                if (cli_gen_dest_put(&dest, (int)n + 1, NULL, t + pl)) break;
             }
             remote_json_val("items", it); /* as locally: {text, known} */
         } else {
@@ -527,10 +539,14 @@ again:
             size_t skip = continuation && prime ? strlen(prime) : 0;
             for (n = 0; tx && n < tx->n; n++) {
                 const char *t = nmzp_str(tx->items[n]) ? nmzp_str(tx->items[n]) : "";
-                if (tx->n > 1) printf("--- seed %llu\n", (unsigned long long)(seed + n)); /* as locally */
-                cli_put_text(strlen(t) >= skip ? t + skip : t, strlen(strlen(t) >= skip ? t + skip : t));
-                printf("\n");
-                if (tx->n == 1) cli_json_str("text", strlen(t) >= skip ? t + skip : t); /* as locally */
+                if (strlen(t) >= skip) t += skip; /* --continuation: what follows the prime */
+                if (!dest.out) { /* on the screen (--out: in its files) */
+                    if (tx->n > 1) printf("--- seed %llu\n", (unsigned long long)(seed + n)); /* as locally */
+                    cli_put_text(t, strlen(t));
+                    printf("\n");
+                }
+                if (tx->n == 1) cli_json_str("text", t); /* as locally */
+                if (cli_gen_dest_put(&dest, (int)n + 1, NULL, t)) break;
             }
             if (tx && tx->n > 1) {
                 cli_json_begin_arr("texts");
@@ -550,10 +566,12 @@ again:
     reply_free(&rp);
     k = 0;
 done_rc:
+    if (cli_gen_dest_end(&dest)) k = 1;
     for (i = 0; i < n_stops; i++) free(stops[i]);
     free(prime_buf);
     return k;
 fail:
+    cli_gen_dest_end(&dest);
     for (i = 0; i < n_stops; i++) free(stops[i]);
     free(prime_buf);
     return 1;

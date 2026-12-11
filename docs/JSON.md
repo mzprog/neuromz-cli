@@ -165,7 +165,8 @@ event with `type`, `layer`, and only what applies (`time_step`, `detail`,
 
 `generate`: one running text: `text` (and `cached_tokens` in a shell
 session); several (`--count`): `texts` (`seed`, `text`); a line-per-item
-model: `items` (`text`, `known`). `chat --say`: the turns (`user`, `agent`, `cached`: positions of the prompt the session's cache gave).
+model: `items` (`text`, `known`). With `--out` or `--run`: `outputs`, one per result (`n`,
+`file`: the file written, `run_exit`: the command's exit code, -1 when none ran). `chat --say`: the turns (`user`, `agent`, `cached`: positions of the prompt the session's cache gave).
 `set` and `show` of a text model: `chat` (`user`, `agent`: the turn format, `""` = none).
 `preset list`: `presets` (`name`, `summary`: the file's first comment, `args`, `newer_shipped`: an edited copy while the program ships another version); `preset show`: `summary`,
 `args`, `training` (the model's training settings, as `show`'s); `preset restore`: `restored` (the names written).

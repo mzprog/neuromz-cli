@@ -591,6 +591,22 @@ output before the first stop text, which is never printed;
 `--continuation` prints only what was generated; `--file` takes a
 text with newlines. The same `--seed` gives the same text.
 
+`--out FILE` writes each result to a file instead of the screen (its
+folders are made), and `--run CMD` runs a command after each one, on this
+machine through its shell, also when the model is on a server:
+
+```sh
+neuromz -m table.nmz generate "table" --temperature 0.8 --count 10 \
+    --out data/generated/table-{n}.txt --run "python3 scripts/convert.py {out}"
+```
+
+With `--count` above 1 the file name needs `{n}`, the result's number
+(1..N); in `--run`, `{out}` is the file just written and `{n}` its number.
+The file holds the text as generated (with `--continuation`, only what
+follows the prime). A command that fails is reported with its exit code,
+the next result goes on, and `generate` then exits 1. Neither option is
+stored in the model or a setting.
+
 A model stores its length, temperature and end text (`new ... --length 120
 --temperature 0.5 --end "_agent_done_"`, or `set length 150`, `set
 temperature 0.5`, `set end "TEXT"`; `none` or `""` removes one): `generate
@@ -600,6 +616,10 @@ N`. The temperature is 0.7 unless the model has one. Generation stops when
 the model writes its end text, which is not printed. `--length`,
 `--temperature` and `--end` on `generate` apply to that run only; `--stop`
 adds stop texts. `chat` and a server's `generate` follow the same rules.
+
+In the shell, `! COMMAND` runs COMMAND through the system's shell (sh; cmd.exe
+on Windows) on this machine, never on a server: `! ls data/generated`.
+Its output shows as it comes, then its exit code when it is not 0.
 
 In the shell the model stays loaded, and a Transformer's cache is kept
 between `generate`s: a text that extends the previous one (its text and
