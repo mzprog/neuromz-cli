@@ -1109,6 +1109,10 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "saved as sm-xor@stage1" "$B" --profile srv status sm-xor
     check 0 "^Trained" "$B" --profile srv -m sm-xor train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --as best
     check 0 "^Tested on" "$B" --profile srv -m sm-xor@best test examples/xor.csv --inputs 0-1 --targets 2
+    # show: the model's name on the server, its version and its saved versions
+    check 0 "^Model sm-xor on server [^ ]* in project [^,]*, version [0-9]*$" "$B" --profile srv -m sm-xor show
+    check 0 "^  saved versions  .*sm-xor@best (v1)" "$B" --profile srv -m sm-xor show
+    check 0 "^Model sm-xor@best (a saved version of sm-xor, read-only) on server " "$B" --profile srv -m sm-xor@best show
     check 1 "is a saved version" "$B" --profile srv -m sm-xor@best train examples/xor.csv --epochs 1
     check 1 "names each stage's version" "$B" --profile srv -m sm-xor train examples/xor.csv "$T/m1.csv" --stages --as a
     check 1 "a name of up to 24" "$B" --profile srv -m sm-xor train examples/xor.csv --as 'a b'
@@ -1352,14 +1356,14 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" --profile srv new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --seed 42 --name sm-names
     check 0 "epochs*" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4
-    # --out and --run with a server's model: the files and the commands are this machine's
-    check 0 "Wrote $T/rgo/n-1.txt.*ran 1 Wrote $T/rgo/n-2.txt.*ran 2" sh -c "'$B' --profile srv -m sm-names generate --count 2 --seed 4 --out '$T/rgo/n-{n}.txt' --run 'echo ran {n}' | tr -d '\r' | tr '\n' ' '"
-    check 0 " 1\. $(cat "$T/rgo/n-1.txt" 2>/dev/null)$" "$B" --profile srv -m sm-names generate --count 2 --seed 4   # the item shown
-    check 0 "^here$" sh -c "printf '! echo here\n' | '$B' --profile srv"   # ! runs here, not on the server
     # a Transformer's schedule on a server: the job follows the run's rate, as locally
     check 0 "^text 16 -> embed 16 -> block 16 -> out 53 " "$B" --profile srv new text 16 16:embed 16 53:out --vocab examples/names_en.txt --items --seed 3 --name sm-tf
     check 0 "running on device .*warm-up [0-9]* batches then cosine to 0.0003 (per batch)" "$B" --profile srv --verbose -m sm-tf train examples/names_en.txt --epochs 1 --lr 0.003
     check 0 "Deleted model sm-tf" "$B" --profile srv models delete sm-tf
+    # --out and --run with a server's model: the files and the commands are this machine's
+    check 0 "Wrote $T/rgo/n-1.txt.*ran 1 Wrote $T/rgo/n-2.txt.*ran 2" sh -c "'$B' --profile srv -m sm-names generate --count 2 --seed 4 --out '$T/rgo/n-{n}.txt' --run 'echo ran {n}' | tr -d '\r' | tr '\n' ' '"
+    check 0 " 1\. $(cat "$T/rgo/n-1.txt" 2>/dev/null)$" "$B" --profile srv -m sm-names generate --count 2 --seed 4   # the item shown
+    check 0 "^here$" sh -c "printf '! echo here\n' | '$B' --profile srv"   # ! runs here, not on the server
     # generation on the server: streamed, top-p, stops, the penalty, a BPE model
     check 0 "Uploaded" "$B" --verbose --profile srv load "$T/b.nmz"
     # without the CRs of Windows on both sides: Git Bash's grep keeps or drops a CR depending on how the

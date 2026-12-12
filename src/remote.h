@@ -39,6 +39,9 @@ void reply_free(reply *rp);
 int server_error(cli_state *st, const reply *rp);
 /* the project requests act in, as a name for messages */
 const char *remote_project(const cli_state *st);
+/* show's first lines for the current model on the server: its name there, the server and project, its version,
+ * and the saved versions of it (NAME@LABEL, with the server's model-versions) */
+void remote_show_heading(cli_state *st);
 /* project use: remembered for this profile in client.state; 0 = ok */
 int remote_remember_project(cli_state *st, const char *project);
 

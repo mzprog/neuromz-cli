@@ -27,6 +27,9 @@ and `--explain`.
   print the schedule the run follows in batches and as a rate, locally
   and (from the job) on a server. char-gpt and arabic-gpt write
   `--min-lr 10%` (the same end rate at their own rates).
+- **`show` of a model on a server** names it there, with its server,
+  project and version, and its saved versions (`NAME@LABEL`); it said
+  `Network (not saved yet)`.
 - **Names for models:** `new ... --name NAME` makes a named model
   locally and on a server. On a server it is a model of the server's store
   from the start (before, a profile or server whose `save` was `client`

@@ -607,6 +607,48 @@ static int need_cap_quiet(cli_state *st, const char *cap) {
     return c && c->connected && !nmzp_client_has(c, cap);
 }
 
+void remote_show_heading(cli_state *st) {
+    const char *name = st->remote.model, *at = strchr(name, '@');
+    size_t base = at ? (size_t)(at - name) : strlen(name);
+    char cursor[80] = "";
+    int n = 0, more = 0;
+    if (at)
+        printf("Model %s (a saved version of %.*s, read-only) on %s in project %s, version %ld\n", name, (int)base, name,
+               cli_remote_where(st), remote_project(st), st->remote.fetched);
+    else
+        printf("Model %s on %s in project %s, version %ld\n", name, cli_remote_where(st), remote_project(st),
+               st->remote.fetched);
+    if (need_cap_quiet(st, "model-versions")) return; /* a server without saved versions */
+    do { /* the saved versions: the models named NAME@LABEL */
+        req r;
+        reply rp;
+        const nmzp_val *it;
+        size_t i;
+        begin(&r, "models.list");
+        nmzp_mw_kint(&r.w, "limit", 1000);
+        if (cursor[0]) nmzp_mw_kstr(&r.w, "cursor", cursor);
+        if (remote_call(st, &r, &rp)) {
+            reply_free(&rp);
+            return; /* the model is shown without them */
+        }
+        it = nmzp_get(rp.v, "items");
+        for (i = 0; it && i < it->n; i++) {
+            const char *v = nmzp_get_str(it->items[i], "name");
+            long long ver = 0;
+            if (!v || strncmp(v, name, base) || v[base] != '@') continue;
+            nmzp_get_int(it->items[i], "version", &ver);
+            if (n < 12) printf("%s%s (v%lld)", n ? ", " : "  saved versions  ", v, ver);
+            else more++;
+            n++;
+        }
+        snprintf(cursor, sizeof cursor, "%s", nmzp_get_str(rp.v, "next") ? nmzp_get_str(rp.v, "next") : "");
+        reply_free(&rp);
+    } while (cursor[0]);
+    if (more) printf(" and %d more (`models` lists them)", more);
+    if (n) printf("\n");
+    else printf("  saved versions  none (`train ... --as LABEL` saves one as %.*s@LABEL)\n", (int)base, name);
+}
+
 /* the columns and windows of a request (PROTOCOL §12.3) */
 void put_selection(nmzp_mw *w, const cli_data_opts *d) {
     static const char *const st_names[] = {"none", "same", "diff"};

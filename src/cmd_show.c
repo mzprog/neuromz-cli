@@ -744,7 +744,10 @@ int cmd_show(cli_state *st, int argc, char **argv) {
         show_filters(st);
         return 0;
     }
-    printf("Network %s%s\n", st->path ? st->path : "(not saved yet)", st->dirty && st->path ? "  [unsaved changes]" : "");
+    if (st->remote.active && st->remote.model[0]) /* a model on a server: its name there and its versions */
+        remote_show_heading(st);
+    else
+        printf("Network %s%s\n", st->path ? st->path : "(not saved yet)", st->dirty && st->path ? "  [unsaved changes]" : "");
     if (nmz_net_layer_count(st->net) > 0) {
         printf("  input        ");
         if (nmz_net_is_sequence(st->net)) {
