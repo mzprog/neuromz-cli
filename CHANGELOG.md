@@ -40,6 +40,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Large uploads no longer stall on a busy 2.1 server; every command works
   on a server; `predict` of a model whose output has several rows.
+- `show device --full` names the protocol version the program and the
+  server speak (1.1 between 2.1 sides, 1.0 with a 2.0 server), and the
+  program's own when local.
 
 **Upgrading**
 
@@ -57,6 +60,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Short by default: the result, with the details behind `--verbose`, `--full`
 and `--explain`.
+
+- **`show device --full` and the protocol:** on a server its `Server:` line
+  gives the version both sides agreed on in the handshake (the smaller
+  minor of the two, PROTOCOL §5.4), with `(this program speaks 1.1)` when
+  the server's is older; it said the server's own, "1.0" even between 2.1
+  sides. Locally a `Program:` line gives the program's version, its
+  protocol and its library. `--json`: `protocol`.
 
 #### Changed
 

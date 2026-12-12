@@ -233,7 +233,7 @@ Device on server 192.168.1.20:6769: cuda (the server's default; --device or `set
   cpu    ready: host CPU (1 thread), CPU kernels fast (avx2+fma)
   cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6143 MiB (5132 free; jobs hold 0.0 MiB, may hold 5132)
          ...
-Server: neuromz-server 2.1.0, protocol 1.0, library 2.1.0; you are alice (session c1)
+Server: neuromz-server 2.1.0, protocol 1.1, library 2.1.0; you are alice (session c1)
 
 $ neuromz --profile gpu new --preset mnist-cnn --name digits
 => server 192.168.1.20:6769 (gpu)

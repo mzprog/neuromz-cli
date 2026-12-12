@@ -6,6 +6,7 @@
  * is about to compute, so `help`, `load` or `show params` never start a GPU,
  * and an "auto" that finds none falls back to the CPU and says why. */
 #include "cli.h"
+#include "nmzp.h"
 
 #include <string.h>
 
@@ -129,6 +130,9 @@ int cli_show_device(cli_state *st) {
     printf("Devices:\n");
     backend_line("cpu");
     backend_line("cuda");
+    /* this program's own versions; with a server, `show device --full` names the protocol both sides speak */
+    printf("Program: neuromz-cli %s, protocol %s, library %s\n", NMZ_CLI_VERSION, NMZP_PROTOCOL, NMZ_VERSION_STRING);
+    cli_json_str("protocol", NMZP_PROTOCOL);
     if (cli_explain())
         printf("Change it with --device auto|cpu|cuda (for one command, or when starting the shell) or `set device D`.\n"
                "Model files are the same on every device: train on one, load on the other.\n");

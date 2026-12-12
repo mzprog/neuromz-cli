@@ -2240,10 +2240,17 @@ static int show_device_remote(cli_state *st) {
     }
     reply_free(&rp);
     begin(&r, "server.info");
-    if (remote_call(st, &r, &rp) == 0)
-        printf("Server: %s %s, protocol %s, library %s; you are %s (session %s)\n", nmzp_get_str(rp.v, "name"),
-               nmzp_get_str(rp.v, "version"), nmzp_get_str(rp.v, "protocol"), nmzp_get_str(rp.v, "library"),
+    if (remote_call(st, &r, &rp) == 0) {
+        /* the protocol both sides speak: the smaller minor of the two (PROTOCOL §5.4), as the handshake agreed it */
+        const nmzp_client *c = remote_client(st);
+        char agreed[16], own[48] = "";
+        snprintf(agreed, sizeof agreed, "%d.%d", c ? c->major : 0, c ? c->minor : 0);
+        if (strcmp(agreed, NMZP_PROTOCOL)) snprintf(own, sizeof own, " (this program speaks %s)", NMZP_PROTOCOL);
+        printf("Server: %s %s, protocol %s%s, library %s; you are %s (session %s)\n", nmzp_get_str(rp.v, "name"),
+               nmzp_get_str(rp.v, "version"), agreed, own, nmzp_get_str(rp.v, "library"),
                nmzp_get_str(nmzp_get(rp.v, "user"), "name"), nmzp_get_str(rp.v, "session"));
+        cli_json_str("protocol", agreed);
+    }
     reply_free(&rp);
     return 0;
 }

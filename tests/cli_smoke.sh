@@ -940,6 +940,7 @@ check 1 "expected 3 columns" "$B" -m "$T/xor.nmz" train "$T/ragged.csv"
 check 0 "^Device: [a-z]*, ready (auto: " "$B" show device   # the device and whether it is ready
 check_not 0 "Devices:\|CPU kernels" "$B" show device
 check 0 "Devices:" "$B" show device --full
+check 0 "^Program: neuromz-cli 2\.[^ ]*, protocol 1\.[0-9]*, library 2\." "$B" show device --full   # its own protocol
 check 0 "cpu    ready" "$B" --device cpu show device --full
 check 0 "^Device: cpu, ready (" "$B" --device=cpu show device
 check 0 "\[yours\]" "$B" --device=cpu show device --full
@@ -1015,6 +1016,9 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^Device: [a-z]*, ready (the server's default" "$B" --profile srv show device
     check 0 "Device on server 127.0.0.1" "$B" --profile srv show device --full
     check 0 "cpu    ready" "$B" --profile srv show device --full
+    # the protocol both sides agreed on: this program's own with a server of the same build
+    OWNP=$(NEUROMZ_CLIENT_CONFIG="$T/none.conf" "$B" show device --full 2>/dev/null | sed -n 's/^Program: .*, protocol \([0-9.]*\),.*/\1/p')
+    check 0 "^Server: .*, protocol $OWNP, library " "$B" --profile srv show device --full
     check 0 "^17 parameters, loss mse, sgd lr 0.5$" "$B" --profile srv new 2 4 1 --name sm-xor   # two lines, as locally
     check 0 "\[default\]" "$B" --profile srv new 2 4 1 --name sm-xor --overwrite --explain --seed 1
     check 0 "built on server 127.0.0.1" "$B" --verbose --profile srv new 2 4 1 --name sm-xor2

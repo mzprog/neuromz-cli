@@ -942,7 +942,7 @@ Device on server 127.0.0.1:6769: cuda (the server's default; --device or `set de
          per-thread GPU states: 1 (0 held by a thread now), 4.0 MiB of the 4.0 MiB held
          GPU driver: native by default (cuDNN 9.28.1 there, 0 convolution calls so far; --gpu-driver chooses per command)
          holding: idle 0 s, released in 1800 s (kept alive 1800 s more)
-Server: neuromz-server 2.1.0, protocol 1.0, library 2.1.0; you are admin (session c4)
+Server: neuromz-server 2.1.0, protocol 1.1, library 2.1.0; you are admin (session c4)
 
 $ neuromz release
 => server 127.0.0.1:6769 (test)
