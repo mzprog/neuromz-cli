@@ -185,6 +185,15 @@ static int term_width(void) {
     return cli_term_width();
 }
 
+/* the line starts on a row of its own: below what was printed last when it did not end its row (the output of a
+   command that does not end in a newline would be drawn over) */
+static void fresh_row(void) {
+    CONSOLE_SCREEN_BUFFER_INFO in;
+    fflush(stdout);
+    if (GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &in) && in.dwCursorPosition.X != 0)
+        fputs("\r\n", stdout);
+}
+
 /* to the start of the line's first row, the rows it took cleared */
 static void screen_home(void) {
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -222,6 +231,15 @@ static void screen_cursor(int er, int ec, int cr, int cc) {
 }
 #else
 static int term_width(void) { return cli_term_width(); }
+
+/* the line starts on a row of its own (see the Windows version): a row's width of spaces, then a carriage return.
+   From the start of a row they fill it, the terminal waits at its edge and the return goes back to its start; from
+   anywhere else they run onto the next row, whose start the return reaches. */
+static void fresh_row(void) {
+    int i;
+    for (i = 0; i < g_width; i++) fputc(' ', stdout);
+    fputc('\r', stdout);
+}
 
 static void screen_home(void) {
     if (g_up > 0) printf("\x1b[%dA", g_up);
@@ -617,6 +635,7 @@ char *cli_edit_line(const char *prompt) {
     g_width = term_width();
     g_up = 0;
     g_rows = 1;
+    fresh_row();
     redraw(prompt, &b);
     for (;;) {
         if (read_key(&k)) { /* the input ended */

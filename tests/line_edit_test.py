@@ -363,6 +363,15 @@ with tempfile.TemporaryDirectory() as d:
           "CJK: a letter inserted among wide characters")
     check(cjk[:-6] + "Q" + cjk[-6:] in out, "CJK: the command gets the line")
 
+    # the next line starts on a row of its own: below a command's output that does not end in a newline (not drawn
+    # over it), and right after one that does (no empty row)
+    for cmd, what in ((b"! printf kept\r", "without a newline"), (b"! echo kept\r", "with a newline")):
+        snaps, out = screen_run([cmd, ("snap", "kept")], d, 30)
+        lines = snaps["kept"][0]
+        at = max(i for i, l in enumerate(lines) if l.startswith(P.strip()))
+        check(at > 0 and lines[at - 1] == "kept" and lines[at] == P.strip() and snaps["kept"][2:] == (at, len(P)),
+              "a command's output %s: the next prompt on the row below it" % what)
+
     # a coloured prompt: its colour codes take no columns
     snaps, out = screen_run([("load " + name).encode(), ("snap", "c"), b"\x1b[D" * 10, ("snap", "cl")], d, 30,
                             colour=True)

@@ -624,7 +624,7 @@ check 0 "^step 1 done in " "$B" -m "$T/asc.nmz" step --text 'two\nlines'
 check_not 1 "^a" "$B" -m "$T/st.nmz" generate 'a\\b' --length 5   # a text the model refuses is not printed
 # generate --out FILE: each result in its file, not on the screen ({n} with --count above 1; folders made);
 # --run CMD after each, through this machine's shell ({out}, {n}); a failing CMD does not stop the next result
-"$B" -m "$T/asc.nmz" generate "ab" --length 8 --seed 4 >"$T/go-screen" 2>&1
+"$B" -m "$T/asc.nmz" generate "ab" --length 8 --seed 4 2>&1 | tr -d '\r' >"$T/go-screen"   # as the file: LF
 check 0 "^Wrote $T/go/one.txt (10 bytes)$" "$B" -m "$T/asc.nmz" generate "ab" --length 8 --seed 4 --out "$T/go/one.txt"
 check 0 "" sh -c "{ cat '$T/go/one.txt'; echo; } | cmp - '$T/go-screen'"   # the text the screen shows
 check 0 "" sh -c "'$B' -m '$T/asc.nmz' generate ab --length 8 --seed 4 --continuation --out '$T/go/c.txt' >/dev/null && printf ab | cat - '$T/go/c.txt' | cmp - '$T/go/one.txt'"
@@ -1347,7 +1347,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "epochs*" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4
     # --out and --run with a server's model: the files and the commands are this machine's
-    check 0 "Wrote $T/rgo/n-1.txt.*ran 1 Wrote $T/rgo/n-2.txt.*ran 2" sh -c "'$B' --profile srv -m sm-names generate --count 2 --seed 4 --out '$T/rgo/n-{n}.txt' --run 'echo ran {n}' | tr '\n' ' '"
+    check 0 "Wrote $T/rgo/n-1.txt.*ran 1 Wrote $T/rgo/n-2.txt.*ran 2" sh -c "'$B' --profile srv -m sm-names generate --count 2 --seed 4 --out '$T/rgo/n-{n}.txt' --run 'echo ran {n}' | tr -d '\r' | tr '\n' ' '"
     check 0 " 1\. $(cat "$T/rgo/n-1.txt" 2>/dev/null)$" "$B" --profile srv -m sm-names generate --count 2 --seed 4   # the item shown
     check 0 "^here$" sh -c "printf '! echo here\n' | '$B' --profile srv"   # ! runs here, not on the server
     # generation on the server: streamed, top-p, stops, the penalty, a BPE model

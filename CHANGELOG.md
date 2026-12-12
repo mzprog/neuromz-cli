@@ -361,7 +361,10 @@ and `--explain`.
   resize while typing (SIGWINCH; the console's size on Windows) reads the
   width again. Each character takes its display width: two columns for CJK
   and other East Asian wide characters, none for a combining mark; the
-  prompt's colour codes take none. `TERM=dumb` reads a plain line.
+  prompt's colour codes take none. `TERM=dumb` reads a plain line. The
+  prompt starts on a row of its own: the last line of a command's output
+  that does not end in a newline (`! type FILE`, `generate --run`) stays on
+  the screen; the prompt had been drawn over it.
 - **`predict --rows` and `predict --data` with a model whose output has
   several rows** (a dense layer on `[H, W]` inputs) printed numbers from
   uninitialised memory after the first samples; the library's batch
