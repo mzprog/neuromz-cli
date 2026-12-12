@@ -12,6 +12,11 @@ and `--explain`.
 
 ### Changed
 
+- **`help new` is short:** the general form, one example per type of
+  network and how to get more; `help new numbers|image|series|text`
+  gives that type's layers and options, then the options of every type.
+  Every example runs as written, and a test keeps every help page well
+  below the length a C compiler must accept in one string.
 - **A Transformer block's heads: one per 64 of its width by default**
   (the library's rule: the most heads up to width/64 that divide the
   width; 256 → 4, 384 → 6, 160 → 2 of 80, below 128 one head), instead of

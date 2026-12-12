@@ -1170,7 +1170,7 @@ static int cmd_options(cli_state *st, int argc, char **argv) {
     (void)st;
     (void)argv;
     if (argc > 1) return fail("usage: options  (the global options)%s", NULL);
-    cli_print_help("options");
+    cli_print_help("options", NULL);
     return 0;
 }
 
@@ -1212,54 +1212,13 @@ static int cmd_quit(cli_state *st, int argc, char **argv) {
 }
 
 static const cmd k_cmds[] = {
-    {"new", cmd_new, "new INPUT LAYER... [options]  |  new STEPSxFEATURES [W:proj] LAYER... W:last HEAD... [options]  |  new text LENGTH WIDTH:embed LAYER... SIZE:out [options]  |  new --preset NAME",
-     "Create a network. INPUT is a size (784) or an image shape (1x28x28, or 28x28).\n"
-     "  Every layer is one argument, NUMBER:type:option=value (only options have defaults):\n"
-     "    N[:ACT][:INIT]                     dense layer of N units, e.g. 64:relu, 10:softmax, 4:tanh:xavier\n"
-     "    F:conv:k=K[:stride=S][:pad=P|same][:ACT][:INIT]   F filters, K = 3 or 3x5, e.g. 8:conv:k=3:relu\n"
-     "    C:pool:k=K[:stride=S][:avg|:max]   pooling (max by default), K = 2 or 2x1; C = the channels in\n"
-     "    W:bn[:momentum=M][:eps=E]          batch normalisation of the width (channels) W it receives\n"
-     "    W:dropout:rate=R                   zeroes the fraction R during training, e.g. 64:dropout:rate=0.25\n"
-     "    'W:res(LAYER,...)'                 y = x + f(x), f the layers in order; W = the width it keeps\n"
-     "  pool, bn, dropout and res keep the width they receive (checked); a flatten precedes dense layers.\n"
-     "  activations: linear sigmoid tanh relu leaky_relu[=ALPHA] softmax gelu gelu_tanh\n"
-     "  inits: auto xavier he (orthogonal: recurrent layers)\n"
-     "  Time series, every layer written:\n"
-     "    new 64x4 32:proj 32 32:heads=4 32:last 1:linear\n"
-     "    32:proj      optional, first: each step's features become 32 numbers, the model's width, with\n"
-     "                 their position [:pos=learned (the default with blocks) | :pos=sin | :pos=none] [:ACT]\n"
-     "    32           a Transformer block, as in text models (needs N:proj before it)\n"
-     "    32:lstm      a recurrent layer (32:rnn, 32:lstm, 32:gru): reads the features directly, no proj needed\n"
-     "    32:last      the last step (32:mean: the mean over the steps); the number = the width it receives\n"
-     "    1:linear     then the dense head, e.g. 16:relu 1:linear\n"
-     "  Text models, every layer written:\n"
-     "    new text 320 64:embed 64 64 96:out --length 120 --end \"_agent_done_\"\n"
-     "    320          the model's maximum text length (a Transformer's context; a recurrent model's\n"
-     "                 training sequence)\n"
-     "    64:embed     characters become 64 numbers, with their position: the model's width\n"
-     "                 [:pos=learned (default) | :pos=sin] [:INIT]\n"
-     "    64           a Transformer block (own LayerNorms; :heads=H: H of width/H, :head_dim=K: width/K of K,\n"
-     "                 both: as written, else 1 per 64 of width; :ff=F (4 x width), gelu; :relu :gelu_tanh :dropout=R)\n"
-     "    64:lstm      a recurrent layer (64:rnn, 64:lstm[:forget_bias=F], 64:gru [:INIT]);\n"
-     "                 64:dropout:rate=R between layers\n"
-     "    96:out       the output: one score per character, the number = the vocabulary's size; the final\n"
-     "                 LayerNorm, then embed's table read backwards (:untied: a table of its own; :nobias)\n"
-     "    --vocab ascii (printable ASCII and newline, the default) | --vocab FILE (the characters of FILE)\n"
-     "    --bpe N (a byte-level BPE of N tokens learned from --vocab FILE) | --tokenizer DIR|FILE.nmz\n"
-     "    --length N, --temperature X (0.7), --end TEXT: stored with the model for generate (`set` changes them)\n"
-     "    --chat-user TEXT, --chat-agent TEXT: chat's turn format, stored with the model (e.g. \"User said:\\n\")\n"
-     "    --seed N (without it, new random weights each time), --items/--no-items, --strip-diacritics\n"
-     "    (Arabic tashkeel + tatweel), --unify-alef (أ إ آ -> ا)\n"
-     "    Transformer defaults: AdamW (weight decay 0.1 on matrices), warm-up 5% then cosine to 10%, clip 1\n"
-     "  Quick mode: new 2 4 1   (defaults chosen; --explain says why, one line per choice).\n"
-     "  Presets (files of these arguments: `help preset`): mnist-mlp mnist-cnn cifar10-cnn names-lstm char-gpt\n"
-     "           arabic-gpt; new --preset NAME [more options]\n"
-     "  options: --loss mse|ce|huber[:delta=D]|gauss|bce|heads (e.g. mse:0-1,bce:2) --normalize none|minmax|zscore\n"
-     "           --seed N; --name NAME [--overwrite]: locally written to NAME.nmz, on a server a model of its store\n"
-     "           --optimizer sgd|adam|adamw --lr X --momentum X --beta1 X --beta2 X --eps X\n"
-     "           --weight-decay X --decay-all --warmup N (batches) | P% (of the run's updates)\n"
-     "           --schedule constant|step|cosine|warmup-cosine --step-size N --gamma X --min-lr X | P%\n"
-     "           --batch N --epochs N --target-loss X --no-shuffle --device auto|cpu|cuda"},
+    {"new", cmd_new, "new INPUT LAYER... [options]",
+     "    new 2 4 1                                       numbers\n"
+     "    new 28x28 8:conv:k=3 8:pool:k=2 10              image\n"
+     "    new 12x5 32:proj 32 32:last 1                   series\n"
+     "    new text 320 64:embed 64 96:out                 text\n"
+     "  Types: numbers, image, series, text\n"
+     "  More: help new <type>"},
     {"show", cmd_show, "show [weights [--out FILE.csv] | filters | vocab | params | device | storage [--detail] [--user U] | gates [--text T | --data FILE] | attention [--text T | --data FILE] | sample N [--data SPEC] | importance --data FILE [--groups SPEC|@FILE] [--repeats N] [--seed N] [--sample N]]",
      "Describe the network; `storage` (on a server) is what you keep there against your quota: models,\n"
      "  datasets and jobs (--detail: each one, largest first; an admin: --user U); nothing is deleted by itself.\n"
@@ -1285,27 +1244,26 @@ static const cmd k_cmds[] = {
      "  Ctrl-C (or `jobs cancel` of a job) keeps the repeats finished by then."},
     {"train", cmd_train, "train DATA... [options]",
      "Train. DATA is a CSV file (first INPUTS columns are inputs, the rest targets; a text label column\n"
-     "  is one-hot encoded), a .nmzd file (`pack`), `mnist` (the training set, after `cmake --build build --target data`)\n"
+     "  is one-hot encoded), a .nmzd file (`pack`), `mnist` (after `cmake --build build --target data`)\n"
      "  or an IDX images file. Several files, a glob ('m*.csv') or @LIST (a file of paths) are one run: each epoch\n"
      "  goes through them in turn (--shuffle-files --seed N: a new order every epoch), with one schedule, one\n"
      "  validation and one early stopping; the best epoch is kept. --lr-steps 1e-3x3,3e-4x3: a rate per run of\n"
      "  epochs. Columns: --inputs/--targets SPEC (index, A-B, NAME, NAME..NAME). Windows of a series: --window N\n"
-     "  [--stride S] [--horizon H] [--series COL] [--window-scale none|minmax|zscore|last] [--scale-columns SPEC]\n"
-     "  [--scale-ref COL] [--scale-targets none|same|diff, or one per target: diff,diff,none] [--window-scale\n"
-     "  minmax:LO,HI] [--scale-only COLS: divided by the window's scale, not shifted] [--window-rows COL: only rows\n"
+     "  [--stride S] [--horizon H] [--series COL] [--window-scale none|minmax|zscore|last|minmax:LO,HI]\n"
+     "  [--scale-columns SPEC] [--scale-ref COL] [--scale-targets none|same|diff, or one per target: diff,diff,none]\n"
+     "  [--scale-only COLS: divided by the window's scale, not shifted] [--window-rows COL: only rows\n"
      "  where COL is nonzero end a window] [--val-window-rows COL: those of the --val-file, which may be the same\n"
-     "  file; default the --window-rows column]. Windows are cut from the series when each batch needs them:\n"
-     "  memory is the series, not the windows. --shuffle-files-from N: the listed order for the epochs before N, then\n"
+     "  file; default the --window-rows column]. Windows are cut as batches need them (memory\n"
+     "  holds the series, not the windows). --shuffle-files-from N: the listed order for the epochs before N, then\n"
      "  a new order every epoch. Normalisation: --normalize-from FILE, --normalize-groups\n"
      "  feature|channel (a warning when it was fitted on few rows). Remotely: --detach (print the job and\n"
      "  return; `jobs wait ID`), --queue-batch B (the job joins batch B, `help batch`), --stages (one job per file,\n"
      "  in order, on the same model: a training plan; `status` follows it; each stage saves MODEL@stageK),\n"
      "  --as LABEL (the result is also saved as the read-only version MODEL@LABEL; with --stages, LABEL,LABEL,...),\n"
-     "  --checkpoint-every N (MODEL@checkpoint every N epochs, readable while it trains; `jobs show ID --json`\n"
-     "  has every epoch). With bce outputs and validation, the AUC per output is printed after training.\n"
+     "  --checkpoint-every N (MODEL@checkpoint every N epochs, readable while it trains). With bce outputs and validation, the AUC per output is printed after training.\n"
      "  Options override the stored config for this run only (use `set` to change it):\n"
      "  --limit N (first N samples) --epochs N --batch N --lr X --optimizer sgd|adam|adamw --schedule ...\n"
-     "  --every N --quiet --header/--no-header. On a terminal one progress line, then a summary line;\n"
+     "  --header/--no-header. On a terminal one progress line, then a summary line;\n"
      "  --verbose: what goes in, the settings, a line per epoch (--every N); --quiet: the summary only.\n"
      "  Warnings (once each): dead relu units, a constant output, huge pre-activations.\n"
      "  Validation: --val F (the last fraction F of DATA; of lines and CSV rows, F of them taken at random) or\n"
@@ -1313,14 +1271,12 @@ static const cmd k_cmds[] = {
      "  --clip X --patience N. A text model's DATA: running text (windows of --seq-len), one item per line (a\n"
      "  model made with --items: every line its own sequence) or a CSV of rows, each input + output from\n"
      "  position 0 with only the output counted in the loss: columns `input` and `output`, or --inputs NAME\n"
-     "  --targets NAME (other columns are ignored; a row longer than the context window is refused).\n"
+     "  --targets NAME (other columns ignored; a row longer than the context is refused).\n"
      "  AdamW: --weight-decay X --decay-all; per-batch schedule: --schedule warmup-cosine --warmup N|P%.\n"
-     "  A warm-up and an end rate given as P% follow the run: --lr X ends at P% of X. --verbose and --explain\n"
-     "  print the schedule the run follows (its warm-up in batches and its end rate).\n"
-     "  --device auto|cpu|cuda: where this run computes (default: the session's, see `show device`); on a\n"
-     "  GPU the line after training reports the GPU memory used. Out of GPU memory: try a smaller --batch.\n"
-     "  Ctrl-C (training here) stops after the batch running and keeps the model as it is: saved to -o FILE, or\n"
-     "  in the shell's session (`save FILE`); one line says where it stopped. A second Ctrl-C ends the program."},
+     "  A warm-up and an end rate as P% follow the run (--lr X ends at P% of X); --verbose and --explain print\n"
+     "  the schedule in batches and as a rate. --device auto|cpu|cuda: where this run computes (`show device`);\n"
+     "  out of GPU memory, try a smaller --batch. Ctrl-C (training here) stops after the running batch and keeps\n"
+     "  the model (-o FILE, or the shell's session), saying where it stopped; a second Ctrl-C ends the program."},
     {"test", cmd_test, "test DATA [--limit N] [--out FILE.csv] [--inputs/--targets/--window ...] [--detach] [--queue-batch B]",
      "Loss and accuracy on a dataset (`mnist` = the 10 000 test images), a confusion matrix for a classifier,\n"
      "  each head's loss for a heads model; --out FILE: every row's predictions beside its targets (%.9g).\n"
@@ -1460,7 +1416,7 @@ static const cmd k_cmds[] = {
      "  e.g. set lr 0.005 batch 16, set temperature 0.5 end \"_done_\"."},
     {"reinit", cmd_reinit, "reinit [SEED]", "Start over with new random weights (without SEED, a random seed; printed, so the weights can be made again)."},
     {"clear", cmd_clear, "clear", "Unload the current network."},
-    {"help", cmd_help, "help [COMMAND]", "Show help."},
+    {"help", cmd_help, "help [COMMAND]  |  help new TYPE", "Show help: the commands, one in full, or new's layers and options for a type of\n  network (numbers, image, series, text)."},
     {"version", cmd_version, "version [--full]", "The program's version; --full: the builds of the program, library and protocol."},
     {"options", cmd_options, "options", "The global options (-m, -o, --json, --verbose, --profile, ...); the same as `help options`."},
     {"quit", cmd_quit, "quit", "Leave the shell (also: exit, Ctrl-D)."},
@@ -1582,6 +1538,80 @@ static const struct {
 
 static int g_help_failed; /* `help NAME` of no command */
 
+/* `help new TYPE`: a type's layers and options, then the options of every type */
+static const struct {
+    const char *name, *usage, *help;
+} k_new_help[] = {
+    {"numbers", "new SIZE LAYER... [options]",
+     "A network on rows of numbers: SIZE inputs, then dense layers, the last one the output.\n"
+     "    new 2 4 1                  quick mode: defaults chosen (--explain says why, one line per choice)\n"
+     "    new 4 16:relu 3:softmax --loss ce\n"
+     "  Every layer is one argument, NUMBER:type:option=value (only options have defaults):\n"
+     "    N[:ACT][:INIT]             a dense layer of N units, e.g. 64:relu, 10:softmax, 4:tanh:xavier\n"
+     "    W:bn[:momentum=M][:eps=E]  batch normalisation of the width W it receives\n"
+     "    W:dropout:rate=R           zeroes the fraction R during training, e.g. 64:dropout:rate=0.25\n"
+     "    'W:res(LAYER,...)'         y = x + f(x), f the layers in order; W = the width it keeps\n"
+     "  bn, dropout and res keep the width they receive (checked).\n"
+     "  activations: linear sigmoid tanh relu leaky_relu[=ALPHA] softmax gelu gelu_tanh; inits: auto xavier he\n"
+     "  Preset: mnist-mlp (new --preset NAME; `help preset`)"},
+    {"image", "new CxHxW|HxW LAYER... [options]",
+     "A network on images: CxHxW (channels x height x width, 3x32x32) or HxW (one channel, 28x28).\n"
+     "    new 28x28 8:conv:k=3 8:pool:k=2 10\n"
+     "    new 3x32x32 16:conv:k=3:pad=same:relu 16:bn 16:pool:k=2 10:softmax\n"
+     "  Every layer is one argument, NUMBER:type:option=value (only options have defaults):\n"
+     "    F:conv:k=K[:stride=S][:pad=P|same][:ACT][:INIT]   F filters, K = 3 or 3x5, e.g. 8:conv:k=3:relu\n"
+     "    C:pool:k=K[:stride=S][:avg|:max]   pooling (max by default), K = 2 or 2x1; C = the channels in\n"
+     "    W:bn, W:dropout:rate=R, 'W:res(LAYER,...)'   as for numbers (`help new numbers`), W the channels\n"
+     "    N[:ACT][:INIT]             dense layers last, the last one the output; a flatten comes before them\n"
+     "  activations: linear sigmoid tanh relu leaky_relu[=ALPHA] softmax gelu gelu_tanh; inits: auto xavier he\n"
+     "  Presets: mnist-cnn cifar10-cnn (new --preset NAME; `help preset`)"},
+    {"series", "new STEPSxFEATURES [W:proj] LAYER... W:last|W:mean HEAD... [options]",
+     "A network on time series: STEPS steps of FEATURES numbers each, every layer written.\n"
+     "    new 12x5 32:proj 32 32:last 1\n"
+     "    new 64x4 32:lstm 32:last 16:relu 1:linear\n"
+     "    32:proj      optional, first: each step's features become 32 numbers, the model's width, with\n"
+     "                 their position [:pos=learned (the default with blocks) | :pos=sin | :pos=none] [:ACT]\n"
+     "    32           a Transformer block (needs N:proj before it); its heads as in text models (`help new\n"
+     "                 text`); :ff=F, gelu; :relu :gelu_tanh :dropout=R\n"
+     "    32:lstm      a recurrent layer (32:rnn, 32:lstm[:forget_bias=F], 32:gru): reads the features\n"
+     "                 directly, no proj needed; 'W:res(LAYER,...)' takes blocks and recurrent layers\n"
+     "    32:last      the last step (32:mean: the mean over the steps); the number = the width it receives\n"
+     "    HEAD         then dense layers, as for numbers, e.g. 16:relu 1:linear"},
+    {"text", "new text LENGTH WIDTH:embed LAYER... SIZE:out [options]",
+     "A network on text (characters or BPE tokens), every layer written.\n"
+     "    new text 320 64:embed 64 96:out\n"
+     "    new text 320 64:embed 64 64 96:out --length 120 --end \"_agent_done_\"\n"
+     "    320          the model's maximum text length (a Transformer's context; a recurrent model's\n"
+     "                 training sequence)\n"
+     "    64:embed     characters become 64 numbers, with their position: the model's width\n"
+     "                 [:pos=learned (default) | :pos=sin] [:INIT]\n"
+     "    64           a Transformer block (its own LayerNorms): one head per 64 of width; :heads=H, H heads\n"
+     "                 of width/H; :head_dim=K, width/K heads of K; both: as written. :ff=F (4 x width),\n"
+     "                 gelu; :relu :gelu_tanh :dropout=R\n"
+     "    64:lstm      a recurrent layer (64:rnn, 64:lstm[:forget_bias=F], 64:gru [:INIT]);\n"
+     "                 64:dropout:rate=R between layers\n"
+     "    96:out       the output: one score per character, the number = the vocabulary's size; the final\n"
+     "                 LayerNorm, then embed's table read backwards (:untied: a table of its own; :nobias)\n"
+     "  --vocab ascii (printable ASCII and newline, the default) | --vocab FILE (the characters of FILE)\n"
+     "  --bpe N (a byte-level BPE of N tokens learned from --vocab FILE) | --tokenizer DIR|FILE.nmz\n"
+     "  --length N, --temperature X (0.7), --end TEXT: stored with the model for generate (`set` changes them)\n"
+     "  --chat-user TEXT, --chat-agent TEXT: chat's turn format, stored with the model (e.g. \"User said:\\n\")\n"
+     "  --items/--no-items, --strip-diacritics (Arabic tashkeel + tatweel), --unify-alef (أ إ آ -> ا)\n"
+     "  Transformer defaults: AdamW (weight decay 0.1 on matrices), warm-up 5% then cosine to 10%, clip 1\n"
+     "  Presets: names-lstm char-gpt arabic-gpt (new --preset NAME; `help preset`)"},
+};
+
+static const char k_new_options_help[] =
+    "  Options of every type:\n"
+    "    --seed N (without it, new random weights each time)   --explain: one line per choice, with why\n"
+    "    --name NAME [--overwrite]: locally written to NAME.nmz, on a server a model of its store (-o FILE: a file)\n"
+    "    --loss mse|ce|huber[:delta=D]|gauss|bce|heads (e.g. mse:0-1,bce:2) --normalize none|minmax|zscore\n"
+    "    --optimizer sgd|adam|adamw --lr X --momentum X --beta1 X --beta2 X --eps X\n"
+    "    --weight-decay X --decay-all --warmup N (batches) | P% (of the run's updates)\n"
+    "    --schedule constant|step|cosine|warmup-cosine --step-size N --gamma X --min-lr X | P%\n"
+    "    --batch N --epochs N --target-loss X --no-shuffle --device auto|cpu|cuda\n"
+    "    --preset NAME: a preset's arguments, then the ones after it (`help preset`)\n";
+
 /* `help`: the commands by group, one line each; `help COMMAND`: its usage and details */
 static const struct {
     const char *group, *name, *summary;
@@ -1646,9 +1676,27 @@ static const char k_options_help[] =
     "  --marker TEXT     a piped shell prints TEXT after each command (for a program driving it)\n"
     "In the shell: `load FILE` for -m, `save FILE` for -o, `project use NAME` for --project, `set device D`.\n";
 
-void cli_print_help(const char *topic) {
+void cli_print_help(const char *topic, const char *sub) {
     size_t i;
     const char *group = "";
+    if (sub) { /* help new TYPE: the only command with pages of its own */
+        for (i = 0; topic && !strcmp(topic, "new") && i < sizeof k_new_help / sizeof k_new_help[0]; i++)
+            if (!strcmp(k_new_help[i].name, sub)) {
+                printf("usage: %s\n%s\n%s", k_new_help[i].usage, k_new_help[i].help, k_new_options_help);
+                cli_json_str("command", topic);
+                cli_json_str("type", sub);
+                cli_json_str("usage", k_new_help[i].usage);
+                cli_json_str("details", k_new_help[i].help);
+                cli_json_str("options", k_new_options_help);
+                return;
+            }
+        if (topic && !strcmp(topic, "new"))
+            fprintf(stderr, "error: no help for new '%s'\nhint: the types are numbers, image, series, text\n", sub);
+        else
+            fprintf(stderr, "error: no help for '%s %s'\nhint: `help %s`\n", topic, sub, topic);
+        g_help_failed = 1;
+        return;
+    }
     if (topic && (!strcmp(topic, "options") || !strcmp(topic, "global"))) {
         fputs(k_options_help, stdout);
         return;
@@ -1694,9 +1742,9 @@ void cli_print_help(const char *topic) {
 
 static int cmd_help(cli_state *st, int argc, char **argv) {
     (void)st;
-    if (argc > 2) return fail("usage: help [COMMAND]%s", NULL);
+    if (argc > 3) return fail("usage: help [COMMAND]  |  help new TYPE%s", NULL);
     g_help_failed = 0;
-    cli_print_help(argc == 2 ? argv[1] : NULL);
+    cli_print_help(argc >= 2 ? argv[1] : NULL, argc == 3 ? argv[2] : NULL);
     return g_help_failed;
 }
 

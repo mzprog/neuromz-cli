@@ -5,7 +5,7 @@
  * (nmz_model_new), so the program and neuromz-server
  * build the same model in the same words; this file adds what belongs to
  * the program: --device, the device line, and the note about -o. The
- * grammar is listed in `help new` and in the library's docs/FORMATS.md. */
+ * grammar is listed in `help new TYPE` and in the library's docs/FORMATS.md. */
 #include "cli.h"
 #include "nmzp.h" /* nmzp_sha256_hex: the presets' hashes */
 

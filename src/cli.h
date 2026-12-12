@@ -392,7 +392,7 @@ void cli_print_new_summary(const char *const *descs, const char *const *types, i
 /* Run one command (argv[0] is the command name). Returns 0 on success. */
 int cli_run(cli_state *st, int argc, char **argv);
 void cli_state_free(cli_state *st);
-void cli_print_help(const char *topic);
+void cli_print_help(const char *topic, const char *sub); /* sub: help new TYPE */
 
 /* print.c: the symbols, the rule, and the library's views (nmz_explain_*) to standard output */
 typedef nmz_explain_opts print_opts; /* the views' choices (rows, terms, --full, --at C,Y,X) */

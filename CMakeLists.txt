@@ -184,6 +184,10 @@ if(NMZ_SH)
   add_test(NAME cli_smoke COMMAND ${NMZ_SH} tests/cli_smoke.sh $<TARGET_FILE:neuromz_cli>
            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
   set_tests_properties(cli_smoke PROPERTIES FIXTURES_REQUIRED built)
+  # every help page well below C99's 4,095-character string literal, and new's examples run as written
+  add_test(NAME help_pages COMMAND ${NMZ_SH} tests/help_pages_test.sh $<TARGET_FILE:neuromz_cli>
+           WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+  set_tests_properties(help_pages PROPERTIES FIXTURES_REQUIRED built)
   if(NMZ_SERVER) # the remote section starts this server on a random port
     set_property(TEST cli_smoke APPEND PROPERTY ENVIRONMENT "NMZ_SERVER=${NMZ_SERVER}")
   endif()
