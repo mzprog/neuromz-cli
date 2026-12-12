@@ -683,9 +683,9 @@ check 0 " 3\. " "$B" -m "$T/nl.nmz" generate --count 3 --new-only
 check 0 "the 8 largest" "$B" -m "$T/nl.nmz" trace --text "Anna"
 check 0 "val accuracy" "$B" -m "$T/nl.nmz" train examples/names_en.txt --limit 100 --epochs 1
 check 0 "" sh -c "\"$B\" --verbose -m \"$T/nl.nmz\" train examples/names_en.txt --limit 50 --epochs 1 | grep 'adam lr' | grep -v 'sgd lr'"
-check 1 "give --data FILE" "$B" -m tests/data/v3_phase4_names_en.nmz generate --new-only --length 20   # a phase-4 file
-check 0 " 3\. " "$B" -m tests/data/v3_phase4_names_en.nmz generate --new-only --count 3 --data examples/names_en.txt --length 20
-check 1 "no output length" "$B" -m tests/data/v3_phase4_names_en.nmz generate --count 3   # an old file stores none
+check 1 "give --data FILE" "$B" -m tests/data/v3_names_en.nmz generate --new-only --length 20   # a file of an older library
+check 0 " 3\. " "$B" -m tests/data/v3_names_en.nmz generate --new-only --count 3 --data examples/names_en.txt --length 20
+check 1 "no output length" "$B" -m tests/data/v3_names_en.nmz generate --count 3   # an old file stores none
 check 0 " 4\. " "$B" -m "$T/nl.nmz" generate --count 4 --seed 3
 check 0 "gru Tx8->Tx6" "$B" new --explain text 16 8:embed 6:gru 53:out --vocab examples/names_en.txt --epochs 2 --length 20 --seed 42 -o "$T/ng.nmz"
 check 0 ", val [0-9]" "$B" -m "$T/ng.nmz" train examples/names_en.txt --limit 100 -o "$T/ng.nmz"

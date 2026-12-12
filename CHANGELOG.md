@@ -7,10 +7,58 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## 2.1.0 — unreleased
 
+### Release notes
+
+**New**
+
+- `import` reads GGUF (float and quantised), PyTorch `.bin`, ONNX and
+  safetensors weights, locally and on a server; `chat` works with any text
+  model, in its own turn format, on the CPU, the GPU and a server.
+- Every view (`trace`, `step`, `gradcheck`, `show attention`, `compare`)
+  works for every text model, BPE tokenizers included.
+- `generate --out FILE` and `--run CMD`; `! COMMAND` in the shell; named
+  models (`new ... --name NAME`); `train A B C --stages`, job tags and
+  `status`; presets as files you own.
+
+**Changed**
+
+- Short by default: the result, with the details behind `--verbose`,
+  `--full` and `--explain`; `--json` prints one object per run; a remote
+  run says once where it runs (`=> server HOST:PORT (profile)`).
+- Every layer is written `NUMBER:type:option=value`, and text and
+  time-series models layer by layer; an older form is refused with the
+  same command written the new way.
+- `help new` is short; `help new numbers|image|series|text` gives a
+  type's layers and options.
+- A Transformer block has one head per 64 of its width by default; a run's
+  warm-up and end rate are shares of the run.
+- Every new model starts from random weights unless `--seed N` is given.
+- `generate "TEXT"` replaces `--prime`; `import` replaces `import-gpt2`;
+  `--out FILE` replaces `trace --json FILE` and `show weights --csv FILE`.
+
+**Fixed**
+
+- Large uploads no longer stall on a busy 2.1 server; every command works
+  on a server; `predict` of a model whose output has several rows.
+
+**Upgrading**
+
+- Transformer blocks of width 128 or more written without `heads=` now
+  get more heads, one per 64 of the width (256 → 4); the parameter count
+  is the same, and stored models keep the heads they were saved with.
+- 2.0 programs and servers can still stall on uploads to a busy disk:
+  the fix needs both sides at 2.1.
+- The protocol is 1.1: 2.0 and 2.1 programs and servers still talk to
+  each other, and what 2.1 adds is announced as capabilities.
+- Scripts that read `--json` follow its new shape (docs/JSON.md, "Changes
+  from 2.0.0").
+
+### Every change
+
 Short by default: the result, with the details behind `--verbose`, `--full`
 and `--explain`.
 
-### Changed
+#### Changed
 
 - **`help new` is short:** the general form, one example per type of
   network and how to get more; `help new numbers|image|series|text`
@@ -332,7 +380,7 @@ and `--explain`.
   Only `chat` and `import` stay local. `train FILE.csv` on a text model
   works remotely too.
 
-### Added
+#### Added
 
 - **`generate --out FILE` and `--run CMD`:** `--out` writes each result to
   FILE instead of the screen (with `--continuation`, only what follows the
@@ -378,7 +426,7 @@ and `--explain`.
   a second Ctrl-C ends the program, `jobs wait` detaches and says how to follow the job again;
   `cli_smoke.sh` checks training's Ctrl-C with SIGINT on Linux and macOS.
 
-### Fixed
+#### Fixed
 
 - **The shell's line editor and long commands:** a command longer than the
   terminal's width is drawn once, over as many rows as it takes; before,

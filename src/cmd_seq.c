@@ -472,7 +472,13 @@ int cmd_compare(cli_state *st, int argc, char **argv) {
            nmz_net_unit_name(ms[0].net, 0));
     printf("text (%d steps; the models predict the last %s from all before it):\n  ", T, nmz_net_unit_name(ms[0].net, 0));
     fwrite(ts.s, 1, ts.len, stdout);
-    printf("\n\nmodels (recurrent layer %ld of each):\n", layer_n);
+    for (k = 0, i = 0; i < nm; i++) k += !strcmp(ms[i].sv.kind, "gpt");
+    if (k == nm)
+        printf("\n\nmodels (the input of the first block of each):\n");
+    else if (k)
+        printf("\n\nmodels (recurrent layer %ld of each; a Transformer at the input of its first block):\n", layer_n);
+    else
+        printf("\n\nmodels (recurrent layer %ld of each):\n", layer_n);
     cli_json_begin_arr("models");
     for (i = 0; i < nm; i++) {
         printf("  %c  %-20s %-36s loss of the last prediction %.3f\n", ms[i].letter, base_name(ms[i].path), ms[i].desc,

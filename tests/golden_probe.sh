@@ -73,9 +73,9 @@ run gpt2_tr   -m u0.nmz train names_ar.txt --epochs 1 --quiet -o u1.nmz
 run gpt2_gen  -m u1.nmz generate --seed 9 --length 50 --context 8
 run preset    new text 32 32:embed 32:heads=4:ff=96:dropout=0.1 32:heads=4:ff=96:dropout=0.1 53:out --vocab names_en.txt --items --lr 0.01 --batch 16 --epochs 40 --seed 42 -o p0.nmz
 run preset_tr -m p0.nmz train names_en.txt --epochs 1 --limit 400 --quiet -o p1.nmz
-run fixtures1 -m "$repo"/tests/data/v3_phase4_names_en.nmz generate --seed 1 --length 50
-run fixtures2 -m "$repo"/tests/data/v3_phase3_names_ar.nmz generate --seed 1 --length 50
-run fixtures3 -m "$repo"/tests/data/v3_phase2_iris.nmz test iris.csv
+run fixtures1 -m "$repo"/tests/data/v3_names_en.nmz generate --seed 1 --length 50
+run fixtures2 -m "$repo"/tests/data/v3_names_ar.nmz generate --seed 1 --length 50
+run fixtures3 -m "$repo"/tests/data/v3_iris.nmz test iris.csv
 rm -f xor.csv xor_and.csv iris.csv names_en.txt names_ar.txt
 if command -v sha256sum >/dev/null 2>&1; then sum="sha256sum"; else sum="shasum -a 256"; fi # macOS: shasum
 # shellcheck disable=SC2046

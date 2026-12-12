@@ -46,7 +46,7 @@ qv=$(sed -n 's/.*; protocol \([^ ,]*\), build .*/\1/p' "$T/v")
 sed "s/^neuromz-cli [^ ]* (build \([^;]*\); library [^ ,]*, build \([^;]*\); protocol [^ ,]*, build /neuromz-cli $pv (build \1; library $lv, build \2; protocol $qv, build /" \
     "$repo/docs/QUICKSTART.md" >"$T/guide.md"
 G=$T/guide.md
-grep -q "^neuromz-cli $pv (build 0a5828b" "$G" || { echo "quickstart_check_test: the guide's --version line was not found" >&2; exit 2; }
+grep -q "^neuromz-cli $pv (build [0-9a-f]* [0-9-]*; library $lv, build " "$G" || { echo "quickstart_check_test: the guide's --version line was not found" >&2; exit 2; }
 
 run "$G"
 rc=$?

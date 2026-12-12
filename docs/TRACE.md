@@ -37,20 +37,17 @@ part of the way there:
 
 ```
 $ neuromz new 2 2 1 --seed 1 -o xor.nmz
-…
-Created a network with 9 parameters.
+Network: dense 2->2 tanh, dense 2->1 sigmoid
+9 parameters, loss mse, sgd lr 0.5
 Saved to xor.nmz
 
 $ neuromz -m xor.nmz train xor.csv --epochs 100 -o xor.nmz
-Training on xor.csv: 4 samples, 2 input(s), 1 output(s)
-  device: cpu [auto] no usable GPU, using the CPU
-  sgd lr 0.5, momentum 0.9, batch 32, max epochs 100, target loss 0.001, shuffle on
-  (batch 32 > 4 samples: using the full dataset as one batch)
-  …
-Stopped at the epoch limit (100): loss 0.0358755 > target 0.001, accuracy 100.0% on the training set, 0.0s
-  hint: try more epochs (--epochs), another learning rate (--lr), more hidden units, or a looser --target-loss
+Trained 100 epochs: loss 0.0358755 (target 0.001 not reached), accuracy 100.0%, 0.0s
 Saved to xor.nmz
 ```
+
+(SGD with momentum 0.9, the 4 samples in one batch: one step per epoch;
+`--verbose` shows the settings and the epochs.)
 
 (With 2 hidden units, XOR depends on the start: seed 1 converges if
 trained to the end; with seed 42 this network stays at 50%.)
@@ -235,22 +232,21 @@ as `trace` (headed `STEP for one sample`, and `WEIGHT UPDATE` without
 
 ```
 $ neuromz -m xor.nmz step 1 0 --target 1 -o xor-step.nmz
-step 173 done in 0.00 s, loss 0.001067 -> 0.001042
+step 101 done in 0.00 s, loss 0.02035 -> 0.01604
 Saved to xor-step.nmz
 
 $ neuromz -m xor-step.nmz trace 1 0 --target 1
 …
 LOSS  (mse)
   L = ½ Σ_k (y_k − t_k)²       y = network output, t = target
-  (y_1 − t_1)² = (0.9543 − 1.0000)² = 0.0021
-  L = ½ · 0.0021 = 0.0010
+  (y_1 − t_1)² = (0.8209 − 1.0000)² = 0.0321
+  L = ½ · 0.0321 = 0.0160
 …
 ```
 
-After one step on this sample the output rose from 0.9538 to 0.9543 and
-the loss fell from 0.00106708 to 0.00104239. (Step 173: the model had
-made 172 steps in training, one per epoch, since the 4 samples fit in one
-batch.)
+After one step on this sample the output rose from 0.7983 to 0.8209 and
+the loss fell from 0.02035 to 0.01604. (Step 101: the model had made 100
+steps in training, one per epoch, since the 4 samples fit in one batch.)
 
 ## 2. A convolution
 
@@ -277,16 +273,12 @@ below less readable):
 
 ```
 $ neuromz new 1x5x5 2:conv:k=3:relu 2:softmax --normalize none --lr 0.01 --epochs 300 --seed 1 -o lines.nmz
-Input 1x5x5   1 channel(s) of 5x5 per sample
-  conv 1x5x5->2x3x3        2x 3x3 relu     [yours]   max(0,z): cheap and does not saturate for z > 0 (units can die)
-  flatten 2x3x3->18                        [auto]    dense layers need a flat vector: the maps are laid out in one row
-  output 18->2             softmax         [yours]   probabilities over classes that sum to 1
-…
-Created a network with 58 parameters.
+Network: conv2d 1x5x5->2x3x3 relu, flatten 2x3x3->18, dense 18->2 softmax
+58 parameters, loss cross_entropy, adam lr 0.01
+Saved to lines.nmz
 
 $ neuromz -m lines.nmz train lines.csv -o lines.nmz
-…
-Converged after 87 epoch(s): loss 0.0695926 <= target 0.07, accuracy 100.0% on the training set, 0.2s
+Converged after 87 epochs: loss 0.0695926 <= 0.07, accuracy 100.0%, 0.2s
 Saved to lines.nmz
 ```
 
@@ -460,17 +452,14 @@ text 16 -> embed 16 -> block 16 -> out 53   (4,469 parameters)
 Saved to tf.nmz
 
 $ neuromz -m tf.nmz train names_en.txt --epochs 1 --warmup 8 --lr 0.01 -o tf.nmz
-Training on names_en.txt: 2257 samples, 16 input(s), 53 output(s)
-  …
-  epoch      1   loss 2.5944     (ppl  13.39)  val 2.6199    (ppl  13.73) *  val accuracy  20.8%  clipped 1   lr 0.000108    2.5s
-Finished 1 epoch(s): loss 2.59444, accuracy  21.5% on the training set, 2.6s
-  validation (last 10% of the data): loss 2.61986, perplexity 13.734, accuracy 20.8%
+5163 lines: 4647 train, 516 validate (taken at random; --val 0: all of them train)
+Trained 1 epoch: loss 2.25559, val 2.25391, val accuracy 27.9%, 2.5s
 Saved to tf.nmz
 ```
 
-A perplexity of 13.7 means the model is about as unsure as a uniform
-choice among 14 of the 53 characters: it has learned something, not
-much. That is enough to show the mechanism.
+A validation loss of 2.254 is a perplexity of 9.5 (e^2.254): the model is
+about as unsure as a uniform choice among 10 of the 53 characters. It has
+learned something, not much. That is enough to show the mechanism.
 
 ### `trace --text`
 
@@ -493,9 +482,9 @@ position table):
 ```
 EMBEDDING + POSITION   x_t = e_t + p_t: what the character is, plus where it is
   e_t = W_emb[id_t] (16 numbers);  p_t = learned row t of P
-  t=0   A  e = [-0.385, -0.053, 0.047, -0.016, ...]   p = [-0.043, 0.092, -0.005, -0.062, ...]
-  t=1   n  e = [0.149, -0.017, 0.354, 0.171, ...]   p = [-0.040, 0.071, 0.039, -0.004, ...]
-  t=2   n  e = [0.149, -0.017, 0.354, 0.171, ...]   p = [-0.106, 0.050, 0.083, -0.084, ...]
+  t=0   A  e = [-0.355, -0.081, 0.137, -0.065, ...]   p = [-0.007, -0.047, -0.086, 0.169, ...]
+  t=1   n  e = [-0.098, -0.026, 0.208, -0.007, ...]   p = [-0.115, -0.030, 0.145, 0.106, ...]
+  t=2   n  e = [-0.098, -0.026, 0.208, -0.007, ...]   p = [-0.285, 0.088, 0.042, -0.011, ...]
   …
 ```
 
@@ -506,23 +495,23 @@ position and the head with the largest single weight there (`--pos`,
 `--layer`, `--head` choose others):
 
 ```
-ATTENTION AT ONE POSITION   layer 1 of 1, head 2 of 2 (--layer, --head, --pos)
+ATTENTION AT ONE POSITION   layer 1 of 1, head 1 of 2 (--layer, --head, --pos)
   query position 7 = 'l' (the model has read up to here and predicts the next character)
-  q = x·W_q + b_q   (8 numbers per head; head 2's part):  q = [-0.930, 0.375, 1.497, 0.675, 0.945, 1.541, 0.872, 0.118]
+  q = x·W_q + b_q   (8 numbers per head; head 1's part):  q = [-0.818, 0.302, -1.662, 1.156, 0.619, 0.072, -0.346, 0.250]
 
   for every position j <= 7:  score s_j = q·k_j / √8 = q·k_j / 2.828,  weight a_j = e^s_j / Σ e^s_i
 
      j  char  k_j (first 3)                     score s_j   weight a_j
-     0  A     [-1.826, 0.348, -0.365, ...]         1.634      0.421  █████████████  <- largest
-     1  n     [-0.567, -1.230, -0.587, ...]       -0.311      0.060  ██
-     2  n     [-0.510, -1.218, -0.606, ...]       -0.045      0.078  ██
-     3  a     [0.627, -0.680, 0.390, ...]         -0.216      0.066  ██
-     4  b     [-0.488, 0.785, -0.923, ...]        -0.786      0.037  █
-     5  e     [0.734, -0.178, 0.988, ...]          0.820      0.186  ██████
-     6  l     [1.087, -0.415, 1.061, ...]         -0.071      0.076  ██
-     7  l     [0.902, -0.629, 0.845, ...]         -0.099      0.074  ██
+     0  A     [0.064, 0.283, -0.088, ...]         -0.824      0.024  █
+     1  n     [-2.537, -0.340, 0.782, ...]         0.807      0.121  ████
+     2  n     [-1.881, 0.539, 0.478, ...]          0.619      0.100  ███
+     3  a     [-1.605, -1.220, 0.799, ...]         0.078      0.058  ██
+     4  b     [-0.063, 0.209, -0.292, ...]         0.633      0.102  ███
+     5  e     [-2.218, -1.778, -0.028, ...]        1.032      0.151  █████
+     6  l     [-1.775, -0.661, -0.098, ...]        1.399      0.219  ███████
+     7  l     [-1.633, -0.800, -0.477, ...]        1.429      0.225  ███████  <- largest
 
-  why 'A' at 0: q·k = Σ q_d·k_d = 4.621; the largest terms: d=1: -0.930·-1.826 = 1.698, d=5: 0.945·1.364 = 1.289, d=7: 0.872·1.423 = 1.241
+  why 'l' at 7: q·k = Σ q_d·k_d = 4.042; the largest terms: d=1: -0.818·-1.633 = 1.336, d=5: 0.619·2.005 = 1.241, d=3: -1.662·-0.477 = 0.793
 ```
 
 * Each position's vector (after the block's LayerNorm) is projected three
@@ -530,25 +519,26 @@ ATTENTION AT ONE POSITION   layer 1 of 1, head 2 of 2 (--layer, --head, --pos)
   offer") and a value `v` ("what do I pass on"), split into heads of 8
   numbers.
 * The score of position j is the dot product `q·k_j` divided by √8 (the
-  head size). Check the winner: `4.621 / 2.828 = 1.634`.
-* The softmax turns the scores into weights that sum to 1. Here head 2
-  puts 42% of its attention on the first character, 'A', and 19% on 'e'.
+  head size). Check the winner: `4.042 / 2.828 = 1.429`.
+* The softmax turns the scores into weights that sum to 1. Here head 1
+  puts 23% of its attention on the query's own position, the second 'l',
+  22% on the 'l' before it and 15% on 'e'.
 * Only positions `j ≤ 7` exist for this query: a position may not look at
   the future (the causal mask). At an earlier position the masked ones
   are listed: `--pos 3` prints
   `4..7    masked: bell -> score -∞, weight 0 (a position may not look at the future)`.
-* "why 'A'" lists the largest terms of the dot product: which of the 8
+* "why 'l'" lists the largest terms of the dot product: which of the 8
   dimensions made the score.
 
 **The weighted sum.** The head's output is the values mixed by those
 weights:
 
 ```
-  context c = Σ_j a_j·v_j  (the values, mixed by the weights) = [-0.393, 0.471, 0.590, -0.263, 0.425, 1.498, -0.081, -1.155]
+  context c = Σ_j a_j·v_j  (the values, mixed by the weights) = [-0.289, -0.690, -0.624, 0.078, -0.813, -0.197, -0.366, -0.037]
   the largest contributions a_j·v_j:
-    0.421 · v_0 = [-0.567, 0.357, 0.440, -0.117, ...]   (A)
-    0.186 · v_5 = [0.315, 0.005, 0.123, -0.084, ...]   (e)
-    0.078 · v_2 = [-0.056, 0.082, -0.036, -0.054, ...]   (n)
+    0.225 · v_7 = [-0.209, -0.452, -0.217, 0.032, ...]   (l)
+    0.219 · v_6 = [-0.180, -0.360, -0.206, 0.042, ...]   (l)
+    0.151 · v_5 = [0.228, 0.139, -0.163, 0.016, ...]   (e)
 ```
 
 The trace goes on with the other heads at the same position, a heatmap
@@ -557,23 +547,23 @@ the residual stream, the prediction and the gradient path:
 
 ```
 ALL HEADS OF LAYER 1 AT POSITION 7   the three positions each head weighs most
-  head 1:   'n'@2 0.381   'n'@1 0.361   'l'@6 0.067
-  head 2:   'A'@0 0.421   'e'@5 0.186   'n'@2 0.078
+  head 1:   'l'@7 0.225   'l'@6 0.219   'e'@5 0.151
+  head 2:   'n'@2 0.171   'l'@6 0.162   'l'@7 0.160
 …
 THE RESIDUAL STREAM AT POSITION 7
   each block adds to the vector it receives (the residual stream): h = x + attn, y = h + ffn
 
   block         |x|    +|attn|      |h|     +|ffn|      |y|   cos(x,y)   attn share
-  1           0.851      3.085    3.338      8.450   10.812      0.421          27%
+  1           1.030      2.683    3.008      6.883    9.019      0.360          28%
   (|.| = length of the vector; cos(x,y) near 1 = the block only nudged its direction)
 
 THE PREDICTION   softmax of the output at that position
-  'a'  0.179  █████
-  '⏎'  0.145  ████
-  'e'  0.144  ████   <- the actual next character
-  'i'  0.125  ████
-  'n'  0.075  ██
-  L = mean over the 8 positions of -log p(target) = 2.7301   (perplexity 15.3339)
+  '⏎'  0.378  ███████████
+  'e'  0.182  █████   <- the actual next character
+  'a'  0.178  █████
+  'i'  0.098  ███
+  'o'  0.032  █
+  L = mean over the 8 positions of -log p(target) = 2.6644   (perplexity 14.3590)
 …
 ```
 
@@ -582,12 +572,12 @@ THE PREDICTION   softmax of the output at that position
   of the vector before (`|x|`), of what attention adds, after attention
   (`|h|`), of what the feed-forward net adds, and after the block (`|y|`).
 * The prediction is the softmax at the focused position. After "Annabell"
-  the model gives 'a' 18%, the end of the name (⏎) 15% and the right 'e'
-  14%. The loss L is the mean over all 8 positions.
+  the model gives the end of the name (⏎) 38%, the right 'e' 18% and 'a'
+  18%. The loss L is the mean over all 8 positions.
 
 The trace ends with the gradient clipping decision and the AdamW update
-preview, one table per parameter (`global gradient norm … = 2.3801 > clip
-1.0000 -> every gradient x 0.4201`, then `λ = 0.1` weight decay on weight
+preview, one table per parameter (`global gradient norm … = 5.4412 > clip
+1.0000 -> every gradient x 0.1838`, then `λ = 0.1` weight decay on weight
 matrices and `λ = 0` on biases, LayerNorm, embeddings and positions). Its
 η is the learning rate stored in the model (0.001, the default):
 `--lr 0.01 --warmup 8` given to `train` applied to that run only.
@@ -604,35 +594,31 @@ $ neuromz -m tf.nmz show attention --data names_en.txt --chars 2000
 Attention over 2000 characters of names_en.txt (125 windows of up to 16 positions, evaluation mode, 0.0s)
 
 HEATMAP   layer 1, head 1, the first window
-  rows = query positions (the character being read), columns = key positions it may look at;
-  ' ' = 0 ... '@' = 1.000 (the largest weight shown); right of the diagonal is masked (the future)
+  rows: queries, columns: keys; ' ' = 0 ... '@' = 1.000
 
            0         1     
            Janice⏎Shena⏎Vi⏎
      0 J   @               
-     1 a   *-              
-     2 n   =:-             
-     3 i   --.:            
-     4 c   - .:-           
-     5 e   ..:..=          
-     6 ⏎         @         
-     7 S   -  .-. :        
-…
-    12 ⏎         +     =   
+     1 a    @              
+     2 n    *-             
+     3 i    =.=            
+     4 c   - . +           
+     5 e    . : +          
+     6 ⏎   ...  .+         
+     7 S   : . . ::        
 …
 WHAT EACH HEAD ATTENDS TO   measured over the whole text
-…
-  layer 1 head 1  itself: 26% (uniform 13%)
-                  span 4.7 positions, top weight 0.41 on average
-  layer 1 head 2  itself: 23% (uniform 13%)
-                  span 4.5 positions, top weight 0.44 on average
+  layer 1 head 1  itself: 28% (uniform 13%)
+                  span 5.7 positions, top weight 0.36 on average
+  layer 1 head 2  itself: 31% (uniform 13%)
+                  span 5.8 positions, top weight 0.37 on average
 ```
 
 * In the heatmap each row is a query position, each column a key
-  position; denser characters are larger weights (`@` the largest). Row 6
-  (the end of "Janice") puts all its weight on itself; row 12 (the end of
-  "Shena") looks at itself and at the earlier end-of-name at position 6.
-* "itself: 26% (uniform 13%)": over the 2000 characters, head 1 puts 26%
+  position; denser characters are larger weights (`@` the largest). Row 1
+  (the 'a' of "Janice") puts almost all its weight on itself; later rows
+  spread their weight over the name so far, with the most on themselves.
+* "itself: 28% (uniform 13%)": over the 2000 characters, head 1 puts 28%
   of its attention on the query's own position, where spreading evenly
   over the visible positions would put 13%. The label is the kind of
   position with the largest excess over uniform. "span" is e^entropy:
@@ -649,7 +635,7 @@ line instead of the tables (`--verbose` prints them as well):
 
 ```
 $ neuromz -m xor.nmz trace 1 0 --target 1 --out xor-trace.json
-trace -> xor-trace.json (4.4 KB)
+trace -> xor-trace.json (3.7 KB)
 ```
 
 The object says what went in, then the events the library emitted while

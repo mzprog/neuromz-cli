@@ -43,10 +43,10 @@ More documents:
 | [`docs/QUICKSTART.md`](docs/QUICKSTART.md) | from nothing to a trained network in about five minutes (Iris), Linux and Windows |
 | [`docs/TRACE.md`](docs/TRACE.md) | a tutorial on the trace: every step a 2-2-1 net, a convolution and an attention step compute |
 | [`docs/SERVER.md`](docs/SERVER.md) | running neuromz-server: configuration, accounts, the queue, caches, GPU settings, services, troubleshooting |
-| [BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/BENCHMARKS.md) | NeuroMZ against PyTorch on the CPU and the GPU, from the library's measured decisions |
+| [BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/BENCHMARKS.md) | NeuroMZ against PyTorch on the CPU and the GPU, from the library's measured decisions |
 
 The library — the C API, its design, its tests — is
-[mzprog/neuromz](https://github.com/mzprog/neuromz) ([design](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md);
+[mzprog/neuromz](https://github.com/mzprog/neuromz) ([design](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/DESIGN.md);
 the rules every repository shares are also in [`docs/DESIGN.md`](docs/DESIGN.md));
 this repository is the program, its smoke test, the small example datasets
 and the benchmarks behind the results below. `neuromz --version` names the
@@ -124,6 +124,7 @@ Windows' bash is found automatically). The examples below write
 
 ```bash
 cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release -DNMZ_CUDA=ON   # needs the CUDA Toolkit (nvcc)
+cmake --build build-cuda --config Release
 ./build-cuda/neuromz show device
 ```
 
@@ -226,12 +227,13 @@ the path could pose as it); without a token it uses such a server as
 (profile)`); `--verbose` adds the user, the project and every upload:
 
 ```
-$ neuromz --profile gpu show device
+$ neuromz --profile gpu show device --full
+=> server 192.168.1.20:6769 (gpu)
 Device on server 192.168.1.20:6769: cuda (the server's default; --device or `set device` asks for another)
   cpu    ready: host CPU (1 thread), CPU kernels fast (avx2+fma)
   cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6143 MiB (5132 free; jobs hold 0.0 MiB, may hold 5132)
          ...
-Server: neuromz-server 2.0.0, protocol 1.0, library 2.0.0; you are alice (session c1)
+Server: neuromz-server 2.1.0, protocol 1.0, library 2.1.0; you are alice (session c1)
 
 $ neuromz --profile gpu new --preset mnist-cnn --name digits
 => server 192.168.1.20:6769 (gpu)
@@ -358,10 +360,14 @@ Input 1x28x28   1 channel(s) of 28x28 per sample
   ...
   normalize                zscore          [yours]   inputs -> mean 0, std 1 (fitted at the first train, stored in the model)
   optimizer                adam            [yours]   Adam: per-weight step sizes, robust for conv nets
+  ...
   schedule                 cosine          [yours]   cosine decay of the learning rate over the epochs
+    end rate               0               [yours]   the rate the cosine ends at, whatever the run's rate (--min-lr 10% follows it)
+  batch size               32              [yours]   mini-batches of 32 (the whole set when it is smaller): one update per batch
   max epochs               3               [yours]   at most 3 passes over the data
   ...
 Created a network with 27562 parameters.
+Saved to cnn.nmz
 
 $ ./build/neuromz -m cnn.nmz train mnist -o cnn.nmz --verbose
 Training on mnist: 60000 samples, 784 input(s), 10 output(s)
@@ -392,7 +398,9 @@ Tested on mnist: 10000 samples (0.4s)
                9      1      4      1      0      6      3      0      4      3    987
 ```
 
-On a terminal, training shows a live line
+The preset starts from random weights, so the numbers differ a little
+from run to run (`new --preset mnist-cnn --seed N` repeats a run). On a
+terminal, training shows a live line
 (`epoch 2/3 [#########.....] 61%  batch loss 0.0412      25.0s`) that is left out
 when the output is redirected. `--limit N` trains or tests on the first N
 images for quick experiments: `train mnist --limit 2000 --epochs 1`.
@@ -485,7 +493,7 @@ The data names are `cifar10` (training set for `train`, test set for
 about 65% test accuracy in 10 epochs; the VGG-style net about 82% after 10 of its 15
 epochs (measured on a GTX 1660 Ti with the earlier code, 30 s per epoch; on the CPU, an
 OpenMP build shares each sample's convolutions among the threads: 4.3x on six cores of the
-Windows machine; both wait for measurements with the current code).
+Windows machine; both with earlier 2.1.0 development code).
 
 ## Text: a character RNN
 
@@ -494,8 +502,9 @@ predict the next one. Names work best as one item per line: the newline is
 the "end of name" token, so the model can be asked for whole new names.
 
 ```
-$ ./build/neuromz new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 -o names.nmz
+$ ./build/neuromz new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --seed 4 -o names.nmz
 text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)
+Saved to names.nmz
 $ ./build/neuromz new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --explain
   embed 53 chars->16                       [default] a learned vector per character (row id of a V x D table)
   rnn Tx16->Tx128          tanh            [default] h_t = tanh(x_t W_xh + h_{t-1} W_hh + b): the time loop and BPTT run inside the layer
@@ -503,29 +512,35 @@ $ ./build/neuromz new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.
   output Tx128->Tx53       softmax         [default] a table of its own: the width that reaches it (128) is not embed's (16), ...
   ...
   vocabulary               53 chars        [data]    from examples/names_en.txt: 36123 characters; stored in the model, ...
+  items                    one per line    [yours]   newline = end of an item: `generate --count N` makes N separate items
   sequence length          16              [default] characters per training sequence = steps of backpropagation through time
-  validation               10%             [default] the last part of the text is held out: train and validation loss are reported every epoch
+  carry state              off             [default] every sequence starts from a zero state; sequences are shuffled
+  validation               10%             [default] that share of the lines, taken at random, is held out: train and validation loss are reported every epoch
   clip norm                5               [default] if the gradient's global L2 norm exceeds this, scale it down (exploding gradients)
   patience                 3               [default] stop when the validation loss has not improved for this many epochs; keep the best
 
 $ ./build/neuromz -m names.nmz train examples/names_en.txt -o names.nmz --verbose
-  (each epoch line: the whole training set (loss) and validation set (val) re-evaluated after the epoch's updates)
-  epoch      1   loss 2.4939     (ppl  12.11)  val 2.5197    (ppl  12.42) *  val accuracy  24.4%   lr 0.003       0.6s
   ...
-  epoch     12   loss 1.942      (ppl   6.97)  val 2.1177    (ppl   8.31) *  val accuracy  33.5%   lr 0.003       9.2s
+5163 lines: 4647 train, 516 validate (taken at random; --val 0: all of them train)
+  epoch      1   loss 2.2329     (ppl   9.33)  val 2.2812    (ppl   9.79) *  val accuracy  28.6%   lr 0.003       0.6s
   ...
-Early stop after 15 epoch(s) (no better validation loss since epoch 12): kept the weights of epoch 12, loss 1.942, accuracy  37.7% on the training set (re-evaluated with the kept weights), 12.0s
-  validation (last 10% of the data): loss 2.11767, perplexity 8.312, accuracy 33.5%
+  epoch     16   loss 1.7903     (ppl   5.99)  val 1.9981    (ppl   7.37) *  val accuracy  35.4%   lr 0.003      10.2s
+  ...
+Early stop after 19 epoch(s) (no better validation loss since epoch 16): kept the weights of epoch 16, loss 1.7903, accuracy  41.0% on the training set (re-evaluated with the kept weights), 12.5s
+  validation (516 lines taken at random): loss 1.99809, perplexity 7.375, accuracy 35.4%
+Saved to names.nmz
 
-$ ./build/neuromz -m names.nmz generate --count 10
-   1. Ebron
-   2. Corinetta
-   3. Shannna
+$ ./build/neuromz -m names.nmz generate --count 10 --new-only
+   1. Danne
+   2. Corlene
+   3. Shanton
    ...
-   6. Karlene   (in the training data)
-   ...
-  10. Dantor
+  10. Sichie
 ```
+
+Without `--seed` the numbers differ from run to run: a new model starts
+from random weights, and the seed also fixes the shuffling and the
+validation lines.
 
 `*` marks a new best validation loss; with `--patience` training stops when
 it has not improved for that many epochs and keeps the best weights.
@@ -588,27 +603,45 @@ probabilities:
 
 ```
 $ ./build/neuromz -m names.nmz trace --text "Christopher"
+TRACE of one sequence (10 steps): every value of the forward and backward pass, unrolled through time
+
+input : C h r i s t o p h e
+target: h r i s t o p h e r
+(the target is the input shifted by one character: at every step the net predicts the next one)
+  ...
+────────────────────────────────────────────────────────────────────────
 RNN UNROLLED THROUGH TIME   the same weights at every step; h carries the past forward
-  h_t = tanh(x_t·W_xh + h_{t-1}·W_hh + b)      shown for hidden unit j = 6 of 128 (the unit that changes most here; ...)
+────────────────────────────────────────────────────────────────────────
+  h_t = tanh(x_t·W_xh + h_{t-1}·W_hh + b)      shown for hidden unit j = 96 of 128 (the unit that changes most here; choose with --unit J)
   x_t = the layer's input at step t, h_{-1} = 0 (or the carried state)
 
-  t=0   input C    h_t[6] = tanh(-1.4276 + 0.0000 + -0.1032) = tanh(-1.5307) = -0.9105
+  t=0   input C    h_t[96] = tanh(0.1129 + 0.0000 + 0.0456) = tanh(0.1585) = 0.1572
         x_t·W_xh[:,j]   h_{t-1}·W_hh[:,j]   b[j]
-        next: h     33.4% ██████████   <- target
-              a     22.9% ███████
-              o     10.5% ███
-              l     10.3% ███
-              i      3.3% █
-        target h: p = 0.3338, loss -log p = 1.0971
+        next: h     43.3% █████████████   <- target
+              l      7.5% ██
+              ⏎      6.6% ██
+              b      3.3% █
+              a      2.9% █
+        target h: p = 0.4328, loss -log p = 0.8376
 
-  t=1   input h    h_t[6] = tanh(-1.0076 + -0.1262 + -0.1032) = tanh(-1.2370) = -0.8446
+  t=1   input h    h_t[96] = tanh(-0.2077 + -0.0487 + 0.0456) = tanh(-0.2108) = -0.2077
+        x_t·W_xh[:,j]   h_{t-1}·W_hh[:,j]   b[j]
+        next: a     61.6% ██████████████████
+              r     13.6% ████   <- target
+              e      6.6% ██
+              i      6.3% ██
+              o      2.7% █
+        target r: p = 0.1359, loss -log p = 1.9961
+
   ...
+────────────────────────────────────────────────────────────────────────
 HIDDEN STATE OVER TIME   rows = hidden units, columns = time steps
+────────────────────────────────────────────────────────────────────────
   ' ' = -1 ... '+' = 0 ... '@' = +1   (tanh range)
         Christophe
-      1 *%@: .+##+
-      2 #-   :% +:
-      3 #   =:=@#:
+      1 +.*. @%.@ 
+      2 +#.  #.@@ 
+      3 =%+      .
   ...
 ```
 
@@ -618,33 +651,39 @@ passed back — and then the key picture: the gradient of the **last**
 character's loss alone, followed back through time:
 
 ```
+────────────────────────────────────────────────────────────────────────
 VANISHING / EXPLODING GRADIENTS   the loss of the LAST character only, followed back in time
-  step   char  |dL/dh_t|   x/step  (log scale)
-  t=9    e        0.1494           ██████████████████████████████
-  t=8    h        0.1246  x0.834   ████████████████████████████
-  t=7    p        0.0975  x0.782   █████████████████████████
-  t=6    o        0.0655  x0.672   ████████████████████
-  ...
-  t=1    h        0.0155  x0.661   ██
-  t=0    C        0.0127  x0.822
+────────────────────────────────────────────────────────────────────────
+  |dL_last/dh_t|: how strongly the last prediction can still teach step t
 
-  bars: log scale over 1.1 decade(s). Each step back multiplies |dL/dh| by 0.761 on average;
-  after 9 steps 0.085 of the h-gradient is left.
-  That is a VANISHING gradient: a vanilla RNN learns short-range patterns easily and long-range
-  ones hardly at all - the problem the LSTM's additive cell state fixes (try `compare`).
+  step   char  |dL/dh_t|   x/step  (log scale)                   
+  t=9    e        0.1518           ██████████████████████████████
+  t=8    h        0.1573  x1.036   ██████████████████████████████
+  t=7    p        0.1566  x0.995   ██████████████████████████████
+  t=6    o        0.1238  x0.791   ███████████████████████████   
+  t=5    t        0.0983  x0.794   ████████████████████████      
+  t=4    s        0.0941  x0.957   ███████████████████████       
+  t=3    i        0.0963  x1.023   ████████████████████████      
+  t=2    r        0.0780  x0.810   █████████████████████         
+  t=1    h        0.0605  x0.776   ██████████████████            
+  t=0    C        0.0751  x1.242   ████████████████████          
+
+  bars: log scale over 1.0 decade(s). Each step back multiplies |dL/dh| by 0.925 on average;
+  after 9 steps 0.49 of the h-gradient is left.
+  A vanishing gradient.
 ```
 
-On a 64-character window of Alice only about 1e-6 of it is left after 63
+On a 64-character window of Alice only about 3e-11 of it is left after 63
 steps (see `compare` below). The trace then shows the gradient clipping
-decision (here `global gradient norm sqrt(sum of all g²) = 5.1281 > clip
-5.0000 -> every gradient x 0.9750`) and the Adam update for every weight. `step` applies it.
+decision (here `global gradient norm sqrt(sum of all g²) = 4.8545 <= clip
+5.0000  ->  unchanged`) and the Adam update for every weight. `step` applies it.
 
 ## RNN vs LSTM: why gates matter
 
 A vanilla RNN squeezes the whole past into h_t = tanh(x_t·W_xh + h_{t−1}·W_hh
 + b). Learning "what happened 40 characters ago" needs a gradient to travel
 40 steps back, and every step multiplies it by W_hhᵀ and by tanh′ ≤ 1: it
-shrinks geometrically (the trace above: ×0.76 per step). An **LSTM** adds a
+shrinks geometrically (the trace above: ×0.93 per step). An **LSTM** adds a
 second state, the *cell* c, that is updated by addition and controlled by
 gates — numbers between 0 and 1 computed from x_t and h_{t−1}:
 
@@ -664,9 +703,10 @@ of the old state to keep (NeuroMZ uses the original formulation of Cho et
 al. 2014: the reset gate applied before the product with W_h).
 
 ```bash
-./build/neuromz new text 64 32:embed 64:lstm 75:out --vocab data/alice.txt --lr 0.01 --batch 16 -o lstm.nmz   # the weights of a 128:rnn
-./build/neuromz -m lstm.nmz train data/alice.txt -o lstm.nmz
-./build/neuromz new text 64 32:embed 75:gru 75:out --vocab data/alice.txt --lr 0.01 --batch 16 -o gru.nmz
+./build/neuromz new text 64 32:embed 128:rnn 75:out --vocab data/alice.txt --lr 0.01 --batch 16 --seed 1 -o alice-rnn.nmz
+./build/neuromz new text 64 32:embed 64:lstm 75:out --vocab data/alice.txt --lr 0.01 --batch 16 --seed 1 -o alice-lstm.nmz   # the weights of a 128:rnn
+./build/neuromz new text 64 32:embed 75:gru 75:out --vocab data/alice.txt --lr 0.01 --batch 16 --seed 1 -o alice-gru.nmz
+./build/neuromz -m alice-lstm.nmz train data/alice.txt -o alice-lstm.nmz   # and the same for alice-rnn.nmz and alice-gru.nmz
 ./build/neuromz new text 64 32:embed 64:lstm 64:dropout:rate=0.2 64:lstm 75:out --vocab data/alice.txt   # stacked
 ```
 
@@ -684,36 +724,41 @@ input, the sigmoid, and a bar for how open it is; then the cell update and
 the output:
 
 ```
-$ ./build/neuromz -m lstm.nmz trace --text "the Queen said"
+$ ./build/neuromz -m alice-lstm.nmz trace --text "the Queen said"
 LSTM UNROLLED THROUGH TIME   gates decide what the cell forgets (f), writes (i, g) and shows (o)
-  for cell j = 5 of 64 (the cell whose output changes most here; choose with --unit J)
+────────────────────────────────────────────────────────────────────────
+  for cell j = 46 of 64 (the cell whose output changes most here; choose with --unit J)
   ...
-  t=1   input h
-     i  input gate  =    σ(   2.970 +    4.565 +   0.586) =    σ(  8.121) =  1.000 ████████████████████
-     f  forget gate =    σ(   8.458 +  -10.514 +   1.174) =    σ( -0.882) =  0.293 ██████··············
-     g  candidate   = tanh(   3.988 +   -1.007 +  -0.075) = tanh(  2.906) =  0.994           |██████████
-     o  output gate =    σ(  -2.410 +    5.328 +   0.113) =    σ(  3.032) =  0.954 ███████████████████·
-     c_t = f·c_{t-1} + i·g = 0.293·1.65e-04 + 1.000·0.994 = 4.82e-05 + 0.994 = 0.994             |███
-     h_t = o·tanh(c_t) = 0.954·0.759 = 0.724
-        next: e     76.9% ███████████████████████   <- target
-              o      8.2% ██
+  t=1   input h   
+     i  input gate  =    σ(  -1.332 +   -0.667 +   0.293) =    σ( -1.706) =  0.154 ███·················
+     f  forget gate =    σ(  -1.332 +   -0.358 +   0.490) =    σ( -1.200) =  0.232 █████···············
+     g  candidate   = tanh(  -1.294 +    0.741 +  -0.167) = tanh( -0.720) = -0.617     ██████|          
+     o  output gate =    σ(  -0.629 +    0.850 +   0.319) =    σ(  0.540) =  0.632 █████████████·······
+     c_t = f·c_{t-1} + i·g = 0.232·-0.641 + 0.154·-0.617 = -0.148 + -0.095 = -0.243           ██|          
+     h_t = o·tanh(c_t) = 0.632·-0.238 = -0.151
+        next: e     89.5% ███████████████████████████   <- target
+              i      6.3% ██
   ...
-GATE ACTIVITY OVER TIME   cell 3: one row per gate, columns = time steps
-                 “Off␣with␣her␣head!”␣the␣Queen␣shouted␣at␣the␣top␣of␣her␣voic
-  i input gate   @@@@: @@@@:@@@.@@@@@@@@@@@@@@@@ @@@@@@@@@@%@@@@@@@@@@ @@@ @@@
-  f forget gate    @@ @ @@ @@# @@ @ + %@@ @@@%= @@%*@.-  @ @@% @-@ .@ @@@ @@-.
-  o output gate  %+@@: @#@@-@@@.@@@@@@#@@@:@@@@@ =@@=@@@@ @..@@ @@@@@@=@@@ @@
-  c cell         -*%@===----+*--+*%-+-: :-: :=*--=*#+*#-*=-: :-:++-*#--+*--++*
+────────────────────────────────────────────────────────────────────────
+GATE ACTIVITY OVER TIME   cell 46: one row per gate, columns = time steps
+────────────────────────────────────────────────────────────────────────
+  gates: ' ' = 0 (closed) ... '@' = 1 (open);   g, c, h: ' ' = -m ... '+' = 0 ... '@' = +m
+                 the␣Queen␣sai
+  i input gate   #.*%% .+%@##%
+  f forget gate  .:%:##-+#.#=*
+  o output gate  .*%::*-@@@=#@
+  g candidate    .: @@.. -@.  
+  c cell         :=:#@%*--#=: 
+  ...
 ```
 
 (The three numbers in each gate are x_t·W_x, h_{t−1}·W_h and the bias. In
-the heatmap ' ' is 0 and '@' is 1; cell 3's forget gate closes at most
-spaces, so it keeps something about the current word and drops it at the
-next word boundary.)
+the heatmap gates go from ' ' (closed) to '@' (open); g, c and h from ' '
+(−m) through '+' (0) to '@' (+m).)
 
-followed by a heatmap of that cell's gates over time (and of every cell's
-forget gate), the backward pass with ∂L/∂h *and* ∂L/∂c per step, and the
-vanishing-gradient view along both paths. GRU models show z, r, h~ and h_t
+The trace goes on with every cell's forget gate over time, the backward
+pass with ∂L/∂h *and* ∂L/∂c per step, and the vanishing-gradient view
+along both paths. GRU models show z, r, h~ and h_t
 the same way. `--layer N` picks a layer of a stacked model.
 
 ### Gradient survival, side by side
@@ -733,80 +778,69 @@ text (64 steps; the models predict the last character from all before it):
 tarts on the tab
 
 models (recurrent layer 1 of each):
-  A  alice-rnn.nmz        rnn 128, 32683 parameters            loss of the last prediction 1.943
-  B  alice-lstm.nmz       lstm 64, 32107 parameters            loss of the last prediction 2.327
-  C  alice-gru.nmz        gru 75, 32400 parameters             loss of the last prediction 1.161
+  A  alice-rnn.nmz        rnn 128, 32939 parameters            loss of the last prediction 0.751
+  B  alice-lstm.nmz       lstm 64, 32235 parameters            loss of the last prediction 0.389
+  C  alice-gru.nmz        gru 75, 32550 parameters             loss of the last prediction 0.866
 
   back  char     A rnn h   B lstm h   B lstm c      B Π f    C gru h      C Π z
      0  a          1.000      1.000      1.000      1.000      1.000      1.000
-     1  t          0.841      0.460      1.015      0.777      0.835      0.159
-     2  ␣          0.680      0.315      0.929      0.591      0.444      0.013
-     4  h          0.311      0.072      0.411      0.578      0.198    4.4e-03
-     8  o          0.091    8.1e-03      0.020      0.515      0.030    9.8e-05
-    16  e          0.011    5.0e-04    1.2e-03      0.428    6.7e-03    9.6e-06
-    24  n        1.1e-03    4.7e-05    1.5e-04      0.397    4.7e-04    2.3e-07
-    32  ,        1.4e-04    2.0e-05    1.1e-04      0.352    7.4e-05    3.2e-10
-    40  m        6.3e-05    6.7e-05    1.4e-04      0.322    1.6e-05    3.2e-10
-    48  i        1.5e-05    6.8e-06    8.8e-05      0.300    9.2e-06    1.6e-11
-    56  i        3.2e-06    7.9e-06    9.1e-05      0.271    9.5e-07    2.8e-15
-    63  r        9.6e-07    2.0e-05    7.1e-05      0.183    4.6e-07    9.4e-21
+     1  t          0.956      0.855      0.971      0.565      0.991      0.422
+     2  ␣          0.487      0.715      0.776      0.288      0.697      0.094
+     4  h          0.062      0.222      0.322      0.045      0.601      0.021
+     8  o        3.7e-03      0.057      0.062    9.4e-03      0.242    2.0e-03
+    16  e        8.8e-05    3.4e-03    3.6e-03    1.2e-03      0.032    5.2e-05
+    24  n        1.1e-06    5.0e-04    7.2e-04    4.4e-04    5.7e-03    3.0e-06
+    32  ,        5.1e-08    1.1e-04    1.3e-04    5.5e-05    2.3e-03    2.1e-07
+    40  m        1.5e-09    1.4e-05    1.7e-05    1.8e-07    7.2e-04    1.3e-11
+    48  i        5.7e-10    4.6e-06    6.1e-06    5.3e-08    2.5e-04    2.9e-12
+    56  i        3.6e-11    5.2e-07    8.1e-07    2.9e-08    6.7e-05    2.0e-13
+    63  r        3.2e-11    1.2e-07    1.5e-07    1.4e-11    1.5e-05    2.0e-17
 
 the same on a log scale, one column per step back (0 at the left; '█' = 1, empty = below 1e-06):
-  A rnn h    ███████▇▇▇▇▇▇▇▆▆▆▆▆▅▅▅▅▅▅▄▄▄▄▄▄▄▃▃▃▃▃▃▃▃▃▃▃▃▃▂▂▂▂▂▂▂▁▁▁▁▁▁▁▁▁▁▁
-  B lstm h   ███▇▇▇▆▆▆▆▅▅▅▅▄▅▄▄▄▄▃▃▃▃▃▃▃▂▂▂▂▃▂▄▃▃▃▃▃▃▃▃▂▂▂▂▂▂▂▂▃▂▂▂▂▂▂▁▂▂▂▂▁▂
-  B lstm c   █████▇▇▆▆▆▆▅▆▅▅▅▅▄▅▄▄▄▄▃▃▃▃▃▃▃▃▃▃▄▄▄▄▄▃▄▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃
-  B Π f      ████████████████████████████████████████████████████████████████
-  C gru h    █████▇▇▇▆▆▆▆▆▆▆▆▆▅▅▅▅▄▄▄▄▄▄▄▄▄▄▃▃▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▁▁▁▁▁
-  C Π z      █▇▆▆▅▅▃▃▃▃▃▃▃▃▃▂▂▂▂
+  A rnn h    ████▇▆▆▅▅▅▅▄▄▄▄▃▃▃▃▃▂▂▂ ▁                                       
+  B lstm h   ██████▇▇▇▇▆▆▆▆▆▆▅▅▅▅▅▅▅▄▄▄▄▄▄▄▄▄▃▃▂▂▂▂▂▂▂▂▂▂▂▂▁▁▁▂▁▁▁▁▁         
+  B lstm c   ██████▇▇▇▇▆▆▆▆▆▆▅▅▅▅▅▅▅▄▄▄▄▄▄▄▄▄▃▃▂▂▂▂▂▂▂▂▂▂▂▂▁▂▂▂▂▁▁▁▁         
+  B Π f      ███▇▇▇▆▆▆▆▅▅▅▅▅▅▅▅▅▅▄▄▄▄▄▄▄▃▃▃▃▃▃                               
+  C gru h    █████████▇▇▇▇▇▇▇▇▆▆▆▆▆▆▆▆▅▅▅▅▅▅▅▅▅▅▅▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▃▃▃▃▃▃▃▃▂▂▂▂▂
+  C Π z      ██▇▇▆▆▅▅▅▄▄▄▄▃▃▃▃▃▂▂▂▂▁▁▁▁▁▁▁▁▁                                 
 
 summary
                x per step    x/step k>=       left at       left at    < 1% after
-                    (all)            16          k=10         k=end
-  A rnn h          x0.803        x0.820         0.062       9.6e-07      17 steps
-  B lstm h         x0.842        x0.934        0.0036         2e-05       8 steps
-  B lstm c         x0.859        x0.942          0.01       7.1e-05      11 steps
-  B Π f            x0.973        x0.982          0.47          0.18   never (>63)
-  C gru h          x0.793        x0.815         0.019       4.6e-07      15 steps
-  C Π z            x0.481        x0.479       5.9e-05       9.4e-21       3 steps
-  B: 12 of 64 cells keep at least half along the cell-state path over all 63 steps (Π f >= 0.5)
+                    (all)            16          k=10         k=end              
+  A rnn h          x0.681        x0.730        0.0011       3.2e-11       7 steps
+  B lstm h         x0.777        x0.805         0.017       1.2e-07      13 steps
+  B lstm c         x0.780        x0.807         0.018       1.5e-07      13 steps
+  B Π f            x0.672        x0.677        0.0032       1.4e-11       8 steps
+  C gru h          x0.838        x0.849         0.099       1.5e-05      22 steps
+  C Π z            x0.543        x0.544       0.00027         2e-17       6 steps
+  B: 0 of 64 cells keep at least half along the cell-state path over all 63 steps (Π f >= 0.5)
   C: 0 of 75 units keep at least half along the direct path over all 63 steps (Π z >= 0.5)
 ```
 
-How to read it — and it is not quite the textbook picture:
+How to read it:
 
-* **Far back, the RNN's gradient vanishes geometrically; the LSTM's does
-  not.** From 16 steps back on, every step costs the RNN ×0.82 and the
-  LSTM's cell state only ×0.94; after 63 steps the RNN keeps 1e-6 of the
-  gradient, the cell state 7e-5 (70× more), and its sparkline goes flat
-  from about 30 steps back while the RNN's keeps falling. That flat tail is
-  the gradient highway: 12 of the 64 cells keep at least half of their
-  state (Π f ≥ 0.5) over all 63 steps — no RNN unit can do that, because
-  its only path back goes through W_hhᵀ and tanh′ at every step.
-* **Close to the last character the LSTM's gradient falls *faster*** (0.4 %
-  left after 10 steps, against 6 % for the RNN). The trained LSTM has
-  learned to make its prediction mostly from the last few characters and
-  to keep only a few long-term cells; a gate can close as well as open.
-* **The highway is open, but little enters it.** Π f stays at 0.18 after 63
-  steps, yet |∂L/∂c| falls to 7e-5: the cells with f ≈ 1 are often
-  saturated (|c| large, so tanh′(c) ≈ 0) and receive almost no gradient at
-  the last step in the first place.
-* **The GRU barely uses its direct path here** (Π z collapses within a few
-  steps: its update gates mostly replace the state), and its gradient
-  vanishes about as fast as the RNN's — yet it has the best validation loss
-  of the three (table below). For predicting the next character of Alice,
-  most of the information is in the last few characters; what the gates
-  buy is mainly a better use of them.
+* **Far back, the RNN's gradient vanishes fastest.** From 16 steps back on,
+  every step costs the RNN ×0.73, the LSTM's cell state ×0.81 and the GRU
+  ×0.85; after 63 steps the RNN keeps 3e-11 of the gradient, the LSTM's cell
+  1.5e-7 (about 5000× more) and the GRU 1.5e-5. The RNN's only path back
+  goes through W_hhᵀ and tanh′ at every step.
+* **Close to the last character the difference is larger still**: 10 steps
+  back the RNN keeps 0.1 %, the LSTM 1.8 % and the GRU 10 %.
+* **These gated models use no long highway on Alice.** Π f, what the cell
+  path alone would keep, falls as fast as the RNN's gradient (0 of 64 cells
+  keep half of their state over the 63 steps), and Π z collapses within a
+  few steps: the GRU's gradient survives through its candidate path, not
+  through z. `show gates` below shows why: the forget gates are mostly half
+  closed.
+* **The best of the three at the last prediction is the LSTM** (loss 0.39),
+  and it has the best validation loss (1.563, against 1.609 for the GRU and
+  1.623 for the RNN): for predicting the next character of Alice most of
+  the information is in the last few characters, and what the gates buy is
+  mainly a better use of them.
 
-On Kalila wa-Dimna (`benchmark_gated.sh` prints the same table) the order
-changes: after 63 steps the RNN keeps 9e-10 of the gradient, the LSTM's cell
-5e-7 (500× more, 11 cells with Π f ≥ 0.5) and the GRU 2e-5 — there the GRU's
-gradient survives best, through its candidate path rather than z. Which path
-a trained model uses is something it learns from the data, which is why
-`compare` measures it rather than assuming it.
-
-The same three models on English names (22 steps) show no highway at all:
-names are short and the LSTM learns to forget (only 9 of 64 cells have a
-mean forget gate above 0.9 there, against 36 of 64 on Alice — see below).
+Which path a trained model uses is something it learns from the data and
+the training, which is why `compare` measures it rather than assuming it
+(`benchmark_gated.sh` prints the same table for Alice and Kalila wa-Dimna).
 
 ### What the gates do: `show gates`
 
@@ -814,30 +848,36 @@ mean forget gate above 0.9 there, against 36 of 64 on Alice — see below).
 $ ./build/neuromz -m alice-lstm.nmz show gates --data data/alice.txt --from 130000 --chars 14000
 layer 1: lstm 32->64 (gates i f g o, forget bias 1, orthogonal init)
   gate                mean      < 0.1  0.1-0.5  0.5-0.9    > 0.9    (share of all 896000 values)
-  i  input gate      0.755      16.4%     7.4%     9.4%    66.8%
-  f  forget gate     0.789      16.4%     4.3%     5.5%    73.8%
-  o  output gate     0.530      39.3%     7.7%     7.7%    45.3%
+  i  input gate      0.498      20.9%    29.5%    28.9%    20.8%
+  f  forget gate     0.443      26.0%    30.7%    27.0%    16.2%
+  o  output gate     0.490      22.4%    29.2%    26.7%    21.7%
 
   mean forget gate f per cell (64 cells): how much of its state each one keeps per step
-    0.0-0.1    0
-    0.1-0.2    3 ███
-    ...
-    0.8-0.9    8 █████████
-    0.9-1.0   36 ████████████████████████████████████████  <- long memory
-  mostly open (mean > 0.9): 36 of 64; mostly closed (mean < 0.1): 0 of 64
+    0.0-0.1    0 
+    0.1-0.2    0 
+    0.2-0.3    4 ███████
+    0.3-0.4   20 ████████████████████████████████████
+    0.4-0.5   22 ████████████████████████████████████████
+    0.5-0.6   15 ███████████████████████████
+    0.6-0.7    2 ████
+    0.7-0.8    1 ██
+    0.8-0.9    0 
+    0.9-1.0    0 
+  mostly open (mean > 0.9): 0 of 64; mostly closed (mean < 0.1): 0 of 64
   longest memory (a state that is only multiplied by f halves after ln 0.5 / ln f steps):
-    cell   55   mean f = 0.999   half-life ~ 574.4 steps
-    cell   62   mean f = 0.998   half-life ~ 360.4 steps
+    cell   52   mean f = 0.794   half-life ~ 3.0 steps
+    cell   37   mean f = 0.686   half-life ~ 1.8 steps
+    cell   50   mean f = 0.663   half-life ~ 1.7 steps
+    cell   64   mean f = 0.595   half-life ~ 1.3 steps
+    cell   33   mean f = 0.587   half-life ~ 1.3 steps
 ```
 
-On running text more than half of the cells keep their memory (f > 0.9 on
-average); the same architecture trained on the names list has only 9 such
-cells — the model's gates adapt to how far back the data is worth
-remembering. The longest-memory cell, 55, has both gates wide open and adds
-about −1 to c at every character: its c saturates within a few characters
-of a reset, so it signals "near the start of a stream" rather than storing
-anything specific — `trace --unit 55` shows it. Not every long memory is
-an interesting one.
+This model's forget gates sit around 0.44: no cell keeps its state for
+long (the longest half-life is 3 steps), so the cell path carries little
+from far back, as `compare` showed. The gates adapt to the data and the
+training: a cell that does keep its state shows up here with a mean f near
+1 and a long half-life, and `trace --unit J` follows it character by
+character.
 
 ### Arabic prose, and normalisation
 
@@ -897,15 +937,17 @@ $ ./build/neuromz new --preset char-gpt --explain
 Input text   characters (Unicode code points) as ids 0..74
   embed 75 chars->32                       [default] a learned vector per character (row id of a V x D table)
   pos Tx32->Tx32           learned 128     [default] a learned vector per position 0..CTX-1 is added: attention alone cannot tell order
-  block Tx32->Tx32         4 heads x 8     [yours]   h = x + attn(LN(x)), y = h + ffn(LN(h)): pre-LayerNorm with residual connections
+  block Tx32->Tx32         4 heads x 8     [yours]   heads=4: width / heads = 8 numbers each; pre-LN with residuals: h = x + attn(LN(x)), y = h + ffn(LN(h))
     feed-forward           128 gelu        [default] feed-forward x*Phi(x) (a smooth relu); hidden size 4D by default; 12704 weights in this block
-  block Tx32->Tx32         4 heads x 8     [yours]   h = x + attn(LN(x)), y = h + ffn(LN(h)): pre-LayerNorm with residual connections
+  block Tx32->Tx32         4 heads x 8     [yours]   heads=4: width / heads = 8 numbers each; pre-LN with residuals: h = x + attn(LN(x)), y = h + ffn(LN(h))
   ...
   layernorm Tx32                           [default] part of the output: each position's vector -> mean 0, variance 1, ...
   output Tx32->Tx75        tied softmax    [default] z = h*E^T + b reuses the embedding matrix E: one table for characters in and out
+  ...
   optimizer                adamw           [yours]   AdamW: Adam plus weight decay that is not mixed into the adaptive step (decoupled)
   learning rate            0.01            [yours]   your step size: each update moves the weights by the rate times the gradient
   weight decay             0.1             [default] w <- w - lr*lambda*w for weight matrices only; not biases, LayerNorm, embeddings, positions
+  ...
   schedule                 warmup-cosine   [yours]   per batch: rise linearly to the rate, then a cosine down to the end rate (Transformers need the warm-up)
     end rate               10% of rate     [yours]   of the rate each run uses: train --lr X ends at that share of X
     warm-up                5% of updates   [default] of each run's updates (epochs x batches; at least 10): early Adam steps are noisy, and big early updates can stall attention
@@ -1143,66 +1185,67 @@ axes (one column per letter, `show attention --text "قال دمنة: زعموا
 
 `compare` accepts Transformers next to RNNs, LSTMs and GRUs. The same
 experiment as for the recurrent models — only the last character's loss, followed back —
-measured for a Transformer at the input of its first block:
+measured for a Transformer at the input of its first block (`alice-gpt.nmz`
+is char-gpt, `new --preset char-gpt --seed 1`, trained on Alice; some rows
+left out):
 
 ```
 $ neuromz compare alice-lstm.nmz alice-gru.nmz alice-gpt.nmz --data data/alice.txt --from 140000 --chars 65
-
 text (64 steps; the models predict the last character from all before it):
   re!” said the King triumphantly, pointing to the
 tarts on the tab
 
-  A  alice-lstm.nmz       lstm 64, 32107 parameters            loss of the last prediction 2.327
-  B  alice-gru.nmz        gru 75, 32400 parameters             loss of the last prediction 1.161
-  C  alice-gpt.nmz        transformer, 2 blocks, 32043 parameters loss of the last prediction 1.384
+models (recurrent layer 1 of each; a Transformer at the input of its first block):
+  A  alice-lstm.nmz       lstm 64, 32235 parameters            loss of the last prediction 0.389
+  B  alice-gru.nmz        gru 75, 32550 parameters             loss of the last prediction 0.866
+  C  alice-gpt.nmz        transformer, 2 blocks, 32043 parameters loss of the last prediction 2.427
 
   back  char    A lstm h   A lstm c      A Π f    B gru h      B Π z    C gpt x
      0  a          1.000      1.000      1.000      1.000      1.000      1.000
-     1  t          0.460      1.015      0.777      0.835      0.159      0.542
-     2  ␣          0.315      0.929      0.591      0.444      0.013      0.284
-     3  e          0.073      0.476      0.580      0.290    6.6e-03      0.129
-     4  h          0.072      0.411      0.578      0.198    4.4e-03      0.466
-     5  t          0.037      0.072      0.539      0.125    3.7e-03      0.090
-    10  s        3.6e-03      0.010      0.466      0.019    5.9e-05      0.022
-    16  e        5.0e-04    1.2e-03      0.428    6.7e-03    9.6e-06      0.072
-    24  n        4.7e-05    1.5e-04      0.397    4.7e-04    2.3e-07      0.021
-    32  ,        2.0e-05    1.1e-04      0.352    7.4e-05    3.2e-10      0.062
-    48  i        6.8e-06    8.8e-05      0.300    9.2e-06    1.6e-11    4.8e-03
-    63  r        2.0e-05    7.1e-05      0.183    4.6e-07    9.4e-21    8.6e-03
+     1  t          0.855      0.971      0.565      0.991      0.422      0.169
+     2  ␣          0.715      0.776      0.288      0.697      0.094      0.691
+     3  e          0.322      0.323      0.067      0.582      0.036      0.269
+     4  h          0.222      0.322      0.045      0.601      0.021      0.202
+     5  t          0.223      0.245      0.037      0.421      0.014      0.051
+    10  s          0.017      0.018    3.2e-03      0.099    2.7e-04      0.062
+    16  e        3.4e-03    3.6e-03    1.2e-03      0.032    5.2e-05      0.017
+    24  n        5.0e-04    7.2e-04    4.4e-04    5.7e-03    3.0e-06      0.012
+    32  ,        1.1e-04    1.3e-04    5.5e-05    2.3e-03    2.1e-07      0.011
+    48  i        4.6e-06    6.1e-06    5.3e-08    2.5e-04    2.9e-12    2.0e-03
+    63  r        1.2e-07    1.5e-07    1.4e-11    1.5e-05    2.0e-17    7.0e-05
 
 the same on a log scale, one column per step back (0 at the left; '█' = 1, empty = below 1e-06):
-  A lstm h   ███▇▇▇▆▆▆▆▅▅▅▅▄▅▄▄▄▄▃▃▃▃▃▃▃▂▂▂▂▃▂▄▃▃▃▃▃▃▃▃▂▂▂▂▂▂▂▂▃▂▂▂▂▂▂▁▂▂▂▂▁▂
-  A lstm c   █████▇▇▆▆▆▆▅▆▅▅▅▅▄▅▄▄▄▄▃▃▃▃▃▃▃▃▃▃▄▄▄▄▄▃▄▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃
-  B gru h    █████▇▇▇▆▆▆▆▆▆▆▆▆▅▅▅▅▄▄▄▄▄▄▄▄▄▄▃▃▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▁▁▁▁▁
-  C gpt x    ███▇█▇▇▇▇▇▆▇▇▆▇▇▇▇▆▇▆▆▆▇▆▆▆▆▆▇▇▇▇▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▅▇▅▆▆▆▆▆▅▆▅▆▆▆▆▆
+  A lstm h   ██████▇▇▇▇▆▆▆▆▆▆▅▅▅▅▅▅▅▄▄▄▄▄▄▄▄▄▃▃▂▂▂▂▂▂▂▂▂▂▂▂▁▁▁▂▁▁▁▁▁         
+  A lstm c   ██████▇▇▇▇▆▆▆▆▆▆▅▅▅▅▅▅▅▄▄▄▄▄▄▄▄▄▃▃▂▂▂▂▂▂▂▂▂▂▂▂▁▂▂▂▂▁▁▁▁         
+  B gru h    █████████▇▇▇▇▇▇▇▇▆▆▆▆▆▆▆▆▅▅▅▅▅▅▅▅▅▅▅▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▃▃▃▃▃▃▃▃▂▂▂▂▂
+  C gpt x    █▇███▇▇▆▅▆▇▆▆▅▆▆▆▆▇▇▆▆▇▅▆▅▆▅▅▆▆▆▆▅▅▅▅▅▅▅▅▄▄▅▆▆▅▅▅▅▅▆▅▅▆▄▄▄▄▄▅▄▃▃
 
+summary
                x per step    x/step k>=       left at       left at    < 1% after
-                    (all)            16          k=10         k=end
-  A lstm h         x0.842        x0.934        0.0036         2e-05       8 steps
-  A lstm c         x0.859        x0.942          0.01       7.1e-05      11 steps
-  B gru h          x0.793        x0.815         0.019       4.6e-07      15 steps
-  C gpt x          x0.927        x0.956         0.022        0.0086      27 steps
+                    (all)            16          k=10         k=end              
+  A lstm h         x0.777        x0.805         0.017       1.2e-07      13 steps
+  A lstm c         x0.780        x0.807         0.018       1.5e-07      13 steps
+  B gru h          x0.838        x0.849         0.099       1.5e-05      22 steps
+  C gpt x          x0.859        x0.890         0.062         7e-05       8 steps
 ```
 
 How to read it:
 
 * **Same size, very different profiles.** 63 characters back the
-  Transformer still receives 0.86% of the last prediction's gradient —
-  120× more than the LSTM's cell state, 400× more than its h and 18 000×
-  more than the GRU. Its sparkline stays at the same height while the
-  recurrent ones slope down: there is no chain of steps to shrink along.
-* **It is not monotonic.** 4 characters back the Transformer's gradient
-  *rises* to 0.47 — that is the 'h' of "the", which the previous-character
-  and two-back heads point at; 3 back ('e') gets 0.13. What reaches a
-  position is decided by where the heads look, not by how far away it is.
+  Transformer still receives 7e-5 of the last prediction's gradient —
+  about 500× more than the LSTM's cell state and 5× more than the GRU. Its
+  sparkline stays high for longer while the recurrent ones slope down:
+  there is no chain of steps to shrink along.
+* **It is not monotonic.** 2 characters back the Transformer's gradient
+  *rises* to 0.69, against 0.17 one back, and 10 back it is larger than 8
+  back. What reaches a position is decided by where the heads look, not by
+  how far away it is.
 * **It is still small far away.** "Directly connected" does not mean
-  "used": at this size the layer-2 heads spread their weight over ~14
-  positions and the model leans on the last few characters, like the
-  recurrent ones. The larger model (213 k, four blocks; see
-  Results) keeps 7.2% of the gradient 63 characters back and never drops
-  below 1% — its deeper heads spread over 15–22 positions. The difference is that a Transformer
-  *could* use a character 100 positions back at the same cost as the
-  previous one; an RNN would first have to keep it alive for 100 steps.
+  "used": at this size the model leans on the last few characters, like
+  the recurrent ones (`show attention` measures how far its heads look).
+  The difference is that a Transformer *could* use a character 100
+  positions back at the same cost as the previous one; an RNN would first
+  have to keep it alive for 100 steps.
 * The "x per step" columns are only a summary for the Transformer (its
   gradient is not multiplied step by step). The context window is the
   hard limit: past 128 characters a Transformer sees nothing at all, a
@@ -1382,7 +1425,7 @@ is marked `[yours]`; the rest is still explained.
 | dense | `N[:ACT][:INIT]`: N units |
 | conv | `F:conv:k=K[:stride=S][:pad=P\|same][:ACT][:INIT]`: F filters, `K` = `3` or `3x5` |
 | pooling, other | `C:pool:k=K[xL][:stride=S[xT]][:avg\|:max]` (C = the channels it receives); `W:bn[:momentum=M][:eps=E]`; `W:dropout:rate=R`; the number of these is the width (channels) they receive, checked; a flatten is inserted before a dense layer after maps |
-| time series, residual | `D:proj[:pos=learned\|sin\|none][:ACT][:INIT]` (first: each step's features to the width, and the positions), `W` (a block, as in text models), `W:rnn\|lstm\|gru`, `W:last` / `W:mean` (the last step / the mean over steps; W = the width it receives), then the dense head; `'W:res(LAYER,LAYER,...)'` (y = x + f(x), W the width it keeps; quote it in a shell) — the library's [DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md) |
+| time series, residual | `D:proj[:pos=learned\|sin\|none][:ACT][:INIT]` (first: each step's features to the width, and the positions), `W` (a block, as in text models), `W:rnn\|lstm\|gru`, `W:last` / `W:mean` (the last step / the mean over steps; W = the width it receives), then the dense head; `'W:res(LAYER,LAYER,...)'` (y = x + f(x), W the width it keeps; quote it in a shell) — the library's [DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/DESIGN.md) |
 | activations | `linear`, `sigmoid`, `tanh`, `relu`, `leaky_relu[=ALPHA]`, `softmax`, `gelu`, `gelu_tanh` |
 | init | `auto` (He before relu and for conv, Xavier otherwise; orthogonal for recurrent layers), `xavier`, `he`, `orthogonal` (recurrent layers only) |
 | loss | `--loss mse` (½·squared error), `cross_entropy`/`ce` (fused with a softmax output), `huber[:delta=D]`, `gaussian_nll`/`gauss` (a mean and a log-variance per target), `bce`, or heads over output ranges (`mse:0-1,bce:2`, `:w=W` weights); all but mse and ce train without a loss target |
@@ -1431,36 +1474,61 @@ its formula. Nothing changes; `step` does the same as a real training step
 (dropout active) and applies the update.
 
 ```
-$ ./build/neuromz new 2 2 1 -o tiny.nmz
+$ ./build/neuromz new 2 2 1 --seed 1 -o tiny.nmz
+Network: dense 2->2 tanh, dense 2->1 sigmoid
+9 parameters, loss mse, sgd lr 0.5
+Saved to tiny.nmz
 $ ./build/neuromz -m tiny.nmz trace 1 0 --target 1
+TRACE for one sample: every value of the forward and backward pass
+
+────────────────────────────────────────────────────────────────────────
 FORWARD PASS   input -> output
+────────────────────────────────────────────────────────────────────────
+
 [layer 0] dense 2 → 2   (forward)
   z_j = b_j + Σ_i x_i·W_ij        x = this layer's input, W_ij = weight from input i to unit j
-  z_1 = 0.0000 + 1.0000·1.1884 + 0.0000·0.1973 = 1.1884
-  z_2 = 0.0000 + 1.0000·1.1158 + 0.0000·(-0.2618) = 1.1158
+  z_1 = 0.0000 + 1.0000·0.0332 + 0.0000·0.1656 = 0.0332
+  z_2 = 0.0000 + 1.0000·(-0.0018) + 0.0000·0.9014 = -0.0018
+
 [layer 1] activation tanh   (forward)
-  a_1 = tanh(1.1884) = 0.8301
+  a = tanh(z)
+  a_1 = tanh(0.0332) = 0.0332
   ...
+
 LOSS  (mse)
   L = ½ Σ_k (y_k − t_k)²       y = network output, t = target
-  (y_1 − t_1)² = (0.6656 − 1.0000)² = 0.1118
-  L = ½ · 0.1118 = 0.0559
+  (y_1 − t_1)² = (0.4949 − 1.0000)² = 0.2551
+  L = ½ · 0.2551 = 0.1276
+
+────────────────────────────────────────────────────────────────────────
 BACKWARD PASS   output -> input: every gradient is computed first
+────────────────────────────────────────────────────────────────────────
+  ...
+
 [layer 3] activation sigmoid   (backward)
   δ_j = ∂L/∂a_j · f'(z_j)        f'(z) = σ(z)·(1 − σ(z)) = a·(1 − a)
-  f'(z_1) = 0.6656·(1 − 0.6656) = 0.2226
-  δ_1 = -0.3344 · 0.2226 = -0.0744
+  f'(z_1) = 0.4949·(1 − 0.4949) = 0.2500
+  δ_1 = -0.5051 · 0.2500 = -0.1263
+
 [layer 2] dense 2 → 1   (backward)
-  ∂L/∂W_ij = x_i · δ_j        e.g. ∂L/∂W_11 = 0.8301 · (-0.0744) = -0.0618
+  δ = ∂L/∂z (from the layer above): -0.1263
+  ∂L/∂W_ij = x_i · δ_j        e.g. ∂L/∂W_11 = 0.0332 · (-0.1263) = -0.0042
+  ...
   ∂L/∂x_i = Σ_j W_ij · δ_j        (passed down: it is ∂L/∂a of the layer below)
   ...
+
+────────────────────────────────────────────────────────────────────────
 WEIGHT UPDATE (preview only: not applied; use `step`)   η = 0.5, μ = 0.9
   v ← μ·v − η·∂L/∂w        w ← w + v
+────────────────────────────────────────────────────────────────────────
+
+  ...
+
 [layer 2] dense W  (2 values)
-  2 values: mean |Δ| = 0.0304, max |Δ| = 0.0309 at [1,1]
+  2 values: mean |Δ| = 0.0011, max |Δ| = 0.0021 at [1,1]
          i,j        w old        ∂L/∂w        v old    v new = Δ        w new
-         1,1       0.8229      -0.0618       0.0000       0.0309       0.8538
-         2,1       0.0065      -0.0600       0.0000       0.0300       0.0365
+         1,1      -0.5537      -0.0042       0.0000       0.0021      -0.5516
+         2,1       1.1535       0.0002       0.0000      -0.0001       1.1534
 ```
 
 Each weight matrix gets a summary line (how many values, the mean and

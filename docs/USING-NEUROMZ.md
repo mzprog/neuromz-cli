@@ -20,7 +20,7 @@ Contents: [build](#1-build-on-linux) · [remote server](#2-a-remote-gpu-server)
 
 ```sh
 sudo apt install build-essential cmake git          # Debian/Ubuntu; CMake >= 3.21, a C11 compiler
-git clone -b v2.0.0 https://github.com/mzprog/neuromz-cli.git
+git clone -b v2.1.0 https://github.com/mzprog/neuromz-cli.git
 cd neuromz-cli
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release      # fetches the library and the protocol at pinned commits
 cmake --build build -j
@@ -60,13 +60,13 @@ readable by you alone:
 default = gpu              ; profile used when no --profile is given (without it: local mode)
 
 [gpu]
-host = 192.168.100.26      ; or host = 192.168.100.26:6769 — not a URL
+host = 192.168.1.20      ; or host = 192.168.1.20:6769 — not a URL
 port = 6769
 token = nmz_...            ; from the server's admin: neuromz-server --new-token NAME read,train
 save = client              ; where trained models go: client (keep for download) or server (its store)
 
 [work]                     ; a server with user accounts ([auth] mode = users)
-host = 192.168.100.26
+host = 192.168.1.20
 user = alice               ; a password login instead of a token
 password_command = pass show neuromz/alice   ; or password_env = VARIABLE, or nothing: it asks
 project = forecasts        ; the project to work in (default: your own)
@@ -82,7 +82,7 @@ the connection first:
 
 ```sh
 neuromz --profile gpu show device
-# => server 192.168.100.26:6769 (gpu)
+# => server 192.168.1.20:6769 (gpu)
 # Device: cuda, ready (the server's default: NVIDIA GeForce GTX 1660 Ti)
 # (--full: every backend, the GPU's memory and states, the drivers)
 ```
@@ -354,7 +354,7 @@ U+FFFD with a warning). Two kinds of character models:
 
 ```text
 topic,input,output
-1,hello," my name is Mohamad_agent_done_"
+1,hello," my name is Sam_agent_done_"
 2,"User said:
 hi
 Agent said:
@@ -430,7 +430,7 @@ Activations: `linear sigmoid tanh relu leaky_relu[=ALPHA] softmax` (and
 `gelu`, `gelu_tanh` in Transformer blocks). Inits: `auto xavier he`
 `orthogonal` (`auto`: He before relu, Xavier otherwise; orthogonal recurrent
 weights). The whole grammar: the library's
-[DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md).
+[DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/DESIGN.md).
 
 **Presets** are files of `new`'s arguments, one per line (`#` lines are
 comments: what the preset is for and the reason for each choice), in the
@@ -461,8 +461,8 @@ uses, so `train --lr 0.003` ends at 0.0003. A Transformer text model gets
 both by default (`show --full` lists `warmup 5%` and `min-lr 10%`); a plain
 number is absolute (`set warmup 200`). `train --verbose` and `train
 --explain` print the schedule the run follows, in batches and as a rate,
-locally and on a server. Models made before 2.1.0 keep their absolute
-values until `set warmup 5%` and `set min-lr 10%`.
+locally and on a server. A Transformer text model made before 2.1.0 takes
+the same shares when it is loaded.
 
 Defaults worth knowing: dense models without a preset stop at a target
 loss — 0.07 with cross-entropy, 0.001 with MSE — within at most 5000 epochs
@@ -651,7 +651,7 @@ cache): the first `generate` of GPT-2 reads its file (about 5 s), the next
 ones start at once. The last line says which:
 
 ```text
-(with --verbose: generated on server 192.168.100.26:6769 ...; the model was in the server's memory)
+(with --verbose: generated on server 192.168.1.20:6769 ...; the model was in the server's memory)
 ```
 
 `show server` prints the cache (`Model cache: 1 model held (0 in use),
@@ -660,8 +660,8 @@ ones start at once. The last line says which:
 **Every row of a file**:
 
 ```sh
-neuromz -m m.nmz predict --data rows.csv --out pred.csv [--limit N]   # one line per row, %.9g
-neuromz -m m.nmz test val.csv --out val_rows.csv                      # predictions beside the targets, and the metrics
+neuromz -m m.nmz predict --data rows.csv --out pred.csv   # one line per row, %.9g (--limit N: the first N rows)
+neuromz -m m.nmz test val.csv --out val_rows.csv          # predictions beside the targets, and the metrics
 ```
 
 The first line names the columns (`out0`, ...; `p_CLASS` for a classifier;

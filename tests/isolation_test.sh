@@ -58,7 +58,7 @@ refuse() { # PATTERN DESCRIPTION CMD...: refused, the program never ran
     if nmz_refused "$D"; then ok "  ... and the refusal is marked for the script"; else bad "  ... no refusal mark"; fi
     rm -f "$D/.isolation-refused"
 }
-conf 'default = gpu\n[gpu]\nhost = 192.168.100.26\nport = 6769\ntoken = x\n'
+conf 'default = gpu\n[gpu]\nhost = 192.168.1.20\nport = 6769\ntoken = x\n'
 refuse "not this test's own" "a profile naming a LAN server is refused" "$B" show device
 conf '[srv]\nhost = 127.0.0.1\n'
 refuse "not this test's own" "this machine without a port (the default, 6769) is refused" "$B" --profile srv show device
