@@ -12,6 +12,12 @@ and `--explain`.
 
 ### Changed
 
+- **A Transformer block's heads: one per 64 of its width by default**
+  (the library's rule: the most heads up to width/64 that divide the
+  width; 256 → 4, 384 → 6, 160 → 2 of 80, below 128 one head), instead of
+  one head; `:heads=H` still chooses. `new --explain` tags the block's
+  heads `[yours]` when `:heads=` or `:head_dim=` is written. The presets
+  name their heads and do not change.
 - **Names for models:** `new ... --name NAME` makes a named model
   locally and on a server. On a server it is a model of the server's store
   from the start (before, a profile or server whose `save` was `client`

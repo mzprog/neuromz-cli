@@ -897,9 +897,9 @@ $ ./build/neuromz new --preset char-gpt --explain
 Input text   characters (Unicode code points) as ids 0..74
   embed 75 chars->32                       [default] a learned vector per character (row id of a V x D table)
   pos Tx32->Tx32           learned 128     [default] a learned vector per position 0..CTX-1 is added: attention alone cannot tell order
-  block Tx32->Tx32         4 heads x 8     [default] h = x + attn(LN(x)), y = h + ffn(LN(h)): pre-LayerNorm with residual connections
+  block Tx32->Tx32         4 heads x 8     [yours]   h = x + attn(LN(x)), y = h + ffn(LN(h)): pre-LayerNorm with residual connections
     feed-forward           128 gelu        [default] feed-forward x*Phi(x) (a smooth relu); hidden size 4D by default; 12704 weights in this block
-  block Tx32->Tx32         4 heads x 8     [default] h = x + attn(LN(x)), y = h + ffn(LN(h)): pre-LayerNorm with residual connections
+  block Tx32->Tx32         4 heads x 8     [yours]   h = x + attn(LN(x)), y = h + ffn(LN(h)): pre-LayerNorm with residual connections
   ...
   layernorm Tx32                           [default] part of the output: each position's vector -> mean 0, variance 1, ...
   output Tx32->Tx75        tied softmax    [default] z = h*E^T + b reuses the embedding matrix E: one table for characters in and out
