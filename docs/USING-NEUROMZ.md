@@ -424,7 +424,7 @@ taken is refused unless `--overwrite`.
 | residual | `'W:res(LAYER,LAYER,...)'`: y = x + f(x), f the layers in order, W the width it keeps (quote it in a shell) |
 | time series | input `STEPSxFEATURES` (`32x4`): `D:proj[:pos=learned\|sin\|none][:ACT]` (first, optional: each step's features to the width D, with positions), `W` blocks, `W:rnn`/`W:lstm`/`W:gru`, then `W:last` or `W:mean` ([T, W] → [W]) and the dense head |
 | text models | `new text LENGTH WIDTH:embed[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`, e.g. `new text 320 64:embed 64 64 96:out --length 120 --end "_agent_done_"`: the length (the context), embed (the width, with positions), a plain number a Transformer block of that width (`:heads=H`, `:ff=F`, `:head_dim=K`, `:gelu\|gelu_tanh\|relu`, `:dropout=R`), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `W:dropout:rate=R`, and the output, whose number is the vocabulary's size; `--vocab ascii\|FILE`, `--bpe N` (learn a tokenizer from `--vocab FILE`) or `--tokenizer DIR\|FILE.nmz`; `--length`, `--temperature`, `--end` stored for `generate` |
-| Transformer blocks (time series) | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|gelu_tanh\|relu][:dropout=R]`, one head by default, after `D:proj` (e.g. `new 64x4 32:proj 32:heads=4 32:last 1`) |
+| Transformer blocks (time series) | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|gelu_tanh\|relu][:dropout=R]`, one head per 64 of width by default (as in text models), after `D:proj` (e.g. `new 64x4 32:proj 32:heads=4 32:last 1`) |
 
 Activations: `linear sigmoid tanh relu leaky_relu[=ALPHA] softmax` (and
 `gelu`, `gelu_tanh` in Transformer blocks). Inits: `auto xavier he`

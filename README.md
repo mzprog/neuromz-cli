@@ -915,8 +915,8 @@ Transformer: context 128 characters, 2 block(s) x 4 heads of 8, 32043 parameters
 
 char-gpt is `new text 128 32:embed 32:heads=4 32:heads=4 75:out`: the
 length is the context, embed adds the positions (`32:embed:pos=sin` for fixed
-waves), a plain number is a block of that width (one head unless
-`:heads=H`; `:head_dim=16:ff=512:relu:dropout=0.1`), and `75:out` holds the
+waves), a plain number is a block of that width (one head per 64 of width
+unless `:heads=H`; `:head_dim=16:ff=512:relu:dropout=0.1`), and `75:out` holds the
 final LayerNorm and reads embed's table backwards (`75:out:untied` for a table
 of its own).
 `show params` breaks the weights down: in char-gpt 52% are feed-forward,
@@ -1392,7 +1392,7 @@ is marked `[yours]`; the rest is still explained.
 | training | `--batch`, `--epochs`, `--target-loss`, `--no-shuffle`, `--seed` |
 | validation, stopping | `--val FRACTION` (the last part of the data is held out) or, for `train`, `--val-file FILE` (a separate set), `--patience N` (early stopping, keeps the best weights) |
 | recurrent | `--seq-len N` (BPTT window), `--carry`/`--no-carry` (hidden state carried between batches), `--clip NORM` |
-| time-series blocks | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|relu][:dropout=R]` (pre-LN block, one head by default; needs `N:proj` first), e.g. `new 64x4 32:proj 32:heads=4 32:last 1`; text presets `char-gpt`, `arabic-gpt` |
+| time-series blocks | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|relu][:dropout=R]` (pre-LN block, one head per 64 of width by default; needs `N:proj` first), e.g. `new 64x4 32:proj 32:heads=4 32:last 1`; text presets `char-gpt`, `arabic-gpt` |
 
 * `train DATA [options]` overrides the stored settings for one run;
   `set optimizer adam lr 0.001 ...` changes the settings saved with the model,
