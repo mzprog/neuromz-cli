@@ -25,9 +25,10 @@ srv=$(sed -n '/k_server_help\[\] = {/,/^};/s/^    {"\([^"]*\)", ".*/\1/p' src/co
 types=$("$B" help new | sed -n 's/^ *Types: //p' | tr -d ',')
 [ -n "$cmds" ] && [ -n "$srv" ] && [ -n "$types" ] || { echo "FAIL could not read the topics"; exit 1; }
 
-page() { # TOPIC...: the page's size in bytes, after its usage line; the page itself in $T/page
+page() { # TOPIC...: the page's size in bytes after its usage line, without the CRs Windows prints (the literal has
+          # none); the page itself in $T/page
     "$B" help "$@" >"$T/page" 2>&1 || return 1
-    tail -n +2 "$T/page" | wc -c | tr -d ' '
+    tail -n +2 "$T/page" | tr -d '\r' | wc -c | tr -d ' '
 }
 for t in $cmds $srv options; do
     n=$(page "$t") || { bad "help $t failed: $(head -2 "$T/page")"; continue; }
