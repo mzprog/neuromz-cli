@@ -99,10 +99,21 @@ void cli_replace_net(cli_state *st, nmz_net *net, const char *path) {
     st->dirty = path == NULL;
 }
 
-void cli_print_train_config(const nmz_train_opts *o) {
+/* the configuration a run follows (the library's wording): its end rate and warm-up worked out for its
+ * per_epoch batches, as training will, then where a share of the run came from */
+void cli_print_train_config(const nmz_train_opts *o, long per_epoch) {
     char line[600];
-    nmz_train_describe(o, line, sizeof line); /* the library's wording */
+    nmz_train_opts run = *o;
+    long updates = per_epoch * o->max_epochs;
+    int warm = o->schedule == NMZ_SCHED_WARMUP_COSINE && o->warmup_fraction > 0.0f,
+        end = (o->schedule == NMZ_SCHED_COSINE || o->schedule == NMZ_SCHED_WARMUP_COSINE) && o->min_lr_fraction > 0.0f;
+    nmz_train_resolve(&run, updates);
+    nmz_train_describe(&run, line, sizeof line);
     printf("%s\n", line);
+    if (warm)
+        printf("  (warm-up: %g%% of the run's %ld updates, %ld batches per epoch x %d epochs, at least 10)\n",
+               100.0 * o->warmup_fraction, updates, per_epoch, o->max_epochs);
+    if (end) printf("  (end rate: %g%% of the run's rate %g)\n", 100.0 * o->min_lr_fraction, (double)o->learning_rate);
 }
 
 /* returns 1 if consumed, 0 if not a training option, -1 on a bad value

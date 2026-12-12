@@ -906,8 +906,9 @@ Input text   characters (Unicode code points) as ids 0..74
   optimizer                adamw           [yours]   AdamW: Adam plus weight decay that is not mixed into the adaptive step (decoupled)
   learning rate            0.01            [yours]   your step size: each update moves the weights by the rate times the gradient
   weight decay             0.1             [default] w <- w - lr*lambda*w for weight matrices only; not biases, LayerNorm, embeddings, positions
-  schedule                 warmup-cosine   [yours]   per batch: rise linearly to the rate, then a cosine down to rate/10 (Transformers need the warm-up)
-    warm-up batches        192             [default] about 5% of all updates: early Adam steps are noisy, and big early updates can stall attention
+  schedule                 warmup-cosine   [yours]   per batch: rise linearly to the rate, then a cosine down to the end rate (Transformers need the warm-up)
+    end rate               10% of rate     [yours]   of the rate each run uses: train --lr X ends at that share of X
+    warm-up                5% of updates   [default] of each run's updates (epochs x batches; at least 10): early Adam steps are noisy, and big early updates can stall attention
   ...
 Transformer: context 128 characters, 2 block(s) x 4 heads of 8, 32043 parameters (the output shares the embedding)
 ```
@@ -1236,8 +1237,9 @@ every 64, so it slides three times; a slide costs one full pass over the
   biases, LayerNorm gains, the character table and the position table do
   not (`--decay-all` changes that; `show params` lists who decays).
 * **Warm-up + cosine, per batch** (`--schedule warmup-cosine --warmup N`):
-  the rate rises linearly over the first ~5% of the updates, then follows a
-  cosine down to a tenth. `trace`/`step` show the AdamW formula and the λ
+  the rate rises linearly over the first 5% of each run's updates, then
+  follows a cosine down to a tenth of the run's rate (`--warmup 5%
+  --min-lr 10%`, a Transformer's defaults; plain numbers are absolute). `trace`/`step` show the AdamW formula and the λ
   of each parameter.
 * Tiny Transformers want **large** steps. On Alice, char-gpt's peak rate
   0.001 / 0.002 / 0.003 / 0.005 / 0.01 / 0.02 gave validation loss 2.30 /
@@ -1384,7 +1386,7 @@ is marked `[yours]`; the rest is still explained.
 | init | `auto` (He before relu and for conv, Xavier otherwise; orthogonal for recurrent layers), `xavier`, `he`, `orthogonal` (recurrent layers only) |
 | loss | `--loss mse` (½·squared error), `cross_entropy`/`ce` (fused with a softmax output), `huber[:delta=D]`, `gaussian_nll`/`gauss` (a mean and a log-variance per target), `bce`, or heads over output ranges (`mse:0-1,bce:2`, `:w=W` weights); all but mse and ce train without a loss target |
 | optimizer | `--optimizer sgd` (`--momentum`), `adam` (`--beta1 --beta2 --eps`) or `adamw` (`--weight-decay X`, `--decay-all`), `--lr` |
-| schedule | `--schedule constant\|step\|cosine\|warmup-cosine`, `--step-size N --gamma X`, `--min-lr X`, `--warmup N` (batches) |
+| schedule | `--schedule constant\|step\|cosine\|warmup-cosine`, `--step-size N --gamma X`, `--min-lr X` or `P%` (of the run's rate), `--warmup N` (batches) or `P%` (of the run's updates) |
 | data | `--normalize none\|minmax\|zscore` (fitted at the first `train`, saved) |
 | text | `new text LENGTH WIDTH:embed[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`; LAYER = `W[:heads=H][:ff=F][:head_dim=K][:gelu\|gelu_tanh\|relu][:dropout=R]` (a Transformer block), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `W:dropout:rate=R`; `--vocab ascii\|FILE` (default ascii; `--bpe N` learns a byte-level BPE tokenizer from FILE, `--tokenizer DIR\|FILE.nmz` reuses GPT-2's or a model's); `--length N`, `--temperature X`, `--end TEXT` (stored for `generate`); `--items`/`--no-items`; `--strip-diacritics`, `--unify-alef` (Arabic) |
 | training | `--batch`, `--epochs`, `--target-loss`, `--no-shuffle`, `--seed` |

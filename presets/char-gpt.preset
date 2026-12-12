@@ -18,11 +18,11 @@ data/alice.txt
 adamw
 --lr
 0.01
-# warm-up (5% of the updates), then a cosine down to a tenth of the rate, per batch
+# warm-up (5% of each run's updates), then a cosine down to a tenth of the run's rate, per batch
 --schedule
 warmup-cosine
 --min-lr
-0.001
+10%
 # 8 windows of 128 characters per update: twice the updates of 16 (1.633 vs 1.666 on Alice)
 --batch
 8

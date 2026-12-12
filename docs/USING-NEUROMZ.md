@@ -454,6 +454,16 @@ included), `--optimizer sgd|adam|adamw`, `--lr X`, `--momentum X`,
 `--step-size N --gamma X --min-lr X`, `--batch N`, `--epochs N`,
 `--target-loss X`, `--no-shuffle`, `--seed N`, `--device`.
 
+`--warmup` and `--min-lr` also take a share of the run: `--warmup 5%` warms
+up over 5% of each run's updates (epochs × batches per epoch, at least 10
+batches) and `--min-lr 10%` ends the cosine at a tenth of the rate the run
+uses, so `train --lr 0.003` ends at 0.0003. A Transformer text model gets
+both by default (`show --full` lists `warmup 5%` and `min-lr 10%`); a plain
+number is absolute (`set warmup 200`). `train --verbose` and `train
+--explain` print the schedule the run follows, in batches and as a rate,
+locally and on a server. Models made before 2.1.0 keep their absolute
+values until `set warmup 5%` and `set min-lr 10%`.
+
 Defaults worth knowing: dense models without a preset stop at a target
 loss — 0.07 with cross-entropy, 0.001 with MSE — within at most 5000 epochs
 (image models 10, numeric sequences 50; training ends early once the loss

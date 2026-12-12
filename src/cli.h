@@ -114,7 +114,7 @@ const char *cli_opt_value(int argc, char **argv, int *i);
 char *cli_strdup(const char *s);
 void cli_set_path(cli_state *st, const char *path);
 void cli_replace_net(cli_state *st, nmz_net *net, const char *path);
-void cli_print_train_config(const nmz_train_opts *o);
+void cli_print_train_config(const nmz_train_opts *o, long per_epoch);
 /* the training settings by name (the library's list): the main ones on one line, or all one per line; and --json's
  * "training" object */
 void cli_print_train_settings(const nmz_net *net, int all);

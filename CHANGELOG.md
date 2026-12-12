@@ -18,6 +18,15 @@ and `--explain`.
   one head; `:heads=H` still chooses. `new --explain` tags the block's
   heads `[yours]` when `:heads=` or `:head_dim=` is written. The presets
   name their heads and do not change.
+- **The schedule follows the run:** `--warmup` and `--min-lr` (and the
+  settings `warmup` and `min-lr`) take a share of the run, `5%` and
+  `10%`; a Transformer text model gets both from `new`, so `train --lr
+  0.003` ends its cosine at 0.0003 and warms up over 5% of the run's
+  updates (before: the end rate and warm-up `new` stored, 0.0001 and 10
+  batches without data). `train --verbose`, and now `train --explain`,
+  print the schedule the run follows in batches and as a rate, locally
+  and (from the job) on a server. char-gpt and arabic-gpt write
+  `--min-lr 10%` (the same end rate at their own rates).
 - **Names for models:** `new ... --name NAME` makes a named model
   locally and on a server. On a server it is a model of the server's store
   from the start (before, a profile or server whose `save` was `client`

@@ -515,7 +515,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
     if (verbose && vds)
         printf("Validating on %s: %d sample%s (all of %s is used for training)\n", val_file, vds->n_samples, CLI_S(vds->n_samples),
                n_files == 1 ? spec : "the files");
-    if (verbose) {
+    if (verbose || cli_explain()) { /* --explain: what the run will do (the device, the schedule it follows) */
         char value[16], why[320];
         const char *tag;
         cli_device_describe(st, value, sizeof value, &tag, why, sizeof why);
@@ -524,7 +524,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
             printf("  (a network this small usually trains faster on the CPU: every GPU operation costs a launch "
                    "that its arithmetic does not repay; --device cpu)\n");
         printf("  ");
-        cli_print_train_config(&o);
+        cli_print_train_config(&o, nmz_train_batches(&o, (const nmz_dataset *const *)parts, n_files, vds));
         if (n_files == 1 && o.batch_size > parts[0]->n_samples)
             printf("  (batch %d > %d samples: using the full dataset as one batch)\n", o.batch_size, parts[0]->n_samples);
         if (!quiet)
