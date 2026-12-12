@@ -448,6 +448,12 @@ awk 'function rnd() { seed = (seed * 16807) % 2147483647; return seed / 21474836
     o = p; p = p + rnd() - 0.5; printf "%s,%.4f,%.4f,%.4f\n", s, o, p, p + 0.1 } }' >"$T/ser.csv"
 check 0 "Saved" "$B" new 6x2 6:lstm 6:last 1 -o "$T/w.nmz"
 check 0 "block 6x8->6x8 *2 heads x 4" "$B" new 6x2 8:proj 8:heads=2 8:mean 4:relu 1:linear --explain
+# a block's heads: one per 64 of width; heads=H alone, H of width/H; head_dim=K alone, width/K of K; both as written
+check 0 "block Tx256->Tx256 *4 heads x 64 *\[default\] one head per 64 of the width" "$B" new text 64 256:embed 256 96:out --explain
+check 0 "8 heads x 32 *\[yours\] *heads=8: width / heads = 32 numbers each" "$B" new text 64 256:embed 256:heads=8 96:out --explain
+check 0 "8 heads x 32 *\[yours\] *head_dim=32: width / head_dim = 8 heads" "$B" new text 64 256:embed 256:head_dim=32 96:out --explain
+check 0 "2 heads x 32 *\[yours\] *heads and head_dim as written: attention 64 wide" "$B" new text 64 256:embed 256:heads=2:head_dim=32 96:out --explain
+check 1 "'256:head_dim=48': head_dim=48 does not divide the width 256" "$B" new text 64 256:embed 256:head_dim=48 96:out
 check 1 "^       new 64x4 32:proj 32:heads=4 32:last 1$" "$B" new 64x4 proj:32 pos:learned:64 block last 1
 check 1 "Transformer blocks need N:proj first" "$B" new 64x4 8 8:last 1
 check 0 "windows of 6 rows x 2 features" "$B" --verbose -m "$T/w.nmz" train "$T/ser.csv" --window 6 --stride 2 --inputs open,close \

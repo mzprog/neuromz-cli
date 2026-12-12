@@ -15,9 +15,12 @@ and `--explain`.
 - **A Transformer block's heads: one per 64 of its width by default**
   (the library's rule: the most heads up to width/64 that divide the
   width; 256 → 4, 384 → 6, 160 → 2 of 80, below 128 one head), instead of
-  one head; `:heads=H` still chooses. `new --explain` tags the block's
-  heads `[yours]` when `:heads=` or `:head_dim=` is written. The presets
-  name their heads and do not change.
+  one head; `:heads=H` still chooses (H heads of width/H). `:head_dim=K`
+  without `:heads=` gives width/K heads of K (`256:head_dim=32`: 8 heads
+  of 32; before, one head of K), and a width K does not divide is an
+  error; both given are used as written. `new --explain` tags the block's
+  heads `[yours]` when `:heads=` or `:head_dim=` is written and says
+  which rule chose them. The presets name their heads and do not change.
 - **The schedule follows the run:** `--warmup` and `--min-lr` (and the
   settings `warmup` and `min-lr`) take a share of the run, `5%` and
   `10%`; a Transformer text model gets both from `new`, so `train --lr

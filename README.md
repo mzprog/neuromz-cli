@@ -915,8 +915,9 @@ Transformer: context 128 characters, 2 block(s) x 4 heads of 8, 32043 parameters
 
 char-gpt is `new text 128 32:embed 32:heads=4 32:heads=4 75:out`: the
 length is the context, embed adds the positions (`32:embed:pos=sin` for fixed
-waves), a plain number is a block of that width (one head per 64 of width
-unless `:heads=H`; `:head_dim=16:ff=512:relu:dropout=0.1`), and `75:out` holds the
+waves), a plain number is a block of that width (one head per 64 of width,
+or `:heads=H` of width/H, or `:head_dim=K` for width/K heads of K, or both as
+written; `:ff=512:relu:dropout=0.1`), and `75:out` holds the
 final LayerNorm and reads embed's table backwards (`75:out:untied` for a table
 of its own).
 `show params` breaks the weights down: in char-gpt 52% are feed-forward,
@@ -1388,11 +1389,11 @@ is marked `[yours]`; the rest is still explained.
 | optimizer | `--optimizer sgd` (`--momentum`), `adam` (`--beta1 --beta2 --eps`) or `adamw` (`--weight-decay X`, `--decay-all`), `--lr` |
 | schedule | `--schedule constant\|step\|cosine\|warmup-cosine`, `--step-size N --gamma X`, `--min-lr X` or `P%` (of the run's rate), `--warmup N` (batches) or `P%` (of the run's updates) |
 | data | `--normalize none\|minmax\|zscore` (fitted at the first `train`, saved) |
-| text | `new text LENGTH WIDTH:embed[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`; LAYER = `W[:heads=H][:ff=F][:head_dim=K][:gelu\|gelu_tanh\|relu][:dropout=R]` (a Transformer block), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `W:dropout:rate=R`; `--vocab ascii\|FILE` (default ascii; `--bpe N` learns a byte-level BPE tokenizer from FILE, `--tokenizer DIR\|FILE.nmz` reuses GPT-2's or a model's); `--length N`, `--temperature X`, `--end TEXT` (stored for `generate`); `--items`/`--no-items`; `--strip-diacritics`, `--unify-alef` (Arabic) |
+| text | `new text LENGTH WIDTH:embed[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`; LAYER = `W[:heads=H][:head_dim=K][:ff=F][:gelu\|gelu_tanh\|relu][:dropout=R]` (a Transformer block; heads as for time-series blocks below), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `W:dropout:rate=R`; `--vocab ascii\|FILE` (default ascii; `--bpe N` learns a byte-level BPE tokenizer from FILE, `--tokenizer DIR\|FILE.nmz` reuses GPT-2's or a model's); `--length N`, `--temperature X`, `--end TEXT` (stored for `generate`); `--items`/`--no-items`; `--strip-diacritics`, `--unify-alef` (Arabic) |
 | training | `--batch`, `--epochs`, `--target-loss`, `--no-shuffle`, `--seed` |
 | validation, stopping | `--val FRACTION` (the last part of the data is held out) or, for `train`, `--val-file FILE` (a separate set), `--patience N` (early stopping, keeps the best weights) |
 | recurrent | `--seq-len N` (BPTT window), `--carry`/`--no-carry` (hidden state carried between batches), `--clip NORM` |
-| time-series blocks | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|relu][:dropout=R]` (pre-LN block, one head per 64 of width by default; needs `N:proj` first), e.g. `new 64x4 32:proj 32:heads=4 32:last 1`; text presets `char-gpt`, `arabic-gpt` |
+| time-series blocks | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|relu][:dropout=R]` (pre-LN block: one head per 64 of width by default, `:heads=H` of width/H, `:head_dim=K` for width/K heads, both as written; needs `N:proj` first), e.g. `new 64x4 32:proj 32:heads=4 32:last 1`; text presets `char-gpt`, `arabic-gpt` |
 
 * `train DATA [options]` overrides the stored settings for one run;
   `set optimizer adam lr 0.001 ...` changes the settings saved with the model,
