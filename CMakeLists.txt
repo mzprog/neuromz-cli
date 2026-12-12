@@ -27,7 +27,7 @@ if(NOT NMZ_CLI_VERSION_STRING MATCHES "^${PROJECT_VERSION}(-|$)")
   message(FATAL_ERROR "NMZ_CLI_VERSION_STRING (${NMZ_CLI_VERSION_STRING}) does not match VERSION ${PROJECT_VERSION}")
 endif()
 
-set(NMZ_LIBRARY_REF "6bacb3afa0536d957b193008a098b48c581aa4d9" CACHE STRING
+set(NMZ_LIBRARY_REF "7469d46e58e06b2aa89dfeaef912bbc536ba5484" CACHE STRING
     "Commit of the NeuroMZ library fetched from GitHub (a full SHA on its 2.1.0-dev; a branch or tag to try one)")
 set(NMZ_LIBRARY_REPO "https://github.com/mzprog/neuromz.git" CACHE STRING "Git URL of the NeuroMZ library")
 set(NMZ_LOCAL_PATH "" CACHE PATH "Use a local checkout of the library instead of fetching it (e.g. ../neuromz)")
@@ -36,7 +36,7 @@ option(NMZ_CLI_WERROR "Treat compiler warnings in the CLI as errors" ON)
 option(NMZ_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(NMZ_OPENMP "Multi-threaded CPU kernels in the library (OpenMP, when the compiler has it; the fast kernels' threads)" ON)
 option(NMZ_CUDA "Build the library's CUDA backend: --device cuda trains on an NVIDIA GPU" OFF)
-set(NMZP_REF "13ddd5a785bed024c6143abf80136b9b8c0c57ca" CACHE STRING
+set(NMZP_REF "50b62c396569c2a0cb9fbbe1c06079f3c422769d" CACHE STRING
     "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 2.1.0-dev; a branch or tag to try one)")
 set(NMZP_REPO "https://github.com/mzprog/neuromz-protocol.git" CACHE STRING "Git URL of neuromz-protocol")
 set(NMZP_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-protocol instead (e.g. ../neuromz-protocol)")
@@ -64,7 +64,9 @@ if(NMZ_SANITIZE)
     message(FATAL_ERROR "NMZ_SANITIZE is for GCC/Clang")
   endif()
   set(NMZ_SAN_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
-  add_compile_options(${NMZ_SAN_FLAGS}) # the library too
+  # -O1, with the debug information and the frame pointers kept: the sanitizers' usual level, several times faster
+  # than none, with whole stacks
+  add_compile_options(${NMZ_SAN_FLAGS} -O1 -g) # the library too
   add_link_options(${NMZ_SAN_FLAGS})
 endif()
 
@@ -192,7 +194,10 @@ if(NMZ_SH)
     set_property(TEST cli_smoke APPEND PROPERTY ENVIRONMENT "NMZ_SERVER=${NMZ_SERVER}")
   endif()
   if(NMZ_SANITIZE)
-    set_property(TEST cli_smoke APPEND PROPERTY ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1" "UBSAN_OPTIONS=print_stacktrace=1")
+    # OMP_TOOL=disabled: LLVM's OpenMP runtime would load its tool library (libarcher, with libstdc++), whose
+    # thread-local storage Clang 14's leak checker cannot walk at the exit of a training stopped by Ctrl-C
+    set_property(TEST cli_smoke APPEND PROPERTY ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1" "UBSAN_OPTIONS=print_stacktrace=1"
+                 "OMP_TOOL=disabled")
   endif()
 endif()
 # the Windows package script's checks (dist/package-windows-checks.sh) with fake dependency lists: bash, for

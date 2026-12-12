@@ -60,6 +60,8 @@ and `--explain`.
 
 #### Changed
 
+- **The sanitizer build at `-O1`:** `NMZ_SANITIZE` compiles with `-O1 -g`
+  and the frame pointers, the library's level there.
 - **`help new` is short:** the general form, one example per type of
   network and how to get more; `help new numbers|image|series|text`
   gives that type's layers and options, then the options of every type.
@@ -428,6 +430,8 @@ and `--explain`.
 
 #### Fixed
 
+- **`train --verbose` with several `--val-file`s:** the validation line
+  names every file; a list longer than 300 characters was cut short.
 - **The shell's line editor and long commands:** a command longer than the
   terminal's width is drawn once, over as many rows as it takes; before,
   each key redrew only its last row and left copies of the prompt above.

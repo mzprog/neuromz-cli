@@ -126,7 +126,7 @@ check 1 "no model loaded" "$B" show filters
 check 0 "no network" "$B" clear
 
 # --- quick mode, training, prediction, persistence
-check 0 "\[default\]" "$B" new --explain 2 4 1 -o "$T/xor.nmz"
+check 0 "\[default\]" "$B" new --explain 2 4 1 --seed 1 -o "$T/xor.nmz"
 check 0 "Converged" "$B" -m "$T/xor.nmz" train examples/xor.csv -o "$T/xor.nmz"
 check 0 "examples/xor.csv: read and parsed (4 samples)" env NEUROMZ_TIMING=1 "$B" -m "$T/xor.nmz" train examples/xor.csv --epochs 1
 # one of something is not "1 samples" (plurals everywhere)
@@ -209,7 +209,7 @@ check 0 "confusion" "$B" -m "$T/iris.nmz" test examples/iris_test.csv
 check 0 "predicted class" "$B" -m "$T/iris.nmz" predict 6.3 2.9 5.6 1.8
 check 0 "softmax + cross-entropy" "$B" -m "$T/iris.nmz" trace 5.1 3.5 1.4 0.2 --target setosa
 check 0 "2 hidden" sh -c "\"$B\" new 2 3 3 1 && echo 2 hidden"
-check 0 "\[yours\]" "$B" new --explain 2 6 2:sigmoid --loss mse -o "$T/xa.nmz"
+check 0 "\[yours\]" "$B" new --explain 2 6 2:sigmoid --loss mse --seed 1 -o "$T/xa.nmz"
 check 0 "Converged" "$B" -m "$T/xa.nmz" train examples/xor_and.csv
 
 # --- regression is not classification, and a
@@ -1016,7 +1016,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "Device on server 127.0.0.1" "$B" --profile srv show device --full
     check 0 "cpu    ready" "$B" --profile srv show device --full
     check 0 "^17 parameters, loss mse, sgd lr 0.5$" "$B" --profile srv new 2 4 1 --name sm-xor   # two lines, as locally
-    check 0 "\[default\]" "$B" --profile srv new 2 4 1 --name sm-xor --overwrite --explain
+    check 0 "\[default\]" "$B" --profile srv new 2 4 1 --name sm-xor --overwrite --explain --seed 1
     check 0 "built on server 127.0.0.1" "$B" --verbose --profile srv new 2 4 1 --name sm-xor2
     check 1 "conflict" "$B" --profile srv new 2 4 1 --name sm-xor
     check 1 "'x' is not a layer" "$B" --profile srv new 2 x 1 --name sm-bad
@@ -1582,7 +1582,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^You: alice, owner in project alice, " "$B" --profile alice show server   # a user: role, storage, limits
     check_not 0 "Capabilities\|Authentication" "$B" --profile alice show server
     check 0 "^Capabilities:" "$B" --profile alice show server --full
-    check 0 "^Network: " "$B" --profile alice new 2 4 1 --name um
+    check 0 "^Network: " "$B" --profile alice new 2 4 1 --name um --seed 1
     check 0 "Converged" "$B" --profile alice -m um train examples/xor.csv --lr 0.5
     check 0 "Progress on server" "$B" --profile alice show progress-status
     check 0 "Created project shared" "$B" --profile alice project create shared
@@ -1595,7 +1595,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     # deleting jobs by role: a trainer deletes her own finished jobs, not another member's
     check 0 "Created user bob" sh -c "printf 'bob password 12\n' | '$B' --profile root user create bob --password-stdin"
     check 0 "bob is trainer of project shared" "$B" --profile alice grant bob trainer --project shared
-    check 0 "^Network: " "$B" --profile alice --project shared new 2 4 1 --name shm
+    check 0 "^Network: " "$B" --profile alice --project shared new 2 4 1 --name shm --seed 1
     check 0 "Converged" "$B" --profile alice --project shared -m shm train examples/xor.csv --lr 0.5
     JA=$("$B" --profile alice --project shared jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
     check 1 "may not delete job $JA" sh -c "SMOKE_BOB_PW='bob password 12' '$B' --profile bob --project shared jobs delete $JA"

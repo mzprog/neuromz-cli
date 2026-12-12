@@ -355,7 +355,7 @@ typedef struct cli_train_end {
     int cancelled, converged, early, ce;
     long epochs, best;
     double loss, target, acc, vloss, vacc, secs;
-    char val_what[300]; /* " (FILE)", " (last 10% of the data)": --verbose's validation line */
+    char val_what[410]; /* " (FILES)", " (last 10% of the data)": --verbose's validation line */
     char where[300];    /* --verbose: " (on server ...)" after a remote run, "" */
 } cli_train_end;
 void cli_print_train_summary(const cli_train_end *e);
