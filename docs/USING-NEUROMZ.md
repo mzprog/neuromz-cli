@@ -602,6 +602,10 @@ neuromz -m table.nmz generate "table" --temperature 0.8 --count 10 \
 
 With `--count` above 1 the file name needs `{n}`, the result's number
 (1..N); in `--run`, `{out}` is the file just written and `{n}` its number.
+Both go into the command as written, without quotes: when a path may hold
+spaces, quote `{out}` for the shell (`--run 'python3 convert.py "{out}"'`;
+double quotes serve both `sh` and Windows' `cmd.exe`, and from `cmd.exe`
+itself the option is written `--run "type \"{out}\""`).
 The file holds the text as generated (with `--continuation`, only what
 follows the prime). A command that fails is reported with its exit code,
 the next result goes on, and `generate` then exits 1. Neither option is

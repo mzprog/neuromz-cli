@@ -1390,8 +1390,9 @@ static const cmd k_cmds[] = {
      "  A program driving the shell: `neuromz --marker TEXT` prints TEXT after each command.\n"
      "  --out FILE writes each result to FILE, not the screen (--continuation: what follows the prime);\n"
      "  --count N above 1 needs {n} in FILE, the result's number (--out data/table-{n}.txt). --run CMD runs\n"
-     "  CMD after each result through this machine's shell, also for a server's model ({out}: its file, {n});\n"
-     "  a failing CMD is reported and the next result goes on. Neither is stored in the model or a setting."},
+     "  CMD after each result through this machine's shell, also for a server's model ({out}: its file, {n},\n"
+     "  put in as written: quote it for paths with spaces, --run 'type \"{out}\"'); a failing CMD is reported\n"
+     "  and the next result goes on. Neither is stored in the model or a setting."},
     {"chat", cmd_chat, "chat [--say TEXT ...] [--length N] [--temperature X] [--top-k K] [--seed S]",
      "A conversation with a text model (characters or BPE tokens) in the format it was trained on, stored with\n"
      "  the model: set chat-user \"User said:\\n\" chat-agent \"Agent said:\\n\" (or new ... --chat-user TEXT\n"
