@@ -1337,7 +1337,9 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     # every view prints what it prints for the same model saved here
     check 0 "its structure and the values shown" "$B" --verbose --profile srv -m sm-xor show
     check 0 "Saved model sm-xor" "$B" --profile srv -m sm-xor save "$T/shown.nmz"
-    NOHEAD="grep -v -e '^Using model' -e '^=> ' -e '^(model ' -e '^Network ' -e '^Parameters of '" # the lines that name where the model is
+    # the lines that name where the model is (a server's model: its name there and its saved versions)
+    NOHEAD="grep -v -e '^Using model' -e '^=> ' -e '^(model ' -e '^Network ' -e '^Parameters of '"
+    NOHEAD="$NOHEAD -e '^Model .* on server ' -e '^  saved versions '"
     for view in "" "params" "weights" "weights --full"; do
         # shellcheck disable=SC2086
         check 0 "" sh -c "'$B' --profile srv -m sm-xor show $view | $NOHEAD >'$T/v-remote' &&
