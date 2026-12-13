@@ -746,6 +746,7 @@ check 0 "^ *warmup  *5%$" "$B" -m "$T/ngp.nmz" show --full
 check 0 "^ *min-lr  *10%$" "$B" -m "$T/ngp.nmz" show --full
 check 0 "warm-up [0-9]* batches then cosine to 0.0003 (per batch)" "$B" -m "$T/ngp.nmz" train examples/names_en.txt --epochs 1 --lr 0.003 --explain
 check 0 "(end rate: 10% of the run's rate 0.003)" "$B" -m "$T/ngp.nmz" train examples/names_en.txt --epochs 1 --lr 0.003 --explain
+# values given for the run win over the shares
 check 0 "warm-up 7 batches then cosine to 0.0002 " "$B" -m "$T/ngp.nmz" train examples/names_en.txt --epochs 1 --lr 0.003 --warmup 7 --min-lr 0.0002 --verbose
 check 1 "carry does not apply" "$B" new text 8 8:embed 8 53:out --vocab examples/names_en.txt --carry
 check 1 "'block' is an older form of a sequence layer" "$B" new 4 block 2
@@ -1371,6 +1372,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     # a Transformer's schedule on a server: the job follows the run's rate, as locally
     check 0 "^text 16 -> embed 16 -> block 16 -> out 53 " "$B" --profile srv new text 16 16:embed 16 53:out --vocab examples/names_en.txt --items --seed 3 --name sm-tf
     check 0 "running on device .*warm-up [0-9]* batches then cosine to 0.0003 (per batch)" "$B" --profile srv --verbose -m sm-tf train examples/names_en.txt --epochs 1 --lr 0.003
+    check 0 "running on device .*warm-up 7 batches then cosine to 0.0002 " "$B" --profile srv --verbose -m sm-tf train examples/names_en.txt --epochs 1 --lr 0.003 --warmup 7 --min-lr 0.0002
     check 0 "Deleted model sm-tf" "$B" --profile srv models delete sm-tf
     # --out and --run with a server's model: the files and the commands are this machine's
     check 0 "Wrote $T/rgo/n-1.txt.*ran 1 Wrote $T/rgo/n-2.txt.*ran 2" sh -c "'$B' --profile srv -m sm-names generate --count 2 --seed 4 --out '$T/rgo/n-{n}.txt' --run 'echo ran {n}' | tr -d '\r' | tr '\n' ' '"

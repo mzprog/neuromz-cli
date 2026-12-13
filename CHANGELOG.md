@@ -31,7 +31,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `help new` is short; `help new numbers|image|series|text` gives a
   type's layers and options.
 - A Transformer block has one head per 64 of its width by default; a run's
-  warm-up and end rate are shares of the run.
+  warm-up and end rate are shares of the run, unless the run sets them
+  (`train --warmup N`, `--min-lr X`).
 - Every new model starts from random weights unless `--seed N` is given.
 - `generate "TEXT"` replaces `--prime`; `import` replaces `import-gpt2`;
   `--out FILE` replaces `trace --json FILE` and `show weights --csv FILE`.
@@ -94,7 +95,13 @@ and `--explain`.
   batches without data). `train --verbose`, and now `train --explain`,
   print the schedule the run follows in batches and as a rate, locally
   and (from the job) on a server. char-gpt and arabic-gpt write
-  `--min-lr 10%` (the same end rate at their own rates).
+  `--min-lr 10%` (the same end rate at their own rates). A value given
+  for the run (`train --warmup 7 --min-lr 0.0002`) wins over the shares,
+  locally and on a server; the shares apply when nothing is given.
+- **`chat`'s agent prefix ends without a space:** `help chat`, the README
+  and the guide write `chat-agent "Assistant:"` and say why: a BPE model
+  such as GPT-2 begins a word's token with its space, and after
+  `"Assistant: "` its answers degenerate.
 - **`show` of a model on a server** names it there, with its server,
   project and version, and its saved versions (`NAME@LABEL`); it said
   `Network (not saved yet)`.

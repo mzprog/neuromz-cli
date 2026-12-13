@@ -1361,7 +1361,10 @@ static const cmd k_cmds[] = {
      "  the context window. The answer is printed as it is generated; the model's attention cache is kept\n"
      "  between turns, so a turn encodes only its new text (on a server too: a chat session there, ended with\n"
      "  the chat). --say TEXT (repeatable) plays scripted turns instead of reading them; /reset starts over,\n"
-     "  /quit ends. Defaults: the model's temperature (0.7 when it has none), top-k 40."},
+     "  /quit ends. Defaults: the model's temperature (0.7 when it has none), top-k 40.\n"
+     "  The agent prefix ends without a space: chat-agent \"Assistant:\", not \"Assistant: \". A BPE model\n"
+     "  such as GPT-2 begins a word's token with its space; after a prompt ending in one its answers\n"
+     "  degenerate (in other frameworks too). The model writes the space itself."},
     {"compare", cmd_compare, "compare MODEL.nmz [MODEL.nmz ...] (--text TEXT | --data FILE [--from K] [--chars N]) [--layer N] [--full]",
      "Gradient survival side by side: for each trained text model (e.g. an rnn, an lstm and a gru\n"
      "  trained on the same data), how much of the LAST character's loss gradient reaches the step k\n"

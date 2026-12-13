@@ -1349,7 +1349,7 @@ no whole character as `\xNN`; `show vocab` lists the tokenizer's tokens.
 ### `chat`
 
 ```sh
-neuromz -m dialog.nmz set chat-user "User: " chat-agent "Assistant: " -o dialog.nmz   # the model's turn format
+neuromz -m dialog.nmz set chat-user "User: " chat-agent "Assistant:" -o dialog.nmz    # the model's turn format
 neuromz -m dialog.nmz chat                                   # type a turn, Enter; /reset, /quit
 neuromz -m dialog.nmz chat --say "What is a black hole?" --say "How big is it?" --seed 1
 ```
@@ -1366,11 +1366,16 @@ written as the model was trained on it —
 User: What is a black hole?
 Assistant: …
 User: How big is it?
-Assistant: 
+Assistant:
 ```
 
 — and each answer stops at the model's end text, at the next user prefix,
-or after its length (`--length N`). When the history no longer fits the
+or after its length (`--length N`). The agent prefix ends without a space
+(`"Assistant:"`, not `"Assistant: "`): a BPE model such as GPT-2 writes a
+word's space as the start of the word's token, so a prompt that ends in a
+space leaves it to begin a word with no space before it, which it has
+rarely seen, and its answer degenerates (in other frameworks too). The
+model writes the space itself. When the history no longer fits the
 context window, the oldest turns are dropped (and you are told). Defaults:
 the model's temperature, top-k 40 (`--temperature`, `--top-k`, `--seed`).
 `chat` runs in local mode.
@@ -1382,7 +1387,7 @@ the model's temperature, top-k 40 (`--temperature`, `--top-k`, `--seed`).
 neuromz import gpt2/ -o gpt2.nmz
 neuromz -m gpt2.nmz generate "The meaning of life is" --length 40 --temperature 0.0001
 neuromz -m gpt2.nmz train dialogs.txt --optimizer adamw --lr 5e-5 --batch 4 --seq-len 256 -o gpt2-chat.nmz
-neuromz -m gpt2-chat.nmz set chat-user "User: " chat-agent "Assistant: " -o gpt2-chat.nmz   # dialogs.txt's format
+neuromz -m gpt2-chat.nmz set chat-user "User: " chat-agent "Assistant:" -o gpt2-chat.nmz    # dialogs.txt's format
 neuromz -m gpt2-chat.nmz chat --length 200
 ```
 

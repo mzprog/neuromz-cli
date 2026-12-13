@@ -380,7 +380,7 @@ running text in tokens; separate documents with `<|endoftext|>`.
 
 `chat` writes a conversation in the turn format stored with the model:
 a user prefix before each of your lines and an agent prefix before each
-answer (`set chat-user "User: " chat-agent "Assistant: "`, or `new ...
+answer (`set chat-user "User: " chat-agent "Assistant:"`, or `new ...
 --chat-user TEXT --chat-agent TEXT`; `\n` is a newline). Train on text in
 the same format, for example:
 
@@ -392,7 +392,11 @@ Assistant: ...
 ```
 
 Character models and BPE models chat the same way; a model without the two
-prefixes is refused, with the `set` command to run. The answer is printed
+prefixes is refused, with the `set` command to run. The agent prefix ends
+without a space: a BPE model such as GPT-2 begins a word's token with its
+space, so after `"Assistant: "` it has to start a word with no space
+before it and its answers degenerate (in other frameworks too); after
+`"Assistant:"` it writes the space itself. The answer is printed
 as it is generated, and the model's attention cache is kept between turns,
 so a turn encodes only its new text. On a server (`--profile srv -m NAME
 chat`) the conversation is the same: the format is stored with the
