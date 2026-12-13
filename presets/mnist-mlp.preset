@@ -1,0 +1,26 @@
+# a fully connected baseline for MNIST digits
+# MNIST digits as 784 numbers (28x28 pixels, row by row)
+784
+# 128 hidden units with relu (He init): a classic MLP baseline
+128:relu
+# 10 digits -> class probabilities
+10:softmax
+# pixels 0..255 -> mean 0, std 1 per pixel position (fitted on the training set)
+--normalize
+zscore
+# Adam converges in a few epochs without tuning; 0.001 is its standard step size
+--optimizer
+adam
+--lr
+0.001
+# 32 images per update
+--batch
+32
+# 5 passes, ~20 s each on one laptop core, with a cosine decay to 0
+--epochs
+5
+--schedule
+cosine
+# 0 = always run all epochs
+--target-loss
+0

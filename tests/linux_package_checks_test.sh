@@ -1,5 +1,5 @@
 #!/bin/sh
-# linux_package_checks_test.sh [NEUROMZ] — dist/check-linux-package.sh's checks (DESIGN C46), each on an input
+# linux_package_checks_test.sh [NEUROMZ] — dist/check-linux-package.sh's checks, each on an input
 # that must pass and on one that must fail: fake ldd, nm, objdump and cuobjdump outputs, and, given this build's
 # program, its real ldd and objdump (Linux: binutils), and a package folder made from it, whole and then broken.
 #   sh tests/linux_package_checks_test.sh [NEUROMZ]
@@ -56,11 +56,12 @@ if [ $# -ge 1 ] && [ -f "$1" ] && command -v objdump >/dev/null 2>&1; then
     desc="glibc: this build's program, against 2.0, fails"; no_ nmz_glibc_at_most 2.0 <"$T/real-obj"
     # a package folder: the program as both programs, lib/, the documents; NMZ_PKG_NO_CUDA=1 (no module here)
     P=$T/pkg
-    mkdir -p "$P/docs" "$P/examples" "$P/config" "$P/lib"
+    mkdir -p "$P/docs" "$P/examples" "$P/config" "$P/lib" "$P/scripts"
     cp "$1" "$P/neuromz"; cp "$1" "$P/neuromz-server"
     for d in INSTALL.md README.md CHANGELOG.md LICENSE docs/QUICKSTART.md docs/USING-NEUROMZ.md docs/SERVER.md \
         docs/TRACE.md docs/BENCHMARKS.md examples/iris_train.csv examples/DATASETS.md config/server.conf.example \
-        config/client.conf.example config/neuromz-server.service lib/libgomp.so.1; do echo x >"$P/$d"; done
+        config/client.conf.example config/neuromz-server.service lib/libgomp.so.1 scripts/get_mnist.sh scripts/get_cifar10.sh \
+        scripts/get_text.sh; do echo x >"$P/$d"; done
     printf 'UNICODE LICENSE V3\nUnicode Character Database 15.1.0\nBSD License\nZstandard\nGCC RUNTIME LIBRARY EXCEPTION\n' >"$P/THIRD-PARTY-NOTICES.md"
     # this build's program as the package's: its own newest glibc is the ceiling (CI builds on a newer distribution
     # than the packages' Ubuntu 22.04; the ceiling itself is tested above)

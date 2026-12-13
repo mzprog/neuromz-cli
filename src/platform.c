@@ -1,6 +1,6 @@
 /* platform.c — everything the `neuromz` program needs from the operating
  * system, in one file, so the rest of the CLI (and the whole library) is
- * plain C11 (DESIGN decision 113):
+ * plain C11:
  *
  *   terminal detection   isatty (POSIX)           _isatty (Windows CRT)
  *   terminal width       ioctl(TIOCGWINSZ)        GetConsoleScreenBufferInfo
@@ -9,6 +9,7 @@
  *   file names           fopen                    _wfopen on the UTF-16 name
  *   absolute paths       realpath                 _wfullpath
  *   monotonic time       clock_gettime            QueryPerformanceCounter
+ *   a shell command      system (sh -c)           _wsystem (cmd.exe /c) on the UTF-16 line
  *
  * Anything else is the C standard library. */
 #if defined(_WIN32)
@@ -18,6 +19,7 @@
 #include <windows.h>
 #include <io.h>
 #include <shellapi.h>
+#include <signal.h>
 #include <sys/stat.h>
 #elif defined(__unix__) || defined(__APPLE__)
 #define _XOPEN_SOURCE 700 /* realpath */
@@ -26,6 +28,8 @@
 #include <limits.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <signal.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -105,6 +109,36 @@ int cli_term_width(void) {
     return w >= 20 && w <= 1000 ? w : 80;
 }
 
+#if defined(_WIN32)
+static int g_vt; /* the console takes ANSI escape sequences (VT processing on) */
+#endif
+
+#if defined(_WIN32) && !defined(ENABLE_VIRTUAL_TERMINAL_PROCESSING)
+#define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004 /* older SDK and MinGW headers */
+#endif
+
+/* colours on stdout: a terminal, NO_COLOR not set (no-color.org), not TERM=dumb; on Windows the console
+ * must take escape sequences (Windows 10 1511 and later, turned on in cli_console_init) */
+int cli_colour(void) {
+    const char *nc = getenv("NO_COLOR"), *term = getenv("TERM");
+    if (!cli_stdout_is_tty() || (nc && *nc)) return 0;
+#if defined(_WIN32)
+    (void)term;
+    return g_vt;
+#else
+    return !(term && !strcmp(term, "dumb"));
+#endif
+}
+
+/* the home folder: HOME, on Windows USERPROFILE (UTF-8); 0 = found */
+int cli_home_dir(char *out, size_t n) {
+#if defined(_WIN32)
+    return cli_env_utf8("USERPROFILE", out, n);
+#else
+    return cli_env_utf8("HOME", out, n);
+#endif
+}
+
 void cli_console_init(int *argc, char ***argv) {
 #if defined(_WIN32)
     /* The console shows UTF-8 bytes as characters (Arabic, Greek, box
@@ -122,9 +156,58 @@ void cli_console_init(int *argc, char ***argv) {
         if (u) *argv = u;
     }
     if (wargv) LocalFree(wargv);
+    { /* ANSI colours for the shell's prompt: VT processing on this console, when it has it */
+        HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+        DWORD mode = 0;
+        if (h != INVALID_HANDLE_VALUE && GetConsoleMode(h, &mode))
+            g_vt = (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) ||
+                   SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
+    }
 #else
     (void)argc;
     (void)argv;
+#endif
+}
+
+/* SIGINT's handler (NULL: the default), kept across deliveries: POSIX sigaction (ISO C's signal() may reset it
+ * to the default when it fires, so a second Ctrl-C right after the first would end the program); Windows:
+ * signal(), and the handler installs itself again */
+void cli_on_sigint(void (*fn)(int)) {
+#if defined(NMZ_POSIX)
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = fn ? fn : SIG_DFL;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    sigaction(SIGINT, &sa, NULL);
+#else
+    signal(SIGINT, fn ? fn : SIG_DFL);
+#endif
+}
+
+int cli_is_dir(const char *path) {
+#if defined(_WIN32)
+    wchar_t *wp = widen(path);
+    DWORD a = wp ? GetFileAttributesW(wp) : INVALID_FILE_ATTRIBUTES;
+    free(wp);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    struct stat st;
+    return !stat(path, &st) && S_ISDIR(st.st_mode);
+#endif
+}
+
+/* a directory (the user's only on POSIX); 0 = made or there already */
+int cli_mkdir(const char *path) {
+#if defined(_WIN32)
+    wchar_t *wp = widen(path);
+    int ok = wp && (CreateDirectoryW(wp, NULL) || GetLastError() == ERROR_ALREADY_EXISTS);
+    free(wp);
+    return ok ? 0 : -1;
+#else
+    struct stat st;
+    if (!stat(path, &st)) return S_ISDIR(st.st_mode) ? 0 : -1;
+    return mkdir(path, 0700) ? -1 : 0;
 #endif
 }
 
@@ -141,7 +224,7 @@ FILE *cli_fopen(const char *path, const char *mode) {
 }
 
 /* a file of the user's (client.state, client.hashes, a downloaded model on its way): only the user may read
- * it (C41). POSIX: 0600, also when it existed with a wider mode; Windows: the file inherits its folder's
+ * it. POSIX: 0600, also when it existed with a wider mode; Windows: the file inherits its folder's
  * access (%APPDATA% and %TEMP% are the user's own) */
 FILE *cli_fopen_private(const char *path, const char *mode) {
     FILE *f = cli_fopen(path, mode);
@@ -183,6 +266,34 @@ int cli_replace_file(const char *tmp, const char *path) {
 #endif
 }
 
+int cli_fseek64(FILE *f, long long offset) { /* from the start; past 2 GiB too */
+#if defined(_WIN32)
+    return _fseeki64(f, offset, SEEK_SET) == 0 ? 0 : -1;
+#else
+    return fseeko(f, (off_t)offset, SEEK_SET) == 0 ? 0 : -1;
+#endif
+}
+
+long long cli_file_size(const char *path) { /* -1 when it is not a file */
+#if defined(_WIN32)
+    struct _stati64 st = {0}; /* set when ok (MSVC C4701 cannot see that) */
+    wchar_t *wp = widen(path);
+    int ok = wp && _wstati64(wp, &st) == 0 && (st.st_mode & _S_IFREG);
+    free(wp);
+    return ok ? (long long)st.st_size : -1;
+#elif defined(NMZ_POSIX)
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode) ? (long long)st.st_size : -1;
+#else
+    FILE *f = fopen(path, "rb");
+    long n;
+    if (!f) return -1;
+    n = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    fclose(f);
+    return n;
+#endif
+}
+
 int cli_remove_file(const char *path) { /* UTF-8; 0 = removed */
 #if defined(_WIN32)
     wchar_t *wp = widen(path);
@@ -219,8 +330,16 @@ char *cli_abspath(const char *path) {
     free(full);
     return s ? s : cli_strdup(path);
 #elif defined(NMZ_POSIX)
-    char *r = realpath(path, NULL);
-    return r ? r : cli_strdup(path);
+    char *r = realpath(path, NULL), cwd[4096], *j;
+    size_t n;
+    if (r) return r;
+    /* a path that does not resolve (for a "no such file" message): the current folder joined to it */
+    if (path[0] == '/' || !getcwd(cwd, sizeof cwd)) return cli_strdup(path);
+    if (path[0] == '.' && path[1] == '/') path += 2;
+    n = strlen(cwd) + strlen(path) + 2;
+    if (!(j = malloc(n))) return cli_strdup(path);
+    snprintf(j, n, "%s/%s", strcmp(cwd, "/") ? cwd : "", path);
+    return j;
 #else
     return cli_strdup(path);
 #endif
@@ -300,6 +419,89 @@ int cli_env_utf8(const char *name, char *out, size_t n) {
 #endif
 }
 
+/* CMD through the system's shell (sh -c; on Windows cmd.exe /c), on this machine, its input and output the
+ * program's (out_to_err: its standard output goes to the program's standard error, so --json keeps standard
+ * output to itself). Returns its exit code (128 + N when signal N ended it), or -1 when no shell could run it. */
+int cli_shell_run(const char *cmd, int out_to_err) {
+    int rc, saved = -1;
+    fflush(stdout);
+    fflush(stderr);
+#if defined(_WIN32)
+    if (out_to_err && (saved = _dup(1)) >= 0) _dup2(2, 1);
+    {
+        /* as in cli_command_line: cmd.exe drops the first and the last quote of a line with more than two, so
+         * one more pair around it keeps the command as written */
+        size_t l = strlen(cmd);
+        char *q = malloc(l + 3);
+        wchar_t *w = NULL;
+        if (q) {
+            q[0] = '"';
+            memcpy(q + 1, cmd, l);
+            q[l + 1] = '"';
+            q[l + 2] = '\0';
+            w = widen(q);
+        }
+        rc = w ? (int)_wsystem(w) : -1;
+        free(q);
+        free(w);
+    }
+    if (saved >= 0) {
+        _dup2(saved, 1);
+        _close(saved);
+    }
+#elif defined(NMZ_POSIX)
+    if (out_to_err && (saved = dup(1)) >= 0) dup2(2, 1);
+    {
+        int status = system(cmd);
+        if (status == -1) rc = -1;
+        else if (WIFEXITED(status)) rc = WEXITSTATUS(status);
+        else if (WIFSIGNALED(status)) rc = 128 + WTERMSIG(status);
+        else rc = -1;
+    }
+    if (saved >= 0) {
+        dup2(saved, 1);
+        close(saved);
+    }
+#else
+    (void)cmd;
+    (void)out_to_err;
+    (void)saved;
+    rc = -1;
+#endif
+    return rc;
+}
+
+/* the folders a file's path names, made where missing (as `mkdir -p` on its folder); 0 = they are there */
+int cli_make_parents(const char *file) {
+    char *p = cli_strdup(file), *s;
+    int rc = 0;
+    if (!p) return -1;
+    for (s = p + 1; *s && !rc; s++) {
+        char c = *s;
+        if (c != '/' && c != '\\') continue;
+#if !defined(_WIN32)
+        if (c == '\\') continue;
+#endif
+        if (s[-1] == ':' || s[-1] == '/' || s[-1] == '\\') continue; /* C:\, // */
+        *s = '\0';
+#if defined(_WIN32)
+        {
+            wchar_t *wp = widen(p);
+            rc = wp && (CreateDirectoryW(wp, NULL) || GetLastError() == ERROR_ALREADY_EXISTS) ? 0 : -1;
+            free(wp);
+        }
+#else
+        {
+            struct stat st;
+            rc = !stat(p, &st) ? (S_ISDIR(st.st_mode) ? 0 : -1) : mkdir(p, 0777) ? -1 : 0; /* the umask decides */
+        }
+#endif
+        *s = c;
+    }
+    free(p);
+    return rc;
+}
+
 /* the first line a command prints (password_command): 0 = it ran and exited 0 */
 int cli_command_line(const char *cmd, char *out, size_t n) {
     FILE *p;
@@ -344,40 +546,134 @@ int cli_command_line(const char *cmd, char *out, size_t n) {
 
 static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
+#if defined(_WIN32)
+/* one UTF-8 character: its code point and its length (a stray byte is a character of its own) */
+static unsigned long u8_char(const char *s, int *len) {
+    const unsigned char *u = (const unsigned char *)s;
+    int n = u[0] < 0x80 ? 1 : (u[0] & 0xE0) == 0xC0 ? 2 : (u[0] & 0xF0) == 0xE0 ? 3 : (u[0] & 0xF8) == 0xF0 ? 4 : 1, k;
+    unsigned long c = n == 1 ? u[0] : n == 2 ? (u[0] & 0x1Fu) : n == 3 ? (u[0] & 0x0Fu) : (u[0] & 0x07u);
+    for (k = 1; k < n; k++) {
+        if ((u[k] & 0xC0) != 0x80) {
+            *len = 1;
+            return u[0];
+        }
+        c = c << 6 | (u[k] & 0x3Fu);
+    }
+    *len = n;
+    return c;
+}
+
+static unsigned long fold(unsigned long c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+
+/* a file name against the last part of a pattern, as POSIX glob(3) matches: `*`, `?` (one character), `[set]`
+ * and `[!set]` with ranges; letters in either case, as Windows' names are. FindFirstFileW's own matching is not
+ * used for this: it takes "*.csv" to mean every extension that starts with csv (x.csv1 too), and matches the
+ * short 8.3 names as well */
+static int wild_match(const char *p, const char *s) {
+    while (*p) {
+        int pl, sl;
+        unsigned long sc, pc;
+        if (*p == '*') {
+            while (*p == '*') p++;
+            if (!*p) return 1;
+            for (; *s; s += sl) {
+                if (wild_match(p, s)) return 1;
+                u8_char(s, &sl);
+            }
+            return 0;
+        }
+        if (!*s) return 0;
+        sc = u8_char(s, &sl);
+        if (*p == '[') {
+            const char *q = p + 1;
+            int neg = 0, hit = 0, first = 1;
+            if (*q == '!' || *q == '^') neg = 1, q++;
+            while (*q && (first || *q != ']')) {
+                unsigned long lo = u8_char(q, &pl), hi;
+                first = 0;
+                q += pl;
+                hi = lo;
+                if (q[0] == '-' && q[1] && q[1] != ']') {
+                    hi = u8_char(q + 1, &pl);
+                    q += 1 + pl;
+                }
+                if (fold(sc) >= fold(lo) && fold(sc) <= fold(hi)) hit = 1;
+            }
+            if (*q == ']') { /* a set */
+                if (hit == neg) return 0;
+                p = q + 1;
+                s += sl;
+                continue;
+            } /* no closing bracket: the '[' is itself */
+        }
+        if (*p == '?') {
+            p++;
+            s += sl;
+            continue;
+        }
+        pc = u8_char(p, &pl);
+        if (fold(pc) != fold(sc)) return 0;
+        p += pl;
+        s += sl;
+    }
+    return !*s;
+}
+#endif
+
 int cli_has_wildcard(const char *s) { return strpbrk(s, "*?[") != NULL; }
 
-/* the files a pattern matches, sorted (malloc'd strings); 0 = ok (none is ok too) */
-int cli_glob(const char *pattern, char ***out, int *n) {
+/* the files a pattern matches, sorted (malloc'd strings); 0 = ok (none is ok too); dirs: folders too (for Tab) */
+static int glob_ex(const char *pattern, char ***out, int *n, int dirs) {
     char **list = NULL;
     int cnt = 0;
     *out = NULL;
     *n = 0;
 #if defined(_WIN32)
     {
-        /* FindFirstFileW: wildcards in the last component; the directory part is kept */
-        wchar_t *wp = widen(pattern);
+        /* wildcards in the last component, matched as POSIX glob(3) does (wild_match): every name of the folder
+         * is listed and matched here; names starting with '.' only for a pattern that does too, never "." and "..";
+         * the directory part is kept */
+        wchar_t *wp;
         WIN32_FIND_DATAW fd;
         HANDLE h;
-        const char *slash = NULL, *p;
+        const char *slash = NULL, *p, *last;
         size_t dir_len;
-        int cap = 0;
-        if (!wp) return -1;
+        int cap = 0, wild;
         for (p = pattern; *p; p++)
             if (*p == '/' || *p == '\\') slash = p;
         dir_len = slash ? (size_t)(slash - pattern) + 1 : 0;
+        last = pattern + dir_len;
+        wild = strpbrk(last, "*?[") != NULL;
+        if (wild) {
+            char *all = malloc(dir_len + 2);
+            if (!all) return -1;
+            memcpy(all, pattern, dir_len);
+            all[dir_len] = '*';
+            all[dir_len + 1] = '\0';
+            wp = widen(all);
+            free(all);
+        } else {
+            wp = widen(pattern);
+        }
+        if (!wp) return -1;
         h = FindFirstFileW(wp, &fd);
         free(wp);
         if (h != INVALID_HANDLE_VALUE) {
             do {
                 int len;
                 char *name;
-                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                if (!dirs && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
                 len = WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, NULL, 0, NULL, NULL);
                 if (len <= 0) continue;
                 name = malloc(dir_len + (size_t)len);
                 if (!name) break;
                 memcpy(name, pattern, dir_len);
                 WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, name + dir_len, len, NULL, NULL);
+                if (!strcmp(name + dir_len, ".") || !strcmp(name + dir_len, "..") ||
+                    (wild && ((name[dir_len] == '.' && last[0] != '.') || !wild_match(last, name + dir_len)))) {
+                    free(name);
+                    continue;
+                }
                 if (cnt == cap) {
                     char **q = realloc(list, (size_t)(cap = cap ? cap * 2 : 16) * sizeof *q);
                     if (!q) {
@@ -405,7 +701,7 @@ int cli_glob(const char *pattern, char ***out, int *n) {
             }
             for (i = 0; i < g.gl_pathc; i++) {
                 struct stat sb;
-                if (stat(g.gl_pathv[i], &sb) == 0 && S_ISDIR(sb.st_mode)) continue;
+                if (!dirs && stat(g.gl_pathv[i], &sb) == 0 && S_ISDIR(sb.st_mode)) continue;
                 if (!(list[cnt] = cli_strdup(g.gl_pathv[i]))) break;
                 cnt++;
             }
@@ -423,6 +719,10 @@ int cli_glob(const char *pattern, char ***out, int *n) {
     *n = cnt;
     return 0;
 }
+
+int cli_glob(const char *pattern, char ***out, int *n) { return glob_ex(pattern, out, n, 0); }
+
+int cli_glob_all(const char *pattern, char ***out, int *n) { return glob_ex(pattern, out, n, 1); }
 
 /* ------------------------------------- capturing stdout and stderr (--json) */
 
@@ -488,7 +788,7 @@ void cli_capture_end(char **out_text, char **err_text) {
 }
 
 /* a line for the terminal's stderr even while --json captures stderr
- * (NEUROMZ_TIMING, C24): the trace never goes into the JSON's messages */
+ * (NEUROMZ_TIMING): the trace never goes into the JSON's messages */
 void cli_stderr_line(const char *line) {
     size_t n = strlen(line);
     if (g_cap[1] && g_saved[1] >= 0) {

@@ -1,5 +1,5 @@
 # isolate.sh — sourced by every script that runs the neuromz program (the
-# smoke test, the golden probe, the example benchmarks; DESIGN C40). The
+# smoke test, the golden probe, the example benchmarks). The
 # user's client.conf may name a real server as its default profile, so such
 # a script must never read it:
 #
@@ -27,8 +27,8 @@ nmz_guard_fail() (  # DIR MESSAGE
 
 nmz_port_ok() (  # PORT: one of NMZ_TEST_PORTS, never 6769
     # 6769 is the protocol's port, a real server's: a test server always takes a random one (--port 0, an
-    # ephemeral port, never 6769), and where the production server runs on this machine (the Windows GPU
-    # server), 127.0.0.1:6769 is production; so it is refused even when NMZ_TEST_PORTS names it by mistake
+    # ephemeral port, never 6769), and where a real server runs on this machine, 127.0.0.1:6769 is that
+    # server; so it is refused even when NMZ_TEST_PORTS names it by mistake
     [ "$1" != 6769 ] || return 1
     case " ${NMZ_TEST_PORTS:-} " in
     *" $1 "*) [ -n "$1" ] ;;

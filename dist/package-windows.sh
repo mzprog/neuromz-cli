@@ -1,5 +1,5 @@
 #!/bin/sh
-# package-windows.sh BUILD OUT — the Windows package (DESIGN C46), laid out as dist/package-linux.sh lays out the
+# package-windows.sh BUILD OUT — the Windows package, laid out as dist/package-linux.sh lays out the
 # Linux one: one zip with everything, from a CUDA + OpenMP build of the four checkouts (the library's
 # scripts' win-check cudaomp variant, NMZ_CUDA_ARCHITECTURES = the Linux package's architectures:
 # 75-real;80-real;86-real;89-real;90-real;100-real;120). Run in Git Bash (MSYS2) on Windows:
@@ -47,11 +47,11 @@ rm -rf "$st"; mkdir -p "$st"
 NEUROMZ_CLIENT_CONFIG="$(cygpath -w "$st/no-client.conf")"; export NEUROMZ_CLIENT_CONFIG # absent: local mode
 prog=$B/cli/Release/neuromz.exe; server=$B/server/Release/neuromz-server.exe; module=$B/cli/Release/neuromz_cuda.dll
 [ -f "$module" ] || { echo "package-windows: no $module: build the program with -DNMZ_CUDA=ON" >&2; exit 1; }
-ver=$("$prog" --version | tr -d '\r' | sed -n 's/^neuromz-cli \([^ ]*\) .*/\1/p')
+ver=$("$prog" --version --full | tr -d '\r' | sed -n 's/^neuromz-cli \([^ ]*\) .*/\1/p')
 sver=$("$server" --version | tr -d '\r' | sed -n 's/^neuromz-server \([^ ]*\).*/\1/p')
 [ -n "$ver" ] && [ "$ver" = "$sver" ] || { echo "package-windows: the program is '$ver', the server '$sver'" >&2; exit 1; }
 name=neuromz-$ver-windows-x64
-echo "version $ver: $("$prog" --version | tr -d '\r')"
+echo "version $ver: $("$prog" --version --full | tr -d '\r')"
 
 # --- the package
 d=$st/$name
@@ -63,6 +63,9 @@ cp "$CLI/README.md" "$CLI/LICENSE" "$CLI/CHANGELOG.md" "$d/"
 cp "$CLI/docs/QUICKSTART.md" "$CLI/docs/USING-NEUROMZ.md" "$CLI/docs/SERVER.md" "$CLI/docs/TRACE.md" "$d/docs/"
 cp "$LIB/docs/BENCHMARKS.md" "$d/docs/"
 cp "$CLI/examples/"*.csv "$CLI/examples/"*.txt "$CLI/examples/DATASETS.md" "$d/examples/"
+mkdir -p "$d/scripts" # the data scripts (PowerShell, and sh for Git Bash)
+cp "$LIB/scripts/get_mnist.ps1" "$LIB/scripts/get_cifar10.ps1" "$LIB/scripts/get_text.ps1" "$LIB/scripts/get_mnist.sh" \
+    "$LIB/scripts/get_cifar10.sh" "$LIB/scripts/get_text.sh" "$LIB/scripts/strip_wikitext.awk" "$d/scripts/"
 cp "$CLI/dist/INSTALL-WINDOWS.md" "$d/INSTALL.md"
 cp "$SRV/dist/server.conf.example" "$d/config/server.conf.example"
 cp "$CLI/dist/client.conf.example" "$d/config/client.conf.example"

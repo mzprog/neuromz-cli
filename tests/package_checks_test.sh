@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# package_checks_test.sh — the checks of dist/package-windows.sh (dist/package-windows-checks.sh; DESIGN C46),
+# package_checks_test.sh — the checks of dist/package-windows.sh (dist/package-windows-checks.sh),
 # run on any system with fake `dumpbin /dependents` outputs, under the script's own `set -eu -o pipefail`:
 #   - the DLL list is read from dumpbin's text (CRLF, headers, mixed case); no DLL at all is an empty list, not
 #     an error that stops the script; a dumpbin that fails stops it;
@@ -110,14 +110,14 @@ if [ $# -ge 1 ] && [ -f "$1" ]; then
     mkdir -p "$T/iso"
     nmz_isolate "$T/iso" "$1" >/dev/null 2>&1 || true
     nmz_guard "$T/iso" || { echo "package_checks_test: refusing to run the program: not isolated" >&2; exit 2; }
-    "$B" show device >"$T/real-dev" 2>&1 || true
+    "$B" show device --full >"$T/real-dev" 2>&1 || true
     if nmz_gpu_ready "$T/real-dev"; then
         echo "     (this machine has a usable GPU: the fallback check on a real output is skipped)"
     else
         nmz_cpu_fallback "$T/real-dev" && ok "fallback check on this build's show device" || { bad "fallback check on the real output"; cat "$T/real-dev"; }
     fi
     (cd "$T/iso" && "$B" --device cpu new 2 8 1 --seed 3 -o xor.nmz >/dev/null 2>&1 &&
-        "$B" --device cpu -m xor.nmz train "$here/../examples/xor.csv" --epochs 50 >"$T/real-train" 2>&1) || true
+        "$B" --device cpu -m xor.nmz train "$here/../examples/xor.csv" --epochs 50 --verbose >"$T/real-train" 2>&1) || true
     nmz_trained "$T/real-train" cpu && ok "training check on this build's training (cpu)" || { bad "training check on the real output"; cat "$T/real-train"; }
     if [ $# -ge 2 ] && [ -f "$2" ]; then
         mkdir -p "$T/srvdir"

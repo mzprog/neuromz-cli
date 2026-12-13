@@ -1,8 +1,8 @@
 #!/bin/sh
-# test-package-windows.sh ZIP TESTDIR — the Windows package on a clean folder (DESIGN C46; the counterpart of
+# test-package-windows.sh ZIP TESTDIR — the Windows package on a clean folder (the counterpart of
 # dist/test-package.sh), in Git Bash on Windows, in a shell whose PATH has none of CUDA's or NVIDIA's folders
 # (CUDA_PATH unset), so that only the package's own files are used. Every run of the program goes through the
-# isolation guard of tests/isolate.sh (C40). Each line FAIL is a failed check:
+# isolation guard of tests/isolate.sh. Each line FAIL is a failed check:
 #   A. the GPU hidden (CUDA_VISIBLE_DEVICES=-1: what a machine without a GPU sees): QUICKSTART's commands give the
 #      guide's output (dist/quickstart_check.py: timings and --version's build ids aside); show device notes the CPU
 #      ("no usable GPU"); the package's server, on a random port with isolated state, answers the program
@@ -43,7 +43,7 @@ count=0
 ok() { count=$((count + 1)); echo "ok   $1"; }
 bad() { count=$((count + 1)); fails=$((fails + 1)); echo "FAIL $1"; }
 echo "=== the package: $(ls | tr '\n' ' ')"
-"$B" --version | tr -d '\r'
+"$B" --version --full | tr -d '\r'
 
 echo "=== A. the GPU hidden (CUDA_VISIBLE_DEVICES=-1)"
 export CUDA_VISIBLE_DEVICES=-1
@@ -51,7 +51,7 @@ echo "=== A. QUICKSTART, command by command"
 "$PY" -I "$HERE/quickstart_check.py" "$D/docs/QUICKSTART.md" "$D" --program sh "$B" && ok "QUICKSTART gives the guide's output" ||
     bad "QUICKSTART differs from the guide (above)"
 echo "=== A. show device"
-"$B" show device >"$T/dev-a.txt" 2>&1
+"$B" show device --full >"$T/dev-a.txt" 2>&1
 tr -d '\r' <"$T/dev-a.txt"
 nmz_cpu_fallback "$T/dev-a.txt" && ok "show device: auto is the CPU, no usable GPU" || bad "show device does not note the CPU fallback"
 echo "=== A. the package's server (random port, isolated state)"
@@ -68,7 +68,7 @@ with open('mlp.csv','w') as f:
 "
 mlp() { # DEVICE: the same seeded MLP (64-256-256-10), 3 epochs, batch 64; its output in $T/mlp-DEVICE.txt
     "$B" --device "$1" new 64 256:relu 256:relu 10:softmax --loss ce --seed 5 -o "mlp-$1.nmz" >/dev/null 2>&1
-    "$B" --device "$1" -m "mlp-$1.nmz" train mlp.csv --epochs 3 --batch 64 -o "mlp-$1.nmz" >"$T/mlp-$1.txt" 2>&1
+    "$B" --device "$1" -m "mlp-$1.nmz" train mlp.csv --epochs 3 --batch 64 --verbose -o "mlp-$1.nmz" >"$T/mlp-$1.txt" 2>&1
     tr -d '\r' <"$T/mlp-$1.txt" | grep -E "device:|^  epoch +[0-9]+ +loss|Stopped|GPU memory" | sed "s/^/  [$1] /"
     nmz_trained "$T/mlp-$1.txt" "$1" && [ -f "mlp-$1.nmz" ] && ok "the MLP trains on the $1" || bad "the MLP on the $1"
 }
@@ -76,7 +76,7 @@ echo "=== A. an MLP on the CPU (20,000 x 64, 10 classes; 64-256-256-10, 3 epochs
 mlp cpu
 gen() { # DEVICE: GPT-2 small, 40 greedy tokens, in $T/gen-DEVICE.txt
     t0=$(date +%s%N)
-    "$B" --device "$1" -m "$GPT2" generate --prime "The future of artificial intelligence is" --length 40 --top-k 1 \
+    "$B" --device "$1" -m "$GPT2" generate "The future of artificial intelligence is" --length 40 --top-k 1 \
         --seed 1 >"$T/gen-$1.txt" 2>&1
     echo "  ($(( ($(date +%s%N) - t0) / 1000000 )) ms on the $1)"; tr -d '\r' <"$T/gen-$1.txt"; echo
 }
@@ -90,7 +90,7 @@ echo
 if [ "$GPU" = 1 ]; then
     echo "=== B. the GPU visible"
     unset CUDA_VISIBLE_DEVICES
-    "$B" show device >"$T/dev-b.txt" 2>&1
+    "$B" show device --full >"$T/dev-b.txt" 2>&1
     tr -d '\r' <"$T/dev-b.txt"
     nmz_gpu_ready "$T/dev-b.txt" && ok "show device: the GPU is ready" || bad "show device: no GPU ready"
     echo "=== B. the same MLP on the GPU"

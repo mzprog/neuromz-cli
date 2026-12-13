@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/mzprog/neuromz-cli/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/mzprog/neuromz-cli/actions/workflows/ci.yml?query=branch%3Amaster)
 
-**`neuromz`, the command-line program of [NeuroMZ](https://github.com/mzprog/neuromz)** — an educational
-neural-network engine in C. Build a network in one command, train it, and
+**`neuromz`, the command-line program of [NeuroMZ](https://github.com/mzprog/neuromz)**, a neural
+network manager system in C. Build a network in one command, train it, and
 then *look inside*: `neuromz` prints every number of a forward and backward
 pass — `z`, `a`, the loss, every `δ`, every gradient and every weight update —
 next to the formula that produced it, for dense layers, convolutions, RNNs,
@@ -11,10 +11,12 @@ LSTM and GRU gates, and attention.
 
 * a beginner path (give the layer sizes; every default is explained) and an
   advanced path (every layer and training knob is an argument)
-* presets for MNIST, CIFAR-10, names, Alice in Wonderland and Arabic prose
-  (CNN, RNN, LSTM, Transformer), each with a one-line reason per choice
-* byte-level BPE text models (`new text … --bpe N`), `chat` with a dialogue
-  model, and GPT-2 imported from Hugging Face (`import-gpt2`)
+* six presets for MNIST, CIFAR-10, names, Alice in Wonderland and Arabic
+  prose (MLP, CNN, LSTM, Transformer): files of `new`'s arguments, with the
+  reason for each choice, that are yours to edit
+* byte-level BPE text models (`new text … --bpe N`), `chat` with any text
+  model in its own turn format, and models made elsewhere (`import FILE|DIR`: safetensors, GGUF,
+  PyTorch `.bin` or ONNX weights of an architecture NeuroMZ knows)
 * `trace` / `step` (one pass, every number), `gradcheck`, `compare` (how much
   gradient survives N steps back, RNN vs LSTM vs GRU vs Transformer),
   `show gates`, `show attention`, `show params`, `generate` with a KV cache
@@ -27,8 +29,8 @@ LSTM and GRU gates, and attention.
   NeuroMZ protocol (profiles in `client.conf`, `--profile`, training
   progress pushed by the server) — train on a GPU machine from a laptop
 
-This is neuromz-cli 2.0.0, released on 2026-12-02 (development continues
-on the `2.0.0-dev` branch).
+This is neuromz-cli 2.1.0, released on 2026-12-13 (2.0.0 was released on
+2026-12-02); development continues on the `2.1.0-dev` branch.
 
 Using NeuroMZ from another project, a script or an AI agent (build, remote
 GPU profiles, data formats, the stable output lines, exit codes and the
@@ -41,11 +43,11 @@ More documents:
 | [`docs/QUICKSTART.md`](docs/QUICKSTART.md) | from nothing to a trained network in about five minutes (Iris), Linux and Windows |
 | [`docs/TRACE.md`](docs/TRACE.md) | a tutorial on the trace: every step a 2-2-1 net, a convolution and an attention step compute |
 | [`docs/SERVER.md`](docs/SERVER.md) | running neuromz-server: configuration, accounts, the queue, caches, GPU settings, services, troubleshooting |
-| [BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/BENCHMARKS.md) | NeuroMZ against PyTorch on the CPU and the GPU, from the library's measured decisions |
+| [BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/BENCHMARKS.md) | NeuroMZ against PyTorch on the CPU and the GPU, from the library's measured decisions |
 
 The library — the C API, its design, its tests — is
-[mzprog/neuromz](https://github.com/mzprog/neuromz) ([design and decisions](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md);
-the decisions every repository shares are also in [`docs/DESIGN.md`](docs/DESIGN.md));
+[mzprog/neuromz](https://github.com/mzprog/neuromz) ([design](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/DESIGN.md);
+the rules every repository shares are also in [`docs/DESIGN.md`](docs/DESIGN.md));
 this repository is the program, its smoke test, the small example datasets
 and the benchmarks behind the results below. `neuromz --version` names the
 program, the library and the protocol. The other repositories:
@@ -61,7 +63,7 @@ it too).
 
 One package per system has everything: the programs (`neuromz` and
 `neuromz-server`), the guides, the examples, example configurations, the
-CUDA module with NVIDIA's cuBLAS and their EULA (DESIGN C46). The same
+CUDA module with NVIDIA's cuBLAS and their EULA. The same
 program computes on an NVIDIA GPU when it can and on the CPU otherwise:
 there is no separate GPU package.
 
@@ -96,7 +98,7 @@ Where the library comes from:
 
 | | |
 |---|---|
-| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the commit `NMZ_LIBRARY_REF` (a full SHA on its `2.0.0-dev` branch, pinned in `CMakeLists.txt`) |
+| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the commit `NMZ_LIBRARY_REF` (a full SHA on its `2.1.0-dev` branch, pinned in `CMakeLists.txt`) |
 | `-DNMZ_LOCAL_PATH=../neuromz` | a local checkout, for working on both at once |
 | `-DNMZ_USE_INSTALLED=ON` | an installed library (`cmake --install` in neuromz): `find_package(neuromz)` |
 
@@ -122,10 +124,11 @@ Windows' bash is found automatically). The examples below write
 
 ```bash
 cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release -DNMZ_CUDA=ON   # needs the CUDA Toolkit (nvcc)
+cmake --build build-cuda --config Release
 ./build-cuda/neuromz show device
 ```
 
-The program itself links nothing of CUDA (the library's decision 224):
+The program itself links nothing of CUDA:
 `-DNMZ_CUDA=ON` also builds the CUDA module, `neuromz_cuda.dll` on Windows
 or `libneuromz_cuda.so` on Linux, next to the program, which loads it the
 first time it uses the GPU. The module is looked for next to the program,
@@ -156,14 +159,14 @@ usable GPU are there, otherwise on the CPU — `new` and `train` say which and w
 ```
 
 `--device cpu|cuda` chooses (`neuromz --device cpu train ...`, or when
-starting the shell); in the shell `set --device cuda` switches, `train ...
+starting the shell); in the shell `set device cuda` switches, `train ...
 --device cpu` uses another device for one run, and `show device` shows the
 GPU's memory. Without a GPU to use (no module, no NVIDIA driver, no GPU) the
 program computes on the CPU and notes only `device cpu [auto] no usable
 GPU, using the CPU`; `show device` gives the reason (`no NVIDIA driver is
 installed: …`). A GPU that is there but cannot be used (older than compute
 capability 7.5, a driver older than CUDA 13) is named in that line, with
-what to do (the library's decision 226). `--device cuda` then fails with
+what to do. `--device cuda` then fails with
 the reason. Model files
 are the same on both: train on the GPU, `trace` it on a laptop. After a GPU
 run, `train` reports the memory it took; out of GPU memory is an error that
@@ -215,41 +218,35 @@ mode = local
 ```
 
 `--profile NAME` picks a profile, `--host HOST[:PORT]`, `--token TOKEN`,
-`--user NAME` and `--project NAME` override it or stand alone (all before
-the command). A program that
+`--user NAME` and `--project NAME` override it or stand alone (anywhere on
+the command line, like every global option; `--profile local` always means
+this machine). A program that
 holds a token refuses a server that offers no authentication (anyone on
 the path could pose as it); without a token it uses such a server as
-`anonymous`. Every command says where it ran:
+`anonymous`. A run says once where it runs (`=> server HOST:PORT
+(profile)`); `--verbose` adds the user, the project and every upload:
 
 ```
-$ neuromz --profile gpu show device
-Device on server 192.168.1.20:6769 (profile gpu), user alice, project default: cuda (the server's default; --device or `set --device` asks for another)
+$ neuromz --profile gpu show device --full
+=> server 192.168.1.20:6769 (gpu)
+Device on server 192.168.1.20:6769: cuda (the server's default; --device or `set device` asks for another)
   cpu    ready: host CPU (1 thread), CPU kernels fast (avx2+fma)
   cuda   ready: NVIDIA GeForce GTX 1660 Ti, compute capability 7.5, 6143 MiB (5132 free; jobs hold 0.0 MiB, may hold 5132)
          ...
-Server: neuromz-server 2.0.0, protocol 1.0, library 2.0.0; you are alice (session c1)
+Server: neuromz-server 2.1.0, protocol 1.1, library 2.1.0; you are alice (session c1)
 
 $ neuromz --profile gpu new --preset mnist-cnn --name digits
-Preset mnist-cnn: small convolutional network for MNIST digits
-  ...                                        (the same explanation as a local `new`)
-Created a network with 27562 parameters.
-(built on server 192.168.1.20:6769 (profile gpu), user alice, project default as model digits, kept in the server's model store)
+=> server 192.168.1.20:6769 (gpu)
+Network: conv2d 1x28x28->8x26x26 relu, maxpool2d 8x26x26->8x13x13, conv2d 8x13x13->16x11x11 relu, maxpool2d 16x11x11->16x5x5, flatten 16x5x5->400, dense 400->64 relu, dense 64->10 softmax
+27562 parameters, loss cross_entropy, adam lr 0.001
 
 $ neuromz --profile gpu -m digits train mnist --epochs 1
-Using model digits on server 192.168.1.20:6769 (profile gpu), user alice, project default (27562 parameters, version 1).
-(uploaded data/train-labels-idx1-ubyte, 58.6 KiB, to server 192.168.1.20:6769 (profile gpu), user alice, project default as dataset train-labels-idx1-ubyte-65a50cbbf4: 27.7 KiB sent zstd-compressed, 47%, 0.1s)
-(uploaded data/train-images-idx3-ubyte, 45937.5 KiB, to server 192.168.1.20:6769 (profile gpu), user alice, project default as dataset train-images-idx3-ubyte-ba891046e6: 8713.6 KiB sent zstd-compressed, 19%, 9.1s)
-Training model digits on server 192.168.1.20:6769 (profile gpu), user alice, project default: job j1, dataset train-images-idx3-ubyte-ba891046e6
-  preparing: reading the model and the data
-  running on device cuda (after ... of setup): adam lr 0.001 (beta1 0.9, beta2 0.999, eps 1e-08), cosine schedule to 0, batch 32, max epochs 1, target loss 0, shuffle on
-  epoch      1   loss 0.061828   (ppl   1.06)  train accuracy  98.1%   lr 0.001       2.9s
-Finished 1 epoch(s): loss 0.0618284, accuracy  98.1% on the training set, 2.9s (on server 192.168.1.20:6769 (profile gpu), user alice, project default)
-  GPU memory: 192 MiB at most (on the server)
+=> server 192.168.1.20:6769 (gpu)
+Trained 1 epoch: loss 0.0618284, accuracy 98.1%, 2.9s
 
 $ neuromz --profile gpu -m digits test mnist:test
-Using model digits on server 192.168.1.20:6769 (profile gpu), user alice, project default (27562 parameters, version 2).
-  ...                                        (the upload lines of the test files)
-Tested on mnist:test: 10000 samples (on server 192.168.1.20:6769 (profile gpu), user alice, project default, device cuda)
+=> server 192.168.1.20:6769 (gpu)
+Tested on mnist:test: 10000 samples
   loss 0.0666078   accuracy  97.8%
   ...
 $ neuromz --profile gpu -m digits save digits.nmz       # download: the same file on every device
@@ -260,14 +257,17 @@ What works remotely:
 
 | command | remotely |
 |---|---|
-| `new ... --name NAME` | builds the model on the server (with the explanation); `--name` names it there |
+| `new ... --name NAME` | builds the model on the server (with the explanation); `--name` names it there, a model of the server's store from the start; `models rename OLD NEW` renames one with its saved versions |
 | `-m NAME` / `load NAME` | uses a model on the server; `load FILE` uploads a file |
-| `save FILE` | downloads the current model |
+| `save FILE` | downloads the current model: the only command that does (work runs where the model is) |
 | `train`, `test`, `predict`, `generate` | run on the server, with every option; `train` shows the epochs live (events pushed by the server on the same connection) |
-| `trace` | the server traces (the library's JSON lines, sent as they are), the program prints (the same views as locally, from the model's structure) |
-| `show`, `show params`, `vocab`, `weights`, `filters`, `sample N` | shown here from the model's structure and the values each view prints, never a download (C42: GPT-2 small, 1.1 MiB instead of 476); `show sample` predicts on the server; `show gates` and `show attention` need every weight here: `save` first |
+| `trace`, `step --verbose`, `compare` | the server makes the pass and the library's views from the program's sample; only the printed lines (and `compare`'s numbers) come back: the same output as locally |
+| `show`, `show params`, `vocab`, `weights`, `filters`, `sample N` | shown here from the model's structure and the values each view prints, never a download (GPT-2 small: 1.1 MiB instead of 476); `show sample` predicts on the server |
+| `show gates`, `show attention` | computed on the server over `--text`, `--data FILE` (the excerpt is sent) or the model's training data there; the numbers come back, printed as locally |
 | `show device` | the server's devices, memory and version |
-| `step`, `gradcheck`, `compare`, `reinit`, `set` (except `set --device`), `chat`, `import-gpt2` | local only: they say so (`save FILE`, then use the file locally) |
+| `step`, `gradcheck`, `compare`, `reinit`, `set` | on the server: `step` changes the model's current version in place (no new version), its optimizer state kept with it; `set` too; `reinit` makes a new version; all three wait while a training job of the model is queued or running; `compare NAME...` takes models on the server |
+| `chat` | the same conversation, in a chat session on the server that keeps the model's cache between turns |
+| `import` | the checkpoint's files sent (resumable) and imported on the server: the same model as a local import (`--name NAME`, `--overwrite`) |
 | `show server`, `show progress-status` | the server's limits, model cache, settings and capabilities; the queue's progress, one line per batch and job |
 | `jobs list\|show\|wait\|output\|cancel\|retry\|delete`, `batch create\|list\|show\|cancel\|delete`, `models list\|delete`, `datasets list\|upload\|delete`, `new --overwrite` | the queue (read in pages; `help jobs`, `help batch`) and the store; `datasets upload FILE...` sends data without a job (`help datasets`) |
 | `--detach`, `--queue-batch B` (train, test, predict --data, show importance) | submit a job without waiting / into a batch; `jobs wait ID` follows it |
@@ -282,10 +282,12 @@ names the server and the model (`neuromz@192.168.1.20:6769[digits]>`).
 
 ## The beginner path
 
-Give the layer sizes; NeuroMZ picks everything else **and tells you why**:
+Give the layer sizes; NeuroMZ picks everything else (`new 2 4 1` prints
+two lines: the layers and the parameters) **and with `--explain` tells you
+why**:
 
 ```
-$ ./build/neuromz new 2 4 1 -o xor.nmz
+$ ./build/neuromz new 2 4 1 -o xor.nmz --explain
 Input 2   2 value(s) per sample
   dense 2->4               tanh            [default] zero-centred and smooth; in small nets it trains more reliably than relu, ...
   output 4->1              sigmoid         [default] 1 output -> squashed into (0,1), a natural fit for 0/1 targets
@@ -301,19 +303,13 @@ Input 2   2 value(s) per sample
   max epochs               5000            [default] at most 5000 passes over the data, so training always ends
   target loss              0.001           [default] stop when the average 1/2*error^2 <= 0.001 (outputs within ~0.045 of their targets)
   shuffle                  on              [default] visit samples in a new random order every epoch
-  seed                     42              [default] same seed => same initial weights and same shuffling, every run
+  seed                     483920157361    [random]  new initial weights each time; --seed with this number makes the same model again
   device                   cpu             [auto]    no usable GPU, using the CPU
 Created a network with 17 parameters.
 Saved to xor.nmz
 
 $ ./build/neuromz -m xor.nmz train examples/xor.csv -o xor.nmz
-Training on examples/xor.csv: 4 samples, 2 input(s), 1 output(s)
-  device: cpu [auto] no usable GPU, using the CPU
-  sgd lr 0.5, momentum 0.9, batch 32, max epochs 5000, target loss 0.001, shuffle on
-  (batch 32 > 4 samples: using the full dataset as one batch)
-  (each epoch line: the whole training set re-evaluated after the epoch's updates; the live bar shows the last batch)
-  epoch      1   loss 0.11985     train accuracy  50.0%   lr 0.5         0.0s
-Converged after 172 epoch(s): loss 0.000993896 <= target 0.001, accuracy 100.0% on the training set, 0.0s
+Converged after 172 epochs: loss 0.000993896 <= 0.001, accuracy 100.0%, 0.0s
 Saved to xor.nmz
 
 $ ./build/neuromz -m xor.nmz predict 1 0
@@ -352,29 +348,32 @@ Run `neuromz` with no arguments for an interactive shell (same commands; type
 
 ```
 $ cmake --build build --target data
-$ ./build/neuromz new --preset mnist-cnn -o cnn.nmz
-Preset mnist-cnn: small convolutional network for MNIST digits
-Input 1x28x28   MNIST digits: 1 channel (grey levels 0..255), 28x28 pixels
-  conv 1x28x28->8x26x26    8x 3x3 relu     [preset]  8 filters of 3x3: small kernels find strokes and edges; relu + He init
-  maxpool 8x26x26->8x13x13 2x2             [preset]  2x2 max-pool keeps the strongest response and halves the map (26 -> 13)
-  conv 8x13x13->16x11x11   16x 3x3 relu    [preset]  16 filters combine edges into parts of digits (13 -> 11)
-  maxpool 16x11x11->16x5x5 2x2             [preset]  halves again (11 -> 5): 16x5x5 = 400 features
+$ ./build/neuromz new --preset mnist-cnn -o cnn.nmz --explain
+Input 1x28x28   1 channel(s) of 28x28 per sample
+  conv 1x28x28->8x26x26    8x 3x3 relu     [yours]   max(0,z): cheap and does not saturate for z > 0 (units can die)
+  maxpool 8x26x26->8x13x13 2x2             [default] keeps the largest value of each window; halves the map for a 2x2 window
+  conv 8x13x13->16x11x11   16x 3x3 relu    [yours]   max(0,z): cheap and does not saturate for z > 0 (units can die)
+  maxpool 16x11x11->16x5x5 2x2             [default] keeps the largest value of each window; halves the map for a 2x2 window
   flatten 16x5x5->400                      [auto]    dense layers need a flat vector: the maps are laid out in one row
-  dense 400->64            relu            [preset]  64 hidden units combine the 400 features (flatten is inserted automatically)
-  output 64->10            softmax         [preset]  10 digits -> class probabilities
+  dense 400->64            relu            [yours]   max(0,z): cheap and does not saturate for z > 0 (units can die)
+  output 64->10            softmax         [yours]   probabilities over classes that sum to 1
   ...
-  normalize                zscore          [preset]  pixels 0..255 -> mean 0, std 1 (fitted on the training set, stored in the model)
-  optimizer                adam            [preset]  Adam adapts the step per weight: conv and dense weights get very different gradients
-  schedule                 cosine          [preset]  cosine: large steps first, a smooth decay to 0 by the last epoch for fine-tuning
-  max epochs               3               [preset]  3 passes: ~30 s each on one laptop core (im2col convolution), enough for > 98%
+  normalize                zscore          [yours]   inputs -> mean 0, std 1 (fitted at the first train, stored in the model)
+  optimizer                adam            [yours]   Adam: per-weight step sizes, robust for conv nets
+  ...
+  schedule                 cosine          [yours]   cosine decay of the learning rate over the epochs
+    end rate               0               [yours]   the rate the cosine ends at, whatever the run's rate (--min-lr 10% follows it)
+  batch size               32              [yours]   mini-batches of 32 (the whole set when it is smaller): one update per batch
+  max epochs               3               [yours]   at most 3 passes over the data
   ...
 Created a network with 27562 parameters.
+Saved to cnn.nmz
 
-$ ./build/neuromz -m cnn.nmz train mnist -o cnn.nmz
+$ ./build/neuromz -m cnn.nmz train mnist -o cnn.nmz --verbose
 Training on mnist: 60000 samples, 784 input(s), 10 output(s)
   device: cpu [auto] no usable GPU, using the CPU
   adam lr 0.001 (beta1 0.9, beta2 0.999, eps 1e-08), cosine schedule to 0, batch 32, max epochs 3, target loss 0, shuffle on
-  (each epoch line: the whole training set re-evaluated after the epoch's updates; the live bar shows the last batch)
+  (each epoch line: the whole training set re-evaluated after the epoch's updates)
   epoch      1   loss 0.061828   (ppl   1.06)  train accuracy  98.1%   lr 0.001      15.1s
   epoch      2   loss 0.051826   (ppl   1.05)  train accuracy  98.4%   lr 0.00075    31.3s
   epoch      3   loss 0.025918   (ppl   1.03)  train accuracy  99.2%   lr 0.00025    51.9s
@@ -399,7 +398,9 @@ Tested on mnist: 10000 samples (0.4s)
                9      1      4      1      0      6      3      0      4      3    987
 ```
 
-On a terminal, training shows a live line
+The preset starts from random weights, so the numbers differ a little
+from run to run (`new --preset mnist-cnn --seed N` repeats a run). On a
+terminal, training shows a live line
 (`epoch 2/3 [#########.....] 61%  batch loss 0.0412      25.0s`) that is left out
 when the output is redirected. `--limit N` trains or tests on the first N
 images for quick experiments: `train mnist --limit 2000 --epochs 1`.
@@ -455,6 +456,24 @@ $ ./build/neuromz -m cnn.nmz show filters
   ...
 ```
 
+### Presets are files
+
+`new --preset NAME` reads `NAME.preset` in the presets folder next to
+client.conf: `new`'s arguments, one per line, with `#` comments that give the
+reason for each choice. Six ship with the program (`mnist-mlp`, `mnist-cnn`,
+`cifar10-cnn`, `names-lstm`, `char-gpt`, `arabic-gpt`) and are copied into the
+folder the first time a preset is needed; from then on they are yours to edit,
+delete or add to:
+
+```sh
+neuromz preset list                         # each preset and what it is for
+neuromz preset show char-gpt                # its arguments (--verbose: the file, with the reasons)
+neuromz preset save tiny 2 8:relu 1 --loss bce
+neuromz new --preset tiny --epochs 50       # options after the preset add to it or change it
+neuromz preset delete tiny
+neuromz preset restore                      # the shipped ones again (or: preset restore NAME)
+```
+
 ### CIFAR-10: colour images
 
 ```sh
@@ -462,15 +481,19 @@ cmake --build build --target data-cifar10    # ~163 MB, checksums verified
 neuromz new --preset cifar10-cnn -o c.nmz    # the mnist-cnn layers on 3x32x32
 neuromz -m c.nmz train cifar10 -o c.nmz      # 50 000 images
 neuromz -m c.nmz test cifar10                # 10 000 test images
-neuromz new --preset cifar10-vgg --device cuda -o v.nmz   # 3 VGG stages, 2.2 M weights
+neuromz new 3x32x32 64:conv:k=3:relu:pad=same 64:conv:k=3:relu:pad=same 64:pool:k=2 \
+  128:conv:k=3:relu:pad=same 128:conv:k=3:relu:pad=same 128:pool:k=2 256:conv:k=3:relu:pad=same \
+  256:conv:k=3:relu:pad=same 256:pool:k=2 256:relu 256:dropout:rate=0.5 10:softmax --batch 64 --epochs 15 --schedule cosine \
+  --device cuda -o v.nmz                     # 3 VGG stages, 2.2 M weights
 ```
 
 The data names are `cifar10` (training set for `train`, test set for
 `test`), `cifar10:train` and `cifar10:test`, read from
 `data/cifar-10-batches-bin/` (or `$NEUROMZ_DATA`). `cifar10-cnn` reaches
-about 65% test accuracy in 10 epochs; `cifar10-vgg` about 82% after 10 of its 15
-epochs (measured on a GTX 1660 Ti: 30 s per epoch; on the CPU, an OpenMP build shares each
-sample's convolutions among the threads: 4.3x on six cores).
+about 65% test accuracy in 10 epochs; the VGG-style net about 82% after 10 of its 15
+epochs (measured on a GTX 1660 Ti with the earlier code, 30 s per epoch; on the CPU, an
+OpenMP build shares each sample's convolutions among the threads: 4.3x on six cores of the
+Windows machine; both with earlier 2.1.0 development code).
 
 ## Text: a character RNN
 
@@ -479,46 +502,61 @@ predict the next one. Names work best as one item per line: the newline is
 the "end of name" token, so the model can be asked for whole new names.
 
 ```
-$ ./build/neuromz new --preset names -o names.nmz          # vocabulary from examples/names_en.txt
-Preset names: character RNN that invents names (one name per line)
-  embed 53 chars->16                       [preset]  each of the V characters gets a learned 16-number vector ...
-  rnn Tx16->Tx128          tanh            [preset]  128 hidden units carry what was written so far: h_t = tanh(x_t W_xh + h_{t-1} W_hh + b)
-  output Tx128->Tx53       softmax         [preset]  at every step: probabilities for the next character (incl. end of name)
+$ ./build/neuromz new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --seed 4 -o names.nmz
+text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)
+Saved to names.nmz
+$ ./build/neuromz new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --explain
+  embed 53 chars->16                       [default] a learned vector per character (row id of a V x D table)
+  rnn Tx16->Tx128          tanh            [default] h_t = tanh(x_t W_xh + h_{t-1} W_hh + b): the time loop and BPTT run inside the layer
+  layernorm Tx128                          [default] part of the output: each position's vector -> mean 0, variance 1, ...
+  output Tx128->Tx53       softmax         [default] a table of its own: the width that reaches it (128) is not embed's (16), ...
   ...
   vocabulary               53 chars        [data]    from examples/names_en.txt: 36123 characters; stored in the model, ...
-  sequence length          16              [preset]  16 steps cover two or three names: enough context for one name, cheap to train
-  validation               10%             [preset]  the last part of the text is held out: train and validation loss are reported every epoch
-  clip norm                5               [preset]  if the gradient's global L2 norm exceeds this, scale it down (exploding gradients)
-  patience                 3               [preset]  stop when the validation loss has not improved for this many epochs; keep the best
+  items                    one per line    [yours]   newline = end of an item: `generate --count N` makes N separate items
+  sequence length          16              [default] characters per training sequence = steps of backpropagation through time
+  carry state              off             [default] every sequence starts from a zero state; sequences are shuffled
+  validation               10%             [default] that share of the lines, taken at random, is held out: train and validation loss are reported every epoch
+  clip norm                5               [default] if the gradient's global L2 norm exceeds this, scale it down (exploding gradients)
+  patience                 3               [default] stop when the validation loss has not improved for this many epochs; keep the best
 
-$ ./build/neuromz -m names.nmz train examples/names_en.txt -o names.nmz
-  (each epoch line: the whole training set (loss) and validation set (val) re-evaluated after the epoch's updates; ...)
-  epoch      1   loss 2.4939     (ppl  12.11)  val 2.5197    (ppl  12.42) *  val accuracy  24.4%   lr 0.003       0.6s
+$ ./build/neuromz -m names.nmz train examples/names_en.txt -o names.nmz --verbose
   ...
-  epoch     12   loss 1.942      (ppl   6.97)  val 2.1177    (ppl   8.31) *  val accuracy  33.5%   lr 0.003       9.2s
+5163 lines: 4647 train, 516 validate (taken at random; --val 0: all of them train)
+  epoch      1   loss 2.2329     (ppl   9.33)  val 2.2812    (ppl   9.79) *  val accuracy  28.6%   lr 0.003       0.6s
   ...
-Early stop after 15 epoch(s) (no better validation loss since epoch 12): kept the weights of epoch 12, loss 1.942, accuracy  37.7% on the training set (re-evaluated with the kept weights), 12.0s
-  validation (last 10% of the data): loss 2.11767, perplexity 8.312, accuracy 33.5%
+  epoch     16   loss 1.7903     (ppl   5.99)  val 1.9981    (ppl   7.37) *  val accuracy  35.4%   lr 0.003      10.2s
+  ...
+Early stop after 19 epoch(s) (no better validation loss since epoch 16): kept the weights of epoch 16, loss 1.7903, accuracy  41.0% on the training set (re-evaluated with the kept weights), 12.5s
+  validation (516 lines taken at random): loss 1.99809, perplexity 7.375, accuracy 35.4%
+Saved to names.nmz
 
-$ ./build/neuromz -m names.nmz generate --count 10
-   1. Ebron
-   2. Corinetta
-   3. Shannna
+$ ./build/neuromz -m names.nmz generate --count 10 --new-only
+   1. Danne
+   2. Corlene
+   3. Shanton
    ...
-   6. Karlene   (in the training data)
-   ...
-  10. Dantor
+  10. Sichie
 ```
+
+Without `--seed` the numbers differ from run to run: a new model starts
+from random weights, and the seed also fixes the shuffling and the
+validation lines.
 
 `*` marks a new best validation loss; with `--patience` training stops when
 it has not improved for that many epochs and keeps the best weights.
-`generate` options: `--prime TEXT`, `--length N`, `--temperature X` (below 1
-safer, above 1 wilder), `--top-k K`, `--seed N` (same seed, same text),
+`generate` continues its first argument (`generate "Mar"`, or `--file FILE`)
+for the model's length (`--length 20` at `new`, `set length N`, or
+`generate --length N`; there is no default); options: `--temperature X` (the
+model's, else 0.7; below 1 safer, above 1 wilder), `--end TEXT` (stop when
+the model writes it), `--top-k K`, `--seed N` (same seed, same text),
 `--count N` (distinct items, generated as one batch: item k is exactly
 what `--seed` + k gives alone), `--new-only` (skip names that are already in
 the training data: `train` stores the file's path and, for one-item-per-line
 data, a hash of every item in the model, so this works without the file;
-`--data FILE` uses another list). `show vocab` lists the characters with their
+`--data FILE` uses another list), `--out FILE` (each result to a file;
+`{n}` its number with `--count`) and `--run CMD` (a command on this machine
+after each result, `{out}` its file). In the shell, `! COMMAND` runs a
+command of the system's shell here. `show vocab` lists the characters with their
 counts. The perplexity e^loss reads as "as unsure as a uniform choice among
 that many characters".
 
@@ -527,7 +565,7 @@ that many characters".
 reported):
 
 ```
-$ ./build/neuromz new --preset names --data examples/names_ar.txt -o ar.nmz
+$ ./build/neuromz new text 16 16:embed 128:rnn 37:out --vocab examples/names_ar.txt --items --length 20 -o ar.nmz
 $ ./build/neuromz -m ar.nmz train examples/names_ar.txt -o ar.nmz
 $ ./build/neuromz -m ar.nmz generate --count 10
 ```
@@ -543,13 +581,15 @@ backpropagation through time):
 
 ```
 $ cmake --build build --target data-text
-$ ./build/neuromz new --preset char-rnn -o alice.nmz         # embed:32 rnn:128 vocab, 64-step windows, state carried
+$ ./build/neuromz new text 64 32:embed 128:rnn 75:out --vocab data/alice.txt --lr 0.004 --batch 16 -o alice.nmz   # 64-step windows, state carried
 $ ./build/neuromz -m alice.nmz train data/alice.txt -o alice.nmz
-$ ./build/neuromz -m alice.nmz generate --prime "Alice " --length 300 --temperature 0.7
+$ ./build/neuromz -m alice.nmz generate "Alice " --length 300 --temperature 0.7
 ```
 
-Advanced text models use the same spec style: `new text embed:32 rnn:256
-vocab --data FILE --seq-len 100 --carry --clip 1 --patience 5 --val 0.05`;
+Your own text models write every layer, in the numeric style of `new 2 4 1`:
+`new text 100 32:embed 256:rnn 75:out --vocab FILE --carry --clip 1 --patience
+5 --val 0.05` (the length first, `WIDTH:embed`, the layers, and `SIZE:out`
+whose number is the vocabulary's size; `new` says it when it differs);
 `train FILE --val-file OTHER` validates on a separate file instead of the
 last part of FILE.
 
@@ -563,27 +603,45 @@ probabilities:
 
 ```
 $ ./build/neuromz -m names.nmz trace --text "Christopher"
+TRACE of one sequence (10 steps): every value of the forward and backward pass, unrolled through time
+
+input : C h r i s t o p h e
+target: h r i s t o p h e r
+(the target is the input shifted by one character: at every step the net predicts the next one)
+  ...
+────────────────────────────────────────────────────────────────────────
 RNN UNROLLED THROUGH TIME   the same weights at every step; h carries the past forward
-  h_t = tanh(x_t·W_xh + h_{t-1}·W_hh + b)      shown for hidden unit j = 6 of 128 (the unit that changes most here; ...)
+────────────────────────────────────────────────────────────────────────
+  h_t = tanh(x_t·W_xh + h_{t-1}·W_hh + b)      shown for hidden unit j = 96 of 128 (the unit that changes most here; choose with --unit J)
   x_t = the layer's input at step t, h_{-1} = 0 (or the carried state)
 
-  t=0   input C    h_t[6] = tanh(-1.4276 + 0.0000 + -0.1032) = tanh(-1.5307) = -0.9105
+  t=0   input C    h_t[96] = tanh(0.1129 + 0.0000 + 0.0456) = tanh(0.1585) = 0.1572
         x_t·W_xh[:,j]   h_{t-1}·W_hh[:,j]   b[j]
-        next: h     33.4% ██████████   <- target
-              a     22.9% ███████
-              o     10.5% ███
-              l     10.3% ███
-              i      3.3% █
-        target h: p = 0.3338, loss -log p = 1.0971
+        next: h     43.3% █████████████   <- target
+              l      7.5% ██
+              ⏎      6.6% ██
+              b      3.3% █
+              a      2.9% █
+        target h: p = 0.4328, loss -log p = 0.8376
 
-  t=1   input h    h_t[6] = tanh(-1.0076 + -0.1262 + -0.1032) = tanh(-1.2370) = -0.8446
+  t=1   input h    h_t[96] = tanh(-0.2077 + -0.0487 + 0.0456) = tanh(-0.2108) = -0.2077
+        x_t·W_xh[:,j]   h_{t-1}·W_hh[:,j]   b[j]
+        next: a     61.6% ██████████████████
+              r     13.6% ████   <- target
+              e      6.6% ██
+              i      6.3% ██
+              o      2.7% █
+        target r: p = 0.1359, loss -log p = 1.9961
+
   ...
+────────────────────────────────────────────────────────────────────────
 HIDDEN STATE OVER TIME   rows = hidden units, columns = time steps
+────────────────────────────────────────────────────────────────────────
   ' ' = -1 ... '+' = 0 ... '@' = +1   (tanh range)
         Christophe
-      1 *%@: .+##+
-      2 #-   :% +:
-      3 #   =:=@#:
+      1 +.*. @%.@ 
+      2 +#.  #.@@ 
+      3 =%+      .
   ...
 ```
 
@@ -593,33 +651,39 @@ passed back — and then the key picture: the gradient of the **last**
 character's loss alone, followed back through time:
 
 ```
+────────────────────────────────────────────────────────────────────────
 VANISHING / EXPLODING GRADIENTS   the loss of the LAST character only, followed back in time
-  step   char  |dL/dh_t|   x/step  (log scale)
-  t=9    e        0.1494           ██████████████████████████████
-  t=8    h        0.1246  x0.834   ████████████████████████████
-  t=7    p        0.0975  x0.782   █████████████████████████
-  t=6    o        0.0655  x0.672   ████████████████████
-  ...
-  t=1    h        0.0155  x0.661   ██
-  t=0    C        0.0127  x0.822
+────────────────────────────────────────────────────────────────────────
+  |dL_last/dh_t|: how strongly the last prediction can still teach step t
 
-  bars: log scale over 1.1 decade(s). Each step back multiplies |dL/dh| by 0.761 on average;
-  after 9 steps 0.085 of the h-gradient is left.
-  That is a VANISHING gradient: a vanilla RNN learns short-range patterns easily and long-range
-  ones hardly at all - the problem the LSTM's additive cell state fixes (try `compare`).
+  step   char  |dL/dh_t|   x/step  (log scale)                   
+  t=9    e        0.1518           ██████████████████████████████
+  t=8    h        0.1573  x1.036   ██████████████████████████████
+  t=7    p        0.1566  x0.995   ██████████████████████████████
+  t=6    o        0.1238  x0.791   ███████████████████████████   
+  t=5    t        0.0983  x0.794   ████████████████████████      
+  t=4    s        0.0941  x0.957   ███████████████████████       
+  t=3    i        0.0963  x1.023   ████████████████████████      
+  t=2    r        0.0780  x0.810   █████████████████████         
+  t=1    h        0.0605  x0.776   ██████████████████            
+  t=0    C        0.0751  x1.242   ████████████████████          
+
+  bars: log scale over 1.0 decade(s). Each step back multiplies |dL/dh| by 0.925 on average;
+  after 9 steps 0.49 of the h-gradient is left.
+  A vanishing gradient.
 ```
 
-On a 64-character window of Alice only about 1e-6 of it is left after 63
+On a 64-character window of Alice only about 3e-11 of it is left after 63
 steps (see `compare` below). The trace then shows the gradient clipping
-decision (here `global gradient norm sqrt(sum of all g²) = 5.1281 > clip
-5.0000 -> every gradient x 0.9750`) and the Adam update for every weight. `step` applies it.
+decision (here `global gradient norm sqrt(sum of all g²) = 4.8545 <= clip
+5.0000  ->  unchanged`) and the Adam update for every weight. `step` applies it.
 
 ## RNN vs LSTM: why gates matter
 
 A vanilla RNN squeezes the whole past into h_t = tanh(x_t·W_xh + h_{t−1}·W_hh
 + b). Learning "what happened 40 characters ago" needs a gradient to travel
 40 steps back, and every step multiplies it by W_hhᵀ and by tanh′ ≤ 1: it
-shrinks geometrically (the trace above: ×0.76 per step). An **LSTM** adds a
+shrinks geometrically (the trace above: ×0.93 per step). An **LSTM** adds a
 second state, the *cell* c, that is updated by addition and controlled by
 gates — numbers between 0 and 1 computed from x_t and h_{t−1}:
 
@@ -636,20 +700,21 @@ forget gate stays near 1 passes the gradient back almost untouched: the
 "gradient highway". A **GRU** gets a similar path with two gates:
 h_t = z ⊙ h_{t−1} + (1 − z) ⊙ h~, where the update gate z decides how much
 of the old state to keep (NeuroMZ uses the original formulation of Cho et
-al. 2014, DESIGN decision 73).
+al. 2014: the reset gate applied before the product with W_h).
 
 ```bash
-./build/neuromz new --preset char-lstm -o lstm.nmz      # embed:32 lstm:64 vocab: the weights of char-rnn's rnn:128
-./build/neuromz -m lstm.nmz train data/alice.txt -o lstm.nmz
-./build/neuromz new text embed:32 gru:75 vocab --data data/alice.txt --lr 0.01 --batch 16 -o gru.nmz
-./build/neuromz new text embed:32 lstm:64 dropout:0.2 lstm:64 vocab --data data/alice.txt   # stacked
+./build/neuromz new text 64 32:embed 128:rnn 75:out --vocab data/alice.txt --lr 0.01 --batch 16 --seed 1 -o alice-rnn.nmz
+./build/neuromz new text 64 32:embed 64:lstm 75:out --vocab data/alice.txt --lr 0.01 --batch 16 --seed 1 -o alice-lstm.nmz   # the weights of a 128:rnn
+./build/neuromz new text 64 32:embed 75:gru 75:out --vocab data/alice.txt --lr 0.01 --batch 16 --seed 1 -o alice-gru.nmz
+./build/neuromz -m alice-lstm.nmz train data/alice.txt -o alice-lstm.nmz   # and the same for alice-rnn.nmz and alice-gru.nmz
+./build/neuromz new text 64 32:embed 64:lstm 64:dropout:rate=0.2 64:lstm 75:out --vocab data/alice.txt   # stacked
 ```
 
-`lstm:64` has about as many weights as `rnn:128` (four gates per cell), so
+`64:lstm` has about as many weights as `128:rnn` (four gates per cell), so
 the comparisons below are fair: every model has 29–33 k parameters.
 Recurrent matrices start orthogonal (all singular values 1), and the forget
 gate's bias starts at 1, so a new cell keeps ~73 % of its memory per step
-(`lstm:64:forget_bias=2` to change it; `new` prints what each choice means).
+(`64:lstm:forget_bias=2` to change it; `new --explain` prints what each choice means).
 
 ### Every gate, with real numbers
 
@@ -659,36 +724,41 @@ input, the sigmoid, and a bar for how open it is; then the cell update and
 the output:
 
 ```
-$ ./build/neuromz -m lstm.nmz trace --text "the Queen said"
+$ ./build/neuromz -m alice-lstm.nmz trace --text "the Queen said"
 LSTM UNROLLED THROUGH TIME   gates decide what the cell forgets (f), writes (i, g) and shows (o)
-  for cell j = 5 of 64 (the cell whose output changes most here; choose with --unit J)
+────────────────────────────────────────────────────────────────────────
+  for cell j = 46 of 64 (the cell whose output changes most here; choose with --unit J)
   ...
-  t=1   input h
-     i  input gate  =    σ(   2.970 +    4.565 +   0.586) =    σ(  8.121) =  1.000 ████████████████████
-     f  forget gate =    σ(   8.458 +  -10.514 +   1.174) =    σ( -0.882) =  0.293 ██████··············
-     g  candidate   = tanh(   3.988 +   -1.007 +  -0.075) = tanh(  2.906) =  0.994           |██████████
-     o  output gate =    σ(  -2.410 +    5.328 +   0.113) =    σ(  3.032) =  0.954 ███████████████████·
-     c_t = f·c_{t-1} + i·g = 0.293·1.65e-04 + 1.000·0.994 = 4.82e-05 + 0.994 = 0.994             |███
-     h_t = o·tanh(c_t) = 0.954·0.759 = 0.724
-        next: e     76.9% ███████████████████████   <- target
-              o      8.2% ██
+  t=1   input h   
+     i  input gate  =    σ(  -1.332 +   -0.667 +   0.293) =    σ( -1.706) =  0.154 ███·················
+     f  forget gate =    σ(  -1.332 +   -0.358 +   0.490) =    σ( -1.200) =  0.232 █████···············
+     g  candidate   = tanh(  -1.294 +    0.741 +  -0.167) = tanh( -0.720) = -0.617     ██████|          
+     o  output gate =    σ(  -0.629 +    0.850 +   0.319) =    σ(  0.540) =  0.632 █████████████·······
+     c_t = f·c_{t-1} + i·g = 0.232·-0.641 + 0.154·-0.617 = -0.148 + -0.095 = -0.243           ██|          
+     h_t = o·tanh(c_t) = 0.632·-0.238 = -0.151
+        next: e     89.5% ███████████████████████████   <- target
+              i      6.3% ██
   ...
-GATE ACTIVITY OVER TIME   cell 3: one row per gate, columns = time steps
-                 “Off␣with␣her␣head!”␣the␣Queen␣shouted␣at␣the␣top␣of␣her␣voic
-  i input gate   @@@@: @@@@:@@@.@@@@@@@@@@@@@@@@ @@@@@@@@@@%@@@@@@@@@@ @@@ @@@
-  f forget gate    @@ @ @@ @@# @@ @ + %@@ @@@%= @@%*@.-  @ @@% @-@ .@ @@@ @@-.
-  o output gate  %+@@: @#@@-@@@.@@@@@@#@@@:@@@@@ =@@=@@@@ @..@@ @@@@@@=@@@ @@
-  c cell         -*%@===----+*--+*%-+-: :-: :=*--=*#+*#-*=-: :-:++-*#--+*--++*
+────────────────────────────────────────────────────────────────────────
+GATE ACTIVITY OVER TIME   cell 46: one row per gate, columns = time steps
+────────────────────────────────────────────────────────────────────────
+  gates: ' ' = 0 (closed) ... '@' = 1 (open);   g, c, h: ' ' = -m ... '+' = 0 ... '@' = +m
+                 the␣Queen␣sai
+  i input gate   #.*%% .+%@##%
+  f forget gate  .:%:##-+#.#=*
+  o output gate  .*%::*-@@@=#@
+  g candidate    .: @@.. -@.  
+  c cell         :=:#@%*--#=: 
+  ...
 ```
 
 (The three numbers in each gate are x_t·W_x, h_{t−1}·W_h and the bias. In
-the heatmap ' ' is 0 and '@' is 1; cell 3's forget gate closes at most
-spaces, so it keeps something about the current word and drops it at the
-next word boundary.)
+the heatmap gates go from ' ' (closed) to '@' (open); g, c and h from ' '
+(−m) through '+' (0) to '@' (+m).)
 
-followed by a heatmap of that cell's gates over time (and of every cell's
-forget gate), the backward pass with ∂L/∂h *and* ∂L/∂c per step, and the
-vanishing-gradient view along both paths. GRU models show z, r, h~ and h_t
+The trace goes on with every cell's forget gate over time, the backward
+pass with ∂L/∂h *and* ∂L/∂c per step, and the vanishing-gradient view
+along both paths. GRU models show z, r, h~ and h_t
 the same way. `--layer N` picks a layer of a stacked model.
 
 ### Gradient survival, side by side
@@ -708,80 +778,69 @@ text (64 steps; the models predict the last character from all before it):
 tarts on the tab
 
 models (recurrent layer 1 of each):
-  A  alice-rnn.nmz        rnn 128, 32683 parameters            loss of the last prediction 1.943
-  B  alice-lstm.nmz       lstm 64, 32107 parameters            loss of the last prediction 2.327
-  C  alice-gru.nmz        gru 75, 32400 parameters             loss of the last prediction 1.161
+  A  alice-rnn.nmz        rnn 128, 32939 parameters            loss of the last prediction 0.751
+  B  alice-lstm.nmz       lstm 64, 32235 parameters            loss of the last prediction 0.389
+  C  alice-gru.nmz        gru 75, 32550 parameters             loss of the last prediction 0.866
 
   back  char     A rnn h   B lstm h   B lstm c      B Π f    C gru h      C Π z
      0  a          1.000      1.000      1.000      1.000      1.000      1.000
-     1  t          0.841      0.460      1.015      0.777      0.835      0.159
-     2  ␣          0.680      0.315      0.929      0.591      0.444      0.013
-     4  h          0.311      0.072      0.411      0.578      0.198    4.4e-03
-     8  o          0.091    8.1e-03      0.020      0.515      0.030    9.8e-05
-    16  e          0.011    5.0e-04    1.2e-03      0.428    6.7e-03    9.6e-06
-    24  n        1.1e-03    4.7e-05    1.5e-04      0.397    4.7e-04    2.3e-07
-    32  ,        1.4e-04    2.0e-05    1.1e-04      0.352    7.4e-05    3.2e-10
-    40  m        6.3e-05    6.7e-05    1.4e-04      0.322    1.6e-05    3.2e-10
-    48  i        1.5e-05    6.8e-06    8.8e-05      0.300    9.2e-06    1.6e-11
-    56  i        3.2e-06    7.9e-06    9.1e-05      0.271    9.5e-07    2.8e-15
-    63  r        9.6e-07    2.0e-05    7.1e-05      0.183    4.6e-07    9.4e-21
+     1  t          0.956      0.855      0.971      0.565      0.991      0.422
+     2  ␣          0.487      0.715      0.776      0.288      0.697      0.094
+     4  h          0.062      0.222      0.322      0.045      0.601      0.021
+     8  o        3.7e-03      0.057      0.062    9.4e-03      0.242    2.0e-03
+    16  e        8.8e-05    3.4e-03    3.6e-03    1.2e-03      0.032    5.2e-05
+    24  n        1.1e-06    5.0e-04    7.2e-04    4.4e-04    5.7e-03    3.0e-06
+    32  ,        5.1e-08    1.1e-04    1.3e-04    5.5e-05    2.3e-03    2.1e-07
+    40  m        1.5e-09    1.4e-05    1.7e-05    1.8e-07    7.2e-04    1.3e-11
+    48  i        5.7e-10    4.6e-06    6.1e-06    5.3e-08    2.5e-04    2.9e-12
+    56  i        3.6e-11    5.2e-07    8.1e-07    2.9e-08    6.7e-05    2.0e-13
+    63  r        3.2e-11    1.2e-07    1.5e-07    1.4e-11    1.5e-05    2.0e-17
 
 the same on a log scale, one column per step back (0 at the left; '█' = 1, empty = below 1e-06):
-  A rnn h    ███████▇▇▇▇▇▇▇▆▆▆▆▆▅▅▅▅▅▅▄▄▄▄▄▄▄▃▃▃▃▃▃▃▃▃▃▃▃▃▂▂▂▂▂▂▂▁▁▁▁▁▁▁▁▁▁▁
-  B lstm h   ███▇▇▇▆▆▆▆▅▅▅▅▄▅▄▄▄▄▃▃▃▃▃▃▃▂▂▂▂▃▂▄▃▃▃▃▃▃▃▃▂▂▂▂▂▂▂▂▃▂▂▂▂▂▂▁▂▂▂▂▁▂
-  B lstm c   █████▇▇▆▆▆▆▅▆▅▅▅▅▄▅▄▄▄▄▃▃▃▃▃▃▃▃▃▃▄▄▄▄▄▃▄▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃
-  B Π f      ████████████████████████████████████████████████████████████████
-  C gru h    █████▇▇▇▆▆▆▆▆▆▆▆▆▅▅▅▅▄▄▄▄▄▄▄▄▄▄▃▃▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▁▁▁▁▁
-  C Π z      █▇▆▆▅▅▃▃▃▃▃▃▃▃▃▂▂▂▂
+  A rnn h    ████▇▆▆▅▅▅▅▄▄▄▄▃▃▃▃▃▂▂▂ ▁                                       
+  B lstm h   ██████▇▇▇▇▆▆▆▆▆▆▅▅▅▅▅▅▅▄▄▄▄▄▄▄▄▄▃▃▂▂▂▂▂▂▂▂▂▂▂▂▁▁▁▂▁▁▁▁▁         
+  B lstm c   ██████▇▇▇▇▆▆▆▆▆▆▅▅▅▅▅▅▅▄▄▄▄▄▄▄▄▄▃▃▂▂▂▂▂▂▂▂▂▂▂▂▁▂▂▂▂▁▁▁▁         
+  B Π f      ███▇▇▇▆▆▆▆▅▅▅▅▅▅▅▅▅▅▄▄▄▄▄▄▄▃▃▃▃▃▃                               
+  C gru h    █████████▇▇▇▇▇▇▇▇▆▆▆▆▆▆▆▆▅▅▅▅▅▅▅▅▅▅▅▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▃▃▃▃▃▃▃▃▂▂▂▂▂
+  C Π z      ██▇▇▆▆▅▅▅▄▄▄▄▃▃▃▃▃▂▂▂▂▁▁▁▁▁▁▁▁▁                                 
 
 summary
                x per step    x/step k>=       left at       left at    < 1% after
-                    (all)            16          k=10         k=end
-  A rnn h          x0.803        x0.820         0.062       9.6e-07      17 steps
-  B lstm h         x0.842        x0.934        0.0036         2e-05       8 steps
-  B lstm c         x0.859        x0.942          0.01       7.1e-05      11 steps
-  B Π f            x0.973        x0.982          0.47          0.18   never (>63)
-  C gru h          x0.793        x0.815         0.019       4.6e-07      15 steps
-  C Π z            x0.481        x0.479       5.9e-05       9.4e-21       3 steps
-  B: 12 of 64 cells keep at least half along the cell-state path over all 63 steps (Π f >= 0.5)
+                    (all)            16          k=10         k=end              
+  A rnn h          x0.681        x0.730        0.0011       3.2e-11       7 steps
+  B lstm h         x0.777        x0.805         0.017       1.2e-07      13 steps
+  B lstm c         x0.780        x0.807         0.018       1.5e-07      13 steps
+  B Π f            x0.672        x0.677        0.0032       1.4e-11       8 steps
+  C gru h          x0.838        x0.849         0.099       1.5e-05      22 steps
+  C Π z            x0.543        x0.544       0.00027         2e-17       6 steps
+  B: 0 of 64 cells keep at least half along the cell-state path over all 63 steps (Π f >= 0.5)
   C: 0 of 75 units keep at least half along the direct path over all 63 steps (Π z >= 0.5)
 ```
 
-How to read it — and it is not quite the textbook picture:
+How to read it:
 
-* **Far back, the RNN's gradient vanishes geometrically; the LSTM's does
-  not.** From 16 steps back on, every step costs the RNN ×0.82 and the
-  LSTM's cell state only ×0.94; after 63 steps the RNN keeps 1e-6 of the
-  gradient, the cell state 7e-5 (70× more), and its sparkline goes flat
-  from about 30 steps back while the RNN's keeps falling. That flat tail is
-  the gradient highway: 12 of the 64 cells keep at least half of their
-  state (Π f ≥ 0.5) over all 63 steps — no RNN unit can do that, because
-  its only path back goes through W_hhᵀ and tanh′ at every step.
-* **Close to the last character the LSTM's gradient falls *faster*** (0.4 %
-  left after 10 steps, against 6 % for the RNN). The trained LSTM has
-  learned to make its prediction mostly from the last few characters and
-  to keep only a few long-term cells; a gate can close as well as open.
-* **The highway is open, but little enters it.** Π f stays at 0.18 after 63
-  steps, yet |∂L/∂c| falls to 7e-5: the cells with f ≈ 1 are often
-  saturated (|c| large, so tanh′(c) ≈ 0) and receive almost no gradient at
-  the last step in the first place.
-* **The GRU barely uses its direct path here** (Π z collapses within a few
-  steps: its update gates mostly replace the state), and its gradient
-  vanishes about as fast as the RNN's — yet it has the best validation loss
-  of the three (table below). For predicting the next character of Alice,
-  most of the information is in the last few characters; what the gates
-  buy is mainly a better use of them.
+* **Far back, the RNN's gradient vanishes fastest.** From 16 steps back on,
+  every step costs the RNN ×0.73, the LSTM's cell state ×0.81 and the GRU
+  ×0.85; after 63 steps the RNN keeps 3e-11 of the gradient, the LSTM's cell
+  1.5e-7 (about 5000× more) and the GRU 1.5e-5. The RNN's only path back
+  goes through W_hhᵀ and tanh′ at every step.
+* **Close to the last character the difference is larger still**: 10 steps
+  back the RNN keeps 0.1 %, the LSTM 1.8 % and the GRU 10 %.
+* **These gated models use no long highway on Alice.** Π f, what the cell
+  path alone would keep, falls as fast as the RNN's gradient (0 of 64 cells
+  keep half of their state over the 63 steps), and Π z collapses within a
+  few steps: the GRU's gradient survives through its candidate path, not
+  through z. `show gates` below shows why: the forget gates are mostly half
+  closed.
+* **The best of the three at the last prediction is the LSTM** (loss 0.39),
+  and it has the best validation loss (1.563, against 1.609 for the GRU and
+  1.623 for the RNN): for predicting the next character of Alice most of
+  the information is in the last few characters, and what the gates buy is
+  mainly a better use of them.
 
-On Kalila wa-Dimna (`benchmark_gated.sh` prints the same table) the order
-changes: after 63 steps the RNN keeps 9e-10 of the gradient, the LSTM's cell
-5e-7 (500× more, 11 cells with Π f ≥ 0.5) and the GRU 2e-5 — there the GRU's
-gradient survives best, through its candidate path rather than z. Which path
-a trained model uses is something it learns from the data, which is why
-`compare` measures it rather than assuming it.
-
-The same three models on English names (22 steps) show no highway at all:
-names are short and the LSTM learns to forget (only 9 of 64 cells have a
-mean forget gate above 0.9 there, against 36 of 64 on Alice — see below).
+Which path a trained model uses is something it learns from the data and
+the training, which is why `compare` measures it rather than assuming it
+(`benchmark_gated.sh` prints the same table for Alice and Kalila wa-Dimna).
 
 ### What the gates do: `show gates`
 
@@ -789,45 +848,53 @@ mean forget gate above 0.9 there, against 36 of 64 on Alice — see below).
 $ ./build/neuromz -m alice-lstm.nmz show gates --data data/alice.txt --from 130000 --chars 14000
 layer 1: lstm 32->64 (gates i f g o, forget bias 1, orthogonal init)
   gate                mean      < 0.1  0.1-0.5  0.5-0.9    > 0.9    (share of all 896000 values)
-  i  input gate      0.755      16.4%     7.4%     9.4%    66.8%
-  f  forget gate     0.789      16.4%     4.3%     5.5%    73.8%
-  o  output gate     0.530      39.3%     7.7%     7.7%    45.3%
+  i  input gate      0.498      20.9%    29.5%    28.9%    20.8%
+  f  forget gate     0.443      26.0%    30.7%    27.0%    16.2%
+  o  output gate     0.490      22.4%    29.2%    26.7%    21.7%
 
   mean forget gate f per cell (64 cells): how much of its state each one keeps per step
-    0.0-0.1    0
-    0.1-0.2    3 ███
-    ...
-    0.8-0.9    8 █████████
-    0.9-1.0   36 ████████████████████████████████████████  <- long memory
-  mostly open (mean > 0.9): 36 of 64; mostly closed (mean < 0.1): 0 of 64
+    0.0-0.1    0 
+    0.1-0.2    0 
+    0.2-0.3    4 ███████
+    0.3-0.4   20 ████████████████████████████████████
+    0.4-0.5   22 ████████████████████████████████████████
+    0.5-0.6   15 ███████████████████████████
+    0.6-0.7    2 ████
+    0.7-0.8    1 ██
+    0.8-0.9    0 
+    0.9-1.0    0 
+  mostly open (mean > 0.9): 0 of 64; mostly closed (mean < 0.1): 0 of 64
   longest memory (a state that is only multiplied by f halves after ln 0.5 / ln f steps):
-    cell   55   mean f = 0.999   half-life ~ 574.4 steps
-    cell   62   mean f = 0.998   half-life ~ 360.4 steps
+    cell   52   mean f = 0.794   half-life ~ 3.0 steps
+    cell   37   mean f = 0.686   half-life ~ 1.8 steps
+    cell   50   mean f = 0.663   half-life ~ 1.7 steps
+    cell   64   mean f = 0.595   half-life ~ 1.3 steps
+    cell   33   mean f = 0.587   half-life ~ 1.3 steps
 ```
 
-On running text more than half of the cells keep their memory (f > 0.9 on
-average); the same architecture trained on the names list has only 9 such
-cells — the model's gates adapt to how far back the data is worth
-remembering. The longest-memory cell, 55, has both gates wide open and adds
-about −1 to c at every character: its c saturates within a few characters
-of a reset, so it signals "near the start of a stream" rather than storing
-anything specific — `trace --unit 55` shows it. Not every long memory is
-an interesting one.
+This model's forget gates sit around 0.44: no cell keeps its state for
+long (the longest half-life is 3 steps), so the cell path carries little
+from far back, as `compare` showed. The gates adapt to the data and the
+training: a cell that does keep its state shows up here with a mean f near
+1 and a long half-life, and `trace --unit J` follows it character by
+character.
 
 ### Arabic prose, and normalisation
 
 `cmake --build build --target data-text` also fetches *Kalila wa-Dimna* (كليلة ودمنة), Ibn
 al-Muqaffaʿ's 8th-century book of fables and a classic of Arabic prose, from
 Arabic Wikisource (240 k characters; source and licence in
-[`examples/DATASETS.md`](examples/DATASETS.md)). `--preset arabic-text` is
-two stacked LSTMs (96 cells each, dropout between them) for it.
+[`examples/DATASETS.md`](examples/DATASETS.md)). `new text 64 32:embed 96:lstm
+96:dropout:rate=0.1 96:lstm 53:out --vocab data/kalila.txt` is two stacked LSTMs (96
+cells each, dropout between them) for it; `--preset arabic-gpt` is the shipped
+Transformer.
 
 The text is *partly* vocalised: about 1 % of its characters are tashkeel
 (mostly tanwin ً ٌ ٍ and some shadda ّ), placed wherever an editor happened
 to add them. `new ... --strip-diacritics` removes the harakat and the
 tatweel ـ; `--unify-alef` also writes أ إ آ ٱ as ا. The choice is stored in
-the model and applied to everything it reads — training text, `--prime`,
-`trace --text` — so `generate --prime "قالَ"` works on a stripped model.
+the model and applied to everything it reads — training text, the text
+`generate` continues, `trace --text` — so `generate "قالَ"` works on a stripped model.
 
 The trade-off:
 
@@ -860,31 +927,41 @@ block:  h = x + attention(LayerNorm(x))      y = h + feed-forward(LayerNorm(h))
 ```
 
 ```bash
-./build/neuromz new --preset char-gpt -o gpt.nmz     # 32 043 weights: the size of char-lstm
+./build/neuromz new --preset char-gpt -o gpt.nmz     # 32 043 weights: the size of a 64-cell LSTM
 ./build/neuromz -m gpt.nmz train data/alice.txt -o gpt.nmz
-./build/neuromz -m gpt.nmz generate --prime Alice --temperature 0.7
+./build/neuromz -m gpt.nmz generate Alice --length 300 --temperature 0.7
 ```
 
 ```
-Preset char-gpt: small Transformer for running text: the `char-lstm` comparison (same number of weights)
-  embed 75 chars->32                       [preset]  each character gets a learned 32-number vector (also the output matrix: vocab:tied)
-  pos Tx32->Tx32           learned 128     [preset]  context 128 characters (~25 words): attention can look back that far in one step
-  block Tx32->Tx32         4 heads x 8     [preset]  4 heads of 8: each can follow a different relation (previous letter, word start, ...)
+$ ./build/neuromz new --preset char-gpt --explain
+Input text   characters (Unicode code points) as ids 0..74
+  embed 75 chars->32                       [default] a learned vector per character (row id of a V x D table)
+  pos Tx32->Tx32           learned 128     [default] a learned vector per position 0..CTX-1 is added: attention alone cannot tell order
+  block Tx32->Tx32         4 heads x 8     [yours]   heads=4: width / heads = 8 numbers each; pre-LN with residuals: h = x + attn(LN(x)), y = h + ffn(LN(h))
     feed-forward           128 gelu        [default] feed-forward x*Phi(x) (a smooth relu); hidden size 4D by default; 12704 weights in this block
-  block Tx32->Tx32         4 heads x 8     [preset]  a second block: 32k weights in all, the same as char-lstm (lstm:64)
+  block Tx32->Tx32         4 heads x 8     [yours]   heads=4: width / heads = 8 numbers each; pre-LN with residuals: h = x + attn(LN(x)), y = h + ffn(LN(h))
   ...
-  layernorm Tx32                           [preset]  a final LayerNorm, as in GPT-2
-  output Tx32->Tx75        tied softmax    [preset]  next-character scores = h * E^T: the embedding matrix read backwards
-  optimizer                adamw           [preset]  AdamW: Adam's per-weight steps plus decoupled weight decay (0.1) on the weight matrices
+  layernorm Tx32                           [default] part of the output: each position's vector -> mean 0, variance 1, ...
+  output Tx32->Tx75        tied softmax    [default] z = h*E^T + b reuses the embedding matrix E: one table for characters in and out
+  ...
+  optimizer                adamw           [yours]   AdamW: Adam plus weight decay that is not mixed into the adaptive step (decoupled)
+  learning rate            0.01            [yours]   your step size: each update moves the weights by the rate times the gradient
   weight decay             0.1             [default] w <- w - lr*lambda*w for weight matrices only; not biases, LayerNorm, embeddings, positions
-  schedule                 warmup-cosine   [preset]  warm-up (5% of the updates), then a cosine down to a tenth of the rate, per batch
-    warm-up batches        192             [default] about 5% of all updates: early Adam steps are noisy, and big early updates can stall attention
+  ...
+  schedule                 warmup-cosine   [yours]   per batch: rise linearly to the rate, then a cosine down to the end rate (Transformers need the warm-up)
+    end rate               10% of rate     [yours]   of the rate each run uses: train --lr X ends at that share of X
+    warm-up                5% of updates   [default] of each run's updates (epochs x batches; at least 10): early Adam steps are noisy, and big early updates can stall attention
+  ...
 Transformer: context 128 characters, 2 block(s) x 4 heads of 8, 32043 parameters (the output shares the embedding)
 ```
 
-The layers are ordinary NeuroMZ layers — `pos:learned:128`, `block:heads=4`,
-`ln`, `vocab:tied` — so you can build your own (`block:heads=8:head_dim=16:ff=512:relu:dropout=0.1`,
-`pos:sin:256`, or the parts `attn:heads=4`, `ffn:256`, `ln` on their own).
+char-gpt is `new text 128 32:embed 32:heads=4 32:heads=4 75:out`: the
+length is the context, embed adds the positions (`32:embed:pos=sin` for fixed
+waves), a plain number is a block of that width (one head per 64 of width,
+or `:heads=H` of width/H, or `:head_dim=K` for width/K heads of K, or both as
+written; `:ff=512:relu:dropout=0.1`), and `75:out` holds the
+final LayerNorm and reads embed's table backwards (`75:out:untied` for a table
+of its own).
 `show params` breaks the weights down: in char-gpt 52% are feed-forward,
 26% attention, 13% the position table, 7.5% the shared character table
 and 1% LayerNorm.
@@ -1029,7 +1106,10 @@ back, earlier copies of the same character, the character after such a
 copy (what came next last time), the start of the current word, the last
 space or punctuation, the first position, or more than 16 positions back —
 each against what uniform attention would give. The label is inferred
-from these numbers, not looked up (DESIGN decision 101).
+from these numbers, not looked up in a table. A model that reads tokens
+(SmolLM, GPT-2) is measured over its tokens the same way ("the previous
+token", "earlier copies of the same token"), each query head with the
+key/value head it reads.
 
 **char-gpt on Alice** (8 000 characters of the validation part,
 `show attention --data data/alice.txt --from 130000 --chars 8000`):
@@ -1104,67 +1184,68 @@ axes (one column per letter, `show attention --text "قال دمنة: زعموا
 ### Attention vs recurrence: the gradient path
 
 `compare` accepts Transformers next to RNNs, LSTMs and GRUs. The same
-experiment as in phase 4 — only the last character's loss, followed back —
-measured for a Transformer at the input of its first block:
+experiment as for the recurrent models — only the last character's loss, followed back —
+measured for a Transformer at the input of its first block (`alice-gpt.nmz`
+is char-gpt, `new --preset char-gpt --seed 1`, trained on Alice; some rows
+left out):
 
 ```
 $ neuromz compare alice-lstm.nmz alice-gru.nmz alice-gpt.nmz --data data/alice.txt --from 140000 --chars 65
-
 text (64 steps; the models predict the last character from all before it):
   re!” said the King triumphantly, pointing to the
 tarts on the tab
 
-  A  alice-lstm.nmz       lstm 64, 32107 parameters            loss of the last prediction 2.327
-  B  alice-gru.nmz        gru 75, 32400 parameters             loss of the last prediction 1.161
-  C  alice-gpt.nmz        transformer, 2 blocks, 32043 parameters loss of the last prediction 1.384
+models (recurrent layer 1 of each; a Transformer at the input of its first block):
+  A  alice-lstm.nmz       lstm 64, 32235 parameters            loss of the last prediction 0.389
+  B  alice-gru.nmz        gru 75, 32550 parameters             loss of the last prediction 0.866
+  C  alice-gpt.nmz        transformer, 2 blocks, 32043 parameters loss of the last prediction 2.427
 
   back  char    A lstm h   A lstm c      A Π f    B gru h      B Π z    C gpt x
      0  a          1.000      1.000      1.000      1.000      1.000      1.000
-     1  t          0.460      1.015      0.777      0.835      0.159      0.542
-     2  ␣          0.315      0.929      0.591      0.444      0.013      0.284
-     3  e          0.073      0.476      0.580      0.290    6.6e-03      0.129
-     4  h          0.072      0.411      0.578      0.198    4.4e-03      0.466
-     5  t          0.037      0.072      0.539      0.125    3.7e-03      0.090
-    10  s        3.6e-03      0.010      0.466      0.019    5.9e-05      0.022
-    16  e        5.0e-04    1.2e-03      0.428    6.7e-03    9.6e-06      0.072
-    24  n        4.7e-05    1.5e-04      0.397    4.7e-04    2.3e-07      0.021
-    32  ,        2.0e-05    1.1e-04      0.352    7.4e-05    3.2e-10      0.062
-    48  i        6.8e-06    8.8e-05      0.300    9.2e-06    1.6e-11    4.8e-03
-    63  r        2.0e-05    7.1e-05      0.183    4.6e-07    9.4e-21    8.6e-03
+     1  t          0.855      0.971      0.565      0.991      0.422      0.169
+     2  ␣          0.715      0.776      0.288      0.697      0.094      0.691
+     3  e          0.322      0.323      0.067      0.582      0.036      0.269
+     4  h          0.222      0.322      0.045      0.601      0.021      0.202
+     5  t          0.223      0.245      0.037      0.421      0.014      0.051
+    10  s          0.017      0.018    3.2e-03      0.099    2.7e-04      0.062
+    16  e        3.4e-03    3.6e-03    1.2e-03      0.032    5.2e-05      0.017
+    24  n        5.0e-04    7.2e-04    4.4e-04    5.7e-03    3.0e-06      0.012
+    32  ,        1.1e-04    1.3e-04    5.5e-05    2.3e-03    2.1e-07      0.011
+    48  i        4.6e-06    6.1e-06    5.3e-08    2.5e-04    2.9e-12    2.0e-03
+    63  r        1.2e-07    1.5e-07    1.4e-11    1.5e-05    2.0e-17    7.0e-05
 
 the same on a log scale, one column per step back (0 at the left; '█' = 1, empty = below 1e-06):
-  A lstm h   ███▇▇▇▆▆▆▆▅▅▅▅▄▅▄▄▄▄▃▃▃▃▃▃▃▂▂▂▂▃▂▄▃▃▃▃▃▃▃▃▂▂▂▂▂▂▂▂▃▂▂▂▂▂▂▁▂▂▂▂▁▂
-  A lstm c   █████▇▇▆▆▆▆▅▆▅▅▅▅▄▅▄▄▄▄▃▃▃▃▃▃▃▃▃▃▄▄▄▄▄▃▄▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃▃
-  B gru h    █████▇▇▇▆▆▆▆▆▆▆▆▆▅▅▅▅▄▄▄▄▄▄▄▄▄▄▃▃▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▁▁▁▁▁
-  C gpt x    ███▇█▇▇▇▇▇▆▇▇▆▇▇▇▇▆▇▆▆▆▇▆▆▆▆▆▇▇▇▇▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▅▇▅▆▆▆▆▆▅▆▅▆▆▆▆▆
+  A lstm h   ██████▇▇▇▇▆▆▆▆▆▆▅▅▅▅▅▅▅▄▄▄▄▄▄▄▄▄▃▃▂▂▂▂▂▂▂▂▂▂▂▂▁▁▁▂▁▁▁▁▁         
+  A lstm c   ██████▇▇▇▇▆▆▆▆▆▆▅▅▅▅▅▅▅▄▄▄▄▄▄▄▄▄▃▃▂▂▂▂▂▂▂▂▂▂▂▂▁▂▂▂▂▁▁▁▁         
+  B gru h    █████████▇▇▇▇▇▇▇▇▆▆▆▆▆▆▆▆▅▅▅▅▅▅▅▅▅▅▅▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▃▃▃▃▃▃▃▃▂▂▂▂▂
+  C gpt x    █▇███▇▇▆▅▆▇▆▆▅▆▆▆▆▇▇▆▆▇▅▆▅▆▅▅▆▆▆▆▅▅▅▅▅▅▅▅▄▄▅▆▆▅▅▅▅▅▆▅▅▆▄▄▄▄▄▅▄▃▃
 
+summary
                x per step    x/step k>=       left at       left at    < 1% after
-                    (all)            16          k=10         k=end
-  A lstm h         x0.842        x0.934        0.0036         2e-05       8 steps
-  A lstm c         x0.859        x0.942          0.01       7.1e-05      11 steps
-  B gru h          x0.793        x0.815         0.019       4.6e-07      15 steps
-  C gpt x          x0.927        x0.956         0.022        0.0086      27 steps
+                    (all)            16          k=10         k=end              
+  A lstm h         x0.777        x0.805         0.017       1.2e-07      13 steps
+  A lstm c         x0.780        x0.807         0.018       1.5e-07      13 steps
+  B gru h          x0.838        x0.849         0.099       1.5e-05      22 steps
+  C gpt x          x0.859        x0.890         0.062         7e-05       8 steps
 ```
 
 How to read it:
 
 * **Same size, very different profiles.** 63 characters back the
-  Transformer still receives 0.86% of the last prediction's gradient —
-  120× more than the LSTM's cell state, 400× more than its h and 18 000×
-  more than the GRU. Its sparkline stays at the same height while the
-  recurrent ones slope down: there is no chain of steps to shrink along.
-* **It is not monotonic.** 4 characters back the Transformer's gradient
-  *rises* to 0.47 — that is the 'h' of "the", which the previous-character
-  and two-back heads point at; 3 back ('e') gets 0.13. What reaches a
-  position is decided by where the heads look, not by how far away it is.
+  Transformer still receives 7e-5 of the last prediction's gradient —
+  about 500× more than the LSTM's cell state and 5× more than the GRU. Its
+  sparkline stays high for longer while the recurrent ones slope down:
+  there is no chain of steps to shrink along.
+* **It is not monotonic.** 2 characters back the Transformer's gradient
+  *rises* to 0.69, against 0.17 one back, and 10 back it is larger than 8
+  back. What reaches a position is decided by where the heads look, not by
+  how far away it is.
 * **It is still small far away.** "Directly connected" does not mean
-  "used": at this size the layer-2 heads spread their weight over ~14
-  positions and the model leans on the last few characters, like the
-  recurrent ones (decision 90). The larger model (213 k, four blocks; see
-  Results) keeps 7.2% of the gradient 63 characters back and never drops
-  below 1% — its deeper heads spread over 15–22 positions. The difference is that a Transformer
-  *could* use a character 100 positions back at the same cost as the
-  previous one; an RNN would first have to keep it alive for 100 steps.
+  "used": at this size the model leans on the last few characters, like
+  the recurrent ones (`show attention` measures how far its heads look).
+  The difference is that a Transformer *could* use a character 100
+  positions back at the same cost as the previous one; an RNN would first
+  have to keep it alive for 100 steps.
 * The "x per step" columns are only a summary for the Transformer (its
   gradient is not multiplied step by step). The context window is the
   hard limit: past 128 characters a Transformer sees nothing at all, a
@@ -1200,8 +1281,9 @@ every 64, so it slides three times; a slide costs one full pass over the
   biases, LayerNorm gains, the character table and the position table do
   not (`--decay-all` changes that; `show params` lists who decays).
 * **Warm-up + cosine, per batch** (`--schedule warmup-cosine --warmup N`):
-  the rate rises linearly over the first ~5% of the updates, then follows a
-  cosine down to a tenth. `trace`/`step` show the AdamW formula and the λ
+  the rate rises linearly over the first 5% of each run's updates, then
+  follows a cosine down to a tenth of the run's rate (`--warmup 5%
+  --min-lr 10%`, a Transformer's defaults; plain numbers are absolute). `trace`/`step` show the AdamW formula and the λ
   of each parameter.
 * Tiny Transformers want **large** steps. On Alice, char-gpt's peak rate
   0.001 / 0.002 / 0.003 / 0.005 / 0.01 / 0.02 gave validation loss 2.30 /
@@ -1215,90 +1297,120 @@ Attention and the feed-forward net are matrix products; `nmz_matmul`
 computes them cache-blocked, keeping a 1 × 32 tile of the result in
 registers. It gives **bit-identical** results to the three-loop
 reference (same sum order; tested), which is also what makes the KV cache
-exact. `bench_matmul` (a library benchmark: `--target bench` in [neuromz](https://github.com/mzprog/neuromz)), one core of the i7-7500U:
+exact. `bench_matmul` (a library benchmark: `--target bench` in [neuromz](https://github.com/mzprog/neuromz)), one core of the i7-7500U
+(2026-12-08):
 
 | product (M × N × K), as in a D = 64 model | naive loops | blocked, 1 thread | speedup | GFLOP/s | 2 threads (OpenMP) |
 |---|---|---|---|---|---|
-| `x·W_qkv` 4096 × 192 × 64 | 40.5 ms | 5.75 ms | 7.0× | 17.5 | 3.20 ms (31.5 GFLOP/s) |
-| `a·W2` 4096 × 64 × 256 | 71.7 ms | 6.80 ms | 10.5× | 19.8 | 5.97 ms (22.5) |
-| `x·W1` 4096 × 256 × 64 | 59.9 ms | 8.98 ms | 6.7× | 14.9 | 4.71 ms (28.5) |
-| `dW1 = xᵀ·dz` 64 × 256 × 4096 | 488 ms | 13.5 ms | 36× | 9.9 | 7.01 ms (19.1) |
-| `dx = dz·W1ᵀ` 4096 × 64 × 256 | 64.5 ms | 6.93 ms | 9.3× | 19.4 | 3.45 ms (38.9) |
+| `x·W_qkv` 4096 × 192 × 64 | 41.7 ms | 4.39 ms | 9.5× | 22.9 | 3.05 ms (33.1 GFLOP/s) |
+| `a·W2` 4096 × 64 × 256 | 71.3 ms | 5.48 ms | 13.0× | 24.5 | 2.68 ms (50.2) |
+| `x·W1` 4096 × 256 × 64 | 60.4 ms | 6.72 ms | 9.0× | 20.0 | 3.55 ms (37.8) |
+| `dW1 = xᵀ·dz` 64 × 256 × 4096 | 496 ms | 10.8 ms | 46× | 12.5 | 6.54 ms (20.5) |
+| `dx = dz·W1ᵀ` 4096 × 64 × 256 | 64.7 ms | 5.52 ms | 11.7× | 24.3 | 2.71 ms (49.6) |
 
 (The naive weight-gradient loop reads A by columns; the blocked version
-copies Aᵀ once.) A 4 × 8 register tile, the textbook choice, came out at
-4–6 GFLOP/s — GCC kept it on the stack — and the plain row loop at 11–12.
+copies Aᵀ once.)
 
 `NMZ_OPENMP` builds the library with OpenMP (on by default in this
 program's build; the library's own build leaves it off and stays
 dependency-free). In the reference loops the row blocks of each product and the (row, head) pairs
 of attention are shared among threads, each number is still computed by
 one thread in the same order, so results stay bit-identical (all tests
-pass in both builds). One training epoch of a 113 k-weight model: 16.2 s
-on one thread, 11.2 s on 2 threads; 4 threads (hyper-threads) 14.6 s.
+pass in both builds). The library's `bench/run.sh` Transformer trains an epoch
+in 6.29 s on one thread with the reference loops, 4.92 s on 2 threads and 6.73 s on 4
+(hyper-threads); with the fast kernels, the program's default, 1.95 / 1.49 / 1.91 s.
 
 ## Tokens instead of characters: BPE, chat and GPT-2
 
 A character model spends its capacity on spelling. A **byte-level BPE
-tokenizer** (GPT-2's scheme; library decision 174) cuts text into frequent
+tokenizer** (GPT-2's scheme) cuts text into frequent
 pieces — `" the"`, `" story"`, `"ing"` — learned from the training text, and
 the model predicts one piece at a time. Every text is encodable, Arabic and
 emoji included: each piece starts as raw bytes.
 
 ```sh
 # learn an 8192-token tokenizer from the data, then a 6-block GPT on top of it
-neuromz new text embed:256 pos:learned:256 block:heads=8 block:heads=8 block:heads=8 \
-            block:heads=8 block:heads=8 block:heads=8 ln vocab:tied \
-            --data stories.txt --bpe 8192 --seq-len 256 -o story.nmz
+neuromz new text 256 256:embed 256:heads=8 256:heads=8 256:heads=8 \
+            256:heads=8 256:heads=8 256:heads=8 8192:out \
+            --vocab stories.txt --bpe 8192 -o story.nmz
 neuromz -m story.nmz train stories.txt --epochs 2 -o story.nmz
-neuromz -m story.nmz generate --length 120 --end           # stops at <|endoftext|>
+neuromz -m story.nmz generate "Once" --length 120 --end "<|endoftext|>"
 neuromz new text ... --tokenizer story.nmz                 # reuse a model's tokenizer
 neuromz new text ... --tokenizer gpt2/                     # or GPT-2's vocab.json + merges.txt
 ```
 
 `show` names the tokenizer; `generate` counts `--length` in tokens,
 `--stop TEXT` ends the output where `TEXT` appears (`\n` for a newline)
-and `--end` at `<|endoftext|>`. `trace`, `step` and `gradcheck` print
-characters, so they stay for character models.
+and `--end` at `<|endoftext|>`. `trace`, `step`, `gradcheck`, `compare`
+and `show attention` show tokens where a character model shows characters:
+a space as `␣` (`_` with `--ascii`), a line break as `⏎`, a byte that is
+no whole character as `\xNN`; `show vocab` lists the tokenizer's tokens.
 
 ### `chat`
 
 ```sh
+neuromz -m dialog.nmz set chat-user "User: " chat-agent "Assistant:" -o dialog.nmz    # the model's turn format
 neuromz -m dialog.nmz chat                                   # type a turn, Enter; /reset, /quit
 neuromz -m dialog.nmz chat --say "What is a black hole?" --say "How big is it?" --seed 1
 ```
 
-The conversation is written in the format the model was fine-tuned on —
+The turn format is data stored with the model, the text before a user's
+line and the text before the model's answer: `set chat-user TEXT` and
+`set chat-agent TEXT` (`\n` is a newline), or `new ... --chat-user TEXT
+--chat-agent TEXT`. A model without them is refused, saying how to set
+them; nothing is built in, so a character model and a BPE model, made here
+or imported, chat the same way in their own format. The conversation is
+written as the model was trained on it —
 
 ```text
-<|endoftext|>User: What is a black hole?
+User: What is a black hole?
 Assistant: …
 User: How big is it?
 Assistant:
 ```
 
-— and each answer stops at the end of its turn: the next `User:`,
-`<|endoftext|>`, or `--length` tokens (default 200). When the history no
-longer fits the context window, the oldest turns are dropped (and you are
-told). Defaults: temperature 0.8, top-k 40 (`--temperature`, `--top-k`,
-`--seed`). `chat` runs in local mode.
+— and each answer stops at the model's end text, at the next user prefix,
+or after its length (`--length N`). The agent prefix ends without a space
+(`"Assistant:"`, not `"Assistant: "`): a BPE model such as GPT-2 writes a
+word's space as the start of the word's token, so a prompt that ends in a
+space leaves it to begin a word with no space before it, which it has
+rarely seen, and its answer degenerates (in other frameworks too). The
+model writes the space itself. When the history no longer fits the
+context window, the oldest turns are dropped (and you are told). Defaults:
+the model's temperature, top-k 40 (`--temperature`, `--top-k`, `--seed`).
+`chat` runs in local mode.
 
-### GPT-2
+### Importing a model
 
 ```sh
-# config.json, model.safetensors, vocab.json, merges.txt from openai-community/gpt2
-neuromz import-gpt2 gpt2/ -o gpt2.nmz
-neuromz -m gpt2.nmz generate --prime "The meaning of life is" --length 40 --temperature 0.0001
+# a checkpoint directory: config.json, model.safetensors, and its tokenizer files
+neuromz import gpt2/ -o gpt2.nmz
+neuromz -m gpt2.nmz generate "The meaning of life is" --length 40 --temperature 0.0001
 neuromz -m gpt2.nmz train dialogs.txt --optimizer adamw --lr 5e-5 --batch 4 --seq-len 256 -o gpt2-chat.nmz
-neuromz -m gpt2-chat.nmz chat
+neuromz -m gpt2-chat.nmz set chat-user "User: " chat-agent "Assistant:" -o gpt2-chat.nmz    # dialogs.txt's format
+neuromz -m gpt2-chat.nmz chat --length 200
 ```
 
-`import-gpt2` reads the safetensors file in C and builds GPT-2's exact
-arithmetic — learned positions, pre-LN blocks with `gelu_tanh`, the tied
-head without bias, GPT-2's own tokenizer (library decision 176): 124 M
-parameters, with logits within 10⁻³ of PyTorch + transformers and the same
-greedy text. The result is an ordinary model: `show`, `generate`, `train`,
+`import FILE|DIR` detects the weights' format — safetensors, GGUF (F32,
+F16, BF16, and quantised files, dequantised to float32: Q4_0 … Q8_0,
+Q2_K … Q8_K, IQ4_NL, IQ4_XS; the other IQ types are refused by name), PyTorch
+`.bin` (read without running any of the pickle's code) or an ONNX model's
+weights; Keras is refused (it would need HDF5) — recognises the structure
+from the tensors themselves and reads its settings from `config.json`
+beside the weights or from the GGUF file,
+then builds that exact arithmetic with its own tokenizer. Two structures
+are known: `openai-community/gpt2`'s (124 M
+parameters, logits within 10⁻³ of PyTorch + transformers and the same greedy
+text), and decoders with RMSNorm, rotary attention
+with shared key/value heads and a gated feed-forward (SmolLM-135M from any
+of the four formats gives transformers' greedy text). The result is an ordinary model: `show`, `generate`, `train`,
 `save`, `chat`.
+
+```sh
+neuromz import SmolLM-135M.f16.gguf -o smol.nmz          # one GGUF file: settings and tokenizer inside
+neuromz import SmolLM-135M/ -o smol.nmz                  # or its Hugging Face folder
+neuromz -m smol.nmz generate "The capital of France is" --length 20 --top-k 1
+```
 
 ## The advanced path
 
@@ -1308,37 +1420,38 @@ is marked `[yours]`; the rest is still explained.
 ```bash
 ./build/neuromz new 4 16:relu:he 8:leaky_relu=0.05 3:softmax \
     --loss ce --lr 0.01 --momentum 0.9 --batch 16 --epochs 2000 --target-loss 0.05 --seed 7 -o iris.nmz
-./build/neuromz new 1x28x28 conv:16:5:relu:pad=same pool:2 conv:32:3:relu:stride=2 dropout:0.25 128:relu 10:softmax \
+./build/neuromz new 1x28x28 16:conv:k=5:relu:pad=same 16:pool:k=2 32:conv:k=3:relu:stride=2 32:dropout:rate=0.25 128:relu 10:softmax \
     --optimizer adam --lr 0.002 --schedule step --step-size 2 --gamma 0.5 --normalize minmax --epochs 6 -o big.nmz
 ```
 
 | | choices |
 |---|---|
-| input | a size (`784`), an image shape (`1x28x28`, `28x28`), `STEPSxFEATURES` (`500x4`: a numeric sequence when the net has a sequence layer and no conv/pool), or `text` |
-| dense | `N[:ACT][:INIT]` (or `dense:N:...`) |
-| conv | `conv:FILTERS:K[:ACT][:INIT][:stride=S][:pad=P\|same]`, `K` = `3` or `3x5` |
-| pooling, other | `pool:K[:stride=S]` (max), `pool:KxL`, `avgpool:K[xL]` (or `pool:K:avg`), `:stride=SxT`; `bn` (`batchnorm[:momentum=M][:eps=E]`); `flatten` (automatic before dense), `dropout:RATE` |
-| sequences, residual | `proj:D[:ACT][:INIT]` (a dense layer on every step), `last` / `tmean` (the last step / the mean over steps), `'res(SPEC,SPEC,...)'` (y = x + f(x); quote it in a shell) — the library's [DESIGN §8](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md#8-cli) |
+| input | a size (`784`), an image shape (`1x28x28`, `28x28`), `STEPSxFEATURES` (`500x4`: a time series when the net has a series layer: `N:proj`, `N:rnn\|lstm\|gru`, `N:last`, `N:mean`), or `text` |
+| dense | `N[:ACT][:INIT]`: N units |
+| conv | `F:conv:k=K[:stride=S][:pad=P\|same][:ACT][:INIT]`: F filters, `K` = `3` or `3x5` |
+| pooling, other | `C:pool:k=K[xL][:stride=S[xT]][:avg\|:max]` (C = the channels it receives); `W:bn[:momentum=M][:eps=E]`; `W:dropout:rate=R`; the number of these is the width (channels) they receive, checked; a flatten is inserted before a dense layer after maps |
+| time series, residual | `D:proj[:pos=learned\|sin\|none][:ACT][:INIT]` (first: each step's features to the width, and the positions), `W` (a block, as in text models), `W:rnn\|lstm\|gru`, `W:last` / `W:mean` (the last step / the mean over steps; W = the width it receives), then the dense head; `'W:res(LAYER,LAYER,...)'` (y = x + f(x), W the width it keeps; quote it in a shell) — the library's [DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/DESIGN.md) |
 | activations | `linear`, `sigmoid`, `tanh`, `relu`, `leaky_relu[=ALPHA]`, `softmax`, `gelu`, `gelu_tanh` |
 | init | `auto` (He before relu and for conv, Xavier otherwise; orthogonal for recurrent layers), `xavier`, `he`, `orthogonal` (recurrent layers only) |
 | loss | `--loss mse` (½·squared error), `cross_entropy`/`ce` (fused with a softmax output), `huber[:delta=D]`, `gaussian_nll`/`gauss` (a mean and a log-variance per target), `bce`, or heads over output ranges (`mse:0-1,bce:2`, `:w=W` weights); all but mse and ce train without a loss target |
 | optimizer | `--optimizer sgd` (`--momentum`), `adam` (`--beta1 --beta2 --eps`) or `adamw` (`--weight-decay X`, `--decay-all`), `--lr` |
-| schedule | `--schedule constant\|step\|cosine\|warmup-cosine`, `--step-size N --gamma X`, `--min-lr X`, `--warmup N` (batches) |
+| schedule | `--schedule constant\|step\|cosine\|warmup-cosine`, `--step-size N --gamma X`, `--min-lr X` or `P%` (of the run's rate), `--warmup N` (batches) or `P%` (of the run's updates) |
 | data | `--normalize none\|minmax\|zscore` (fitted at the first `train`, saved) |
-| text | input `text` with `--data FILE` (vocabulary; `--bpe N` learns a byte-level BPE tokenizer from it, `--tokenizer DIR\|FILE.nmz` reuses GPT-2's or a model's), `embed:D`, `rnn:H`, `lstm:H[:forget_bias=F]`, `gru:H`, `vocab[:ACT]` (one output per character); stack recurrent layers with `dropout:R` between them; `--items`/`--no-items`; `--strip-diacritics`, `--unify-alef` (Arabic) |
+| text | `new text LENGTH WIDTH:embed[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`; LAYER = `W[:heads=H][:head_dim=K][:ff=F][:gelu\|gelu_tanh\|relu][:dropout=R]` (a Transformer block; heads as for time-series blocks below), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `W:dropout:rate=R`; `--vocab ascii\|FILE` (default ascii; `--bpe N` learns a byte-level BPE tokenizer from FILE, `--tokenizer DIR\|FILE.nmz` reuses GPT-2's or a model's); `--length N`, `--temperature X`, `--end TEXT` (stored for `generate`); `--items`/`--no-items`; `--strip-diacritics`, `--unify-alef` (Arabic) |
 | training | `--batch`, `--epochs`, `--target-loss`, `--no-shuffle`, `--seed` |
 | validation, stopping | `--val FRACTION` (the last part of the data is held out) or, for `train`, `--val-file FILE` (a separate set), `--patience N` (early stopping, keeps the best weights) |
 | recurrent | `--seq-len N` (BPTT window), `--carry`/`--no-carry` (hidden state carried between batches), `--clip NORM` |
-| transformer | `pos:learned:CTX`, `pos:sin:CTX` (position encoding; CTX = context window), `block[:heads=H][:head_dim=K][:ff=F][:gelu\|relu][:dropout=R]` (pre-LN block), the parts `attn[:heads=H][:head_dim=K]`, `ffn[:F][:gelu\|relu]`, `ln`; `vocab:tied` (output = embedding matrix); presets `names-gpt`, `char-gpt`, `arabic-gpt` |
+| time-series blocks | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|relu][:dropout=R]` (pre-LN block: one head per 64 of width by default, `:heads=H` of width/H, `:head_dim=K` for width/K heads, both as written; needs `N:proj` first), e.g. `new 64x4 32:proj 32:heads=4 32:last 1`; text presets `char-gpt`, `arabic-gpt` |
 
 * `train DATA [options]` overrides the stored settings for one run;
-  `set --optimizer adam --lr 0.001 ...` changes the settings saved with the model.
+  `set optimizer adam lr 0.001 ...` changes the settings saved with the model,
+  and `show` lists them (`--full`: all 24).
   `DATA` is a CSV file, a `.nmzd` file (`pack FILE.csv`), `mnist` (training
   set for `train`, test set for `test`), `mnist:train`/`mnist:test`,
   `cifar10` (likewise), an IDX images file, or for `train` several files,
   a glob or `@LIST` (one run). Columns, windows of a series, validation
   files and the other data options: [`docs/USING-NEUROMZ.md`](docs/USING-NEUROMZ.md#3-data-formats).
-* `show` / `show weights [--full] [--csv FILE]` / `show filters` / `show vocab` / `show params` /
+* `show` / `show weights [--full] [--out FILE.csv]` / `show filters` / `show vocab` / `show params` /
   `show device` / `show gates [--data FILE]` / `show attention [--data FILE] [--layer N --head H]` (without a
   text: an excerpt of the file the model was trained on) /
   `show sample N [--data SPEC]` / `show importance --data FILE`, `compare A.nmz B.nmz ... --text TEXT`,
@@ -1366,36 +1479,61 @@ its formula. Nothing changes; `step` does the same as a real training step
 (dropout active) and applies the update.
 
 ```
-$ ./build/neuromz new 2 2 1 -o tiny.nmz
+$ ./build/neuromz new 2 2 1 --seed 1 -o tiny.nmz
+Network: dense 2->2 tanh, dense 2->1 sigmoid
+9 parameters, loss mse, sgd lr 0.5
+Saved to tiny.nmz
 $ ./build/neuromz -m tiny.nmz trace 1 0 --target 1
+TRACE for one sample: every value of the forward and backward pass
+
+────────────────────────────────────────────────────────────────────────
 FORWARD PASS   input -> output
+────────────────────────────────────────────────────────────────────────
+
 [layer 0] dense 2 → 2   (forward)
   z_j = b_j + Σ_i x_i·W_ij        x = this layer's input, W_ij = weight from input i to unit j
-  z_1 = 0.0000 + 1.0000·1.1884 + 0.0000·0.1973 = 1.1884
-  z_2 = 0.0000 + 1.0000·1.1158 + 0.0000·(-0.2618) = 1.1158
+  z_1 = 0.0000 + 1.0000·0.0332 + 0.0000·0.1656 = 0.0332
+  z_2 = 0.0000 + 1.0000·(-0.0018) + 0.0000·0.9014 = -0.0018
+
 [layer 1] activation tanh   (forward)
-  a_1 = tanh(1.1884) = 0.8301
+  a = tanh(z)
+  a_1 = tanh(0.0332) = 0.0332
   ...
+
 LOSS  (mse)
   L = ½ Σ_k (y_k − t_k)²       y = network output, t = target
-  (y_1 − t_1)² = (0.6656 − 1.0000)² = 0.1118
-  L = ½ · 0.1118 = 0.0559
+  (y_1 − t_1)² = (0.4949 − 1.0000)² = 0.2551
+  L = ½ · 0.2551 = 0.1276
+
+────────────────────────────────────────────────────────────────────────
 BACKWARD PASS   output -> input: every gradient is computed first
+────────────────────────────────────────────────────────────────────────
+  ...
+
 [layer 3] activation sigmoid   (backward)
   δ_j = ∂L/∂a_j · f'(z_j)        f'(z) = σ(z)·(1 − σ(z)) = a·(1 − a)
-  f'(z_1) = 0.6656·(1 − 0.6656) = 0.2226
-  δ_1 = -0.3344 · 0.2226 = -0.0744
+  f'(z_1) = 0.4949·(1 − 0.4949) = 0.2500
+  δ_1 = -0.5051 · 0.2500 = -0.1263
+
 [layer 2] dense 2 → 1   (backward)
-  ∂L/∂W_ij = x_i · δ_j        e.g. ∂L/∂W_11 = 0.8301 · (-0.0744) = -0.0618
+  δ = ∂L/∂z (from the layer above): -0.1263
+  ∂L/∂W_ij = x_i · δ_j        e.g. ∂L/∂W_11 = 0.0332 · (-0.1263) = -0.0042
+  ...
   ∂L/∂x_i = Σ_j W_ij · δ_j        (passed down: it is ∂L/∂a of the layer below)
   ...
+
+────────────────────────────────────────────────────────────────────────
 WEIGHT UPDATE (preview only: not applied; use `step`)   η = 0.5, μ = 0.9
   v ← μ·v − η·∂L/∂w        w ← w + v
+────────────────────────────────────────────────────────────────────────
+
+  ...
+
 [layer 2] dense W  (2 values)
-  2 values: mean |Δ| = 0.0304, max |Δ| = 0.0309 at [1,1]
+  2 values: mean |Δ| = 0.0011, max |Δ| = 0.0021 at [1,1]
          i,j        w old        ∂L/∂w        v old    v new = Δ        w new
-         1,1       0.8229      -0.0618       0.0000       0.0309       0.8538
-         2,1       0.0065      -0.0600       0.0000       0.0300       0.0365
+         1,1      -0.5537      -0.0042       0.0000       0.0021      -0.5516
+         2,1       1.1535       0.0002       0.0000      -0.0001       1.1534
 ```
 
 Each weight matrix gets a summary line (how many values, the mean and
@@ -1455,9 +1593,10 @@ $ ./build/neuromz -m cnn.nmz trace --sample 1
 * `--target` can be a class name: `trace 5.1 3.5 1.4 0.2 --target setosa`.
 * With softmax + cross-entropy the trace shows the combined gradient `δ = p − t`.
 * With Adam, the update table shows `m`, `v`, `m̂`, `v̂` and `Δ` for every weight.
-* `--full` prints every row and channel; `--json FILE` writes the raw trace
-  events as JSON lines (one object per event, with every tensor), ready for a
-  plotting script or a future GUI.
+* `--full` prints every row and channel; `--out FILE.json` writes the whole
+  trace as one JSON object (`model`, `input`, `target`, then the events by
+  phase: `forward`, `loss`, `backward`, `update`, each with its tensors),
+  ready for a plotting script or a future GUI, and prints one line.
 * `gradcheck` compares every backprop gradient with `(L(w+ε) − L(w−ε)) / 2ε` —
   a way to *verify* the math. Checks where a relu or a max-pool switches within
   ±ε are reported separately: the loss has a kink there, so the difference
@@ -1466,19 +1605,20 @@ $ ./build/neuromz -m cnn.nmz trace --sample 1
 
 ## Results
 
-The results below were measured with the reference CPU loops, before the
-fast kernels became the default (DESIGN C30); with the fast kernels the
-times are shorter and the losses differ in the last digits.
+Measured on 2026-12-08 with NeuroMZ 2.1.0-dev (library e363f76, program
+1966254), the fast CPU kernels on one thread (`OMP_NUM_THREADS=1`) of an
+Intel Core i7-7500U (2017 laptop, 2.7 GHz), GCC 12.2 `-O3`, seed 42, one run at
+a time on an otherwise idle machine. Training is deterministic: a run gives
+the same numbers every time on the same build.
 
 **MNIST** (`sh examples/benchmark_mnist.sh`): 60 000 training images, the
-10 000 test images, seed 42, one thread on an Intel Core i7-7500U (2017
-laptop, 2.7 GHz) built with `-O3`. Times include the whole-training-set loss
-measured after every epoch.
+10 000 test images. Times include the whole-training-set loss measured after
+every epoch.
 
 | model | parameters | epochs | test accuracy | training time |
 |---|---|---|---|---|
-| `--preset mnist-cnn` (conv 8 → pool → conv 16 → pool → 64 → 10), Adam, cosine | 27 562 | 3 | **98.8%** | 114 s (38 s/epoch) |
-| `--preset mnist-mlp` (784 → 128 → 10), Adam, cosine | 101 770 | 5 | **97.0%** | 100 s (20 s/epoch) |
+| `--preset mnist-cnn` (conv 8 → pool → conv 16 → pool → 64 → 10), Adam, cosine | 27 562 | 3 | **98.8%** | 31 s (10 s/epoch) |
+| `--preset mnist-mlp` (784 → 128 relu → 10), Adam, cosine | 101 770 | 5 | **97.7%** | 18 s (3.7 s/epoch) |
 
 Convolution is implemented twice: naive loops that mirror the formula, and
 im2col (receptive fields copied into a matrix, then contiguous matrix
@@ -1487,198 +1627,156 @@ products; the default). Both pass the same gradient checks and agree to
 
 | conv implementation | 1 epoch, 10 000 images |
 |---|---|
-| naive loops | 10.3 s |
-| im2col (default) | 5.0 s (2.1× faster; 2.1–2.4× over repeated runs) |
-
-With `-O2` instead of `-O3` im2col was only ~1.1× faster: GCC 12's `-O2` does
-not vectorise the inner loops, so `-O3` is now the default ([DESIGN](https://github.com/mzprog/neuromz/blob/v2.0.0/docs/DESIGN.md) decision 46).
+| naive loops | 9.35 s |
+| im2col (default) | 4.31 s (2.17× faster) |
 
 **Recurrent text models: RNN vs LSTM vs GRU** (`sh examples/benchmark_gated.sh`,
 part of `--target bench`): the same parameter budget for the three
-architectures (`rnn:128`, `lstm:64`, `gru:75`: ±3 %), seed 42, the same
-machine, one thread. The validation split is the last 10 % of each text;
-early stopping with patience 3. Learning rates are the best of a small sweep
-per architecture: RNN 0.003 (names; 0.006 gave 2.108) and 0.004 (books;
-0.008 was worse), LSTM and GRU 0.01 (better than 0.005 on names and than
-0.004/0.006 on Alice). Validation loss is in nats per character; lower is
-better.
+architectures (`128:rnn`, `64:lstm`, `75:gru`: ±3 %). The validation split is
+10 % of each text (for a list of names, names taken at random); early
+stopping with patience 3. Learning rates: RNN 0.003 (names) and 0.004 (books),
+LSTM and GRU 0.01 — the rates of the earlier sweeps; the library's
+[BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/BENCHMARKS.md)
+has the new sweeps, where the gated layers do better at half that rate.
+Validation loss is in nats per character; lower is better.
 
-| data | RNN (rnn:128) | LSTM (lstm:64) | GRU (gru:75) |
+| data | RNN (128:rnn) | LSTM (64:lstm) | GRU (75:gru) |
 |---|---|---|---|
-| English names (5163, 36 k chars) | 2.118 · ppl 8.31 · 26 s | **2.028** · ppl 7.60 · 38 s | 2.056 · ppl 7.81 · 19 s |
-| Arabic names (504, 2.7 k chars) | 2.660 · ppl 14.30 · 2 s | **2.460** · ppl 11.70 · 3 s | 2.464 · ppl 11.75 · 2 s |
-| Alice (145 k chars, state carried) | 1.638 · ppl 5.15 · 146 s | 1.614 · ppl 5.03 · 270 s | **1.580** · ppl 4.86 · 187 s |
-| Kalila wa-Dimna (240 k chars, Arabic) | 1.965 · ppl 7.14 · 235 s | 1.951 · ppl 7.03 · 421 s | **1.938** · ppl 6.95 · 160 s |
-| parameters (names / Alice / Kalila) | 26.2 k / 32.7 k / 29.1 k | 25.0 k / 32.1 k / 30.0 k | 25.6 k / 32.4 k / 30.0 k |
+| English names (5163, 36 k chars) | 1.995 · ppl 7.35 · 15 s | **1.974** · ppl 7.20 · 6 s | 1.985 · ppl 7.28 · 8 s |
+| Arabic names (504, 2.7 k chars) | 2.348 · ppl 10.46 · 0.7 s | 2.387 · ppl 10.88 · 0.3 s | **2.323** · ppl 10.21 · 0.5 s |
+| Alice (145 k chars, state carried) | 1.637 · ppl 5.14 · 47 s | **1.586** · ppl 4.88 · 18 s | 1.615 · ppl 5.03 · 20 s |
+| Kalila wa-Dimna (240 k chars, Arabic) | 1.953 · ppl 7.05 · 58 s | **1.909** · ppl 6.74 · 37 s | 1.930 · ppl 6.89 · 57 s |
+| parameters (names / Alice / Kalila) | 26.5 k / 32.9 k / 29.4 k | 25.2 k / 32.2 k / 30.1 k | 25.7 k / 32.6 k / 30.2 k |
 
-Stopping epochs (stopped / best): names 15/12, 17/14, 10/7; Arabic names
-16/13, 19/16, 15/12; Alice 17/14, 30/30 (the limit), 21/18; Kalila 18/15,
-26/23, 12/9. Also on Kalila: `--preset char-lstm --strip-diacritics` 1.935
-(ppl 6.92, 45 instead of 53 characters; a slightly different task, see
-"Arabic prose" above), and `--preset arabic-text` (two stacked LSTMs of 96,
-130 k parameters, 4.3× the others) **1.863** (ppl 6.44, 15 epochs, 865 s): on
+Stopping epochs (stopped / best): names 22/19, 10/7, 9/6; Arabic names
+10/7, 8/5, 9/6; Alice 20/19 (the limit), 12/9, 11/8; Kalila 17/14, 16/13,
+20/17. Also on Kalila: the 64-cell LSTM with `--strip-diacritics` 1.893 (ppl
+6.64, 45 instead of 53 characters; a slightly different task, see
+"Arabic prose" above), and two stacked LSTMs of 96 (`96:lstm 96:dropout:rate=0.1 96:lstm`,
+131 k parameters, 4.3× the others) **1.831** (ppl 6.24, 14 epochs, 115 s): on
 the largest text, more capacity helps more than the choice of cell.
 
-Honest summary: **the gated models win everywhere, but by small margins on
-the long texts** (0.01–0.06 nats per character on the books, 0.06–0.09 on
-English names) and by a lot on the small Arabic list (0.2: the gates seem
-to help most when data is scarce). The GRU is the best on both books and the faster of the
-two gated models; the LSTM learns more slowly (Alice: still improving at
-the 30-epoch limit). Orthogonal initialisation changed nothing measurable for
-the RNN (names 2.118 vs 2.112 with the phase-3 Glorot init, Alice 1.638 vs
-1.634). Character-level prediction is dominated by the last few characters,
-which is exactly where a vanilla RNN is fine; the long-range gradient that
-the LSTM keeps (`compare` above) is worth a few hundredths of a nat here.
+Honest summary: **the three cells are close at equal size** — 0.02–0.05
+nats per character on the books, where the LSTM leads, and within the
+spread of seeds (about 0.04) on the names, where the GRU leads on the
+Arabic list. Character-level prediction is dominated by the last few
+characters, which is exactly where a vanilla RNN is fine; the long-range
+gradient that the LSTM keeps (`compare` above) is worth a few hundredths of
+a nat here.
 
-Generated with `--seed 1` (unedited; names marked "(in the training data)"
-were not invented):
+Generated with `--seed 1` (unedited; names marked "(in the data)" were not
+invented):
 
-* **English names** — RNN: Ebron, Corinetta, Shannna, Samarda, Fantta,
-  Karlene *(in the data)*, Sasfita, Jeish, Tamina, Dantor. LSTM: Darrice,
-  Corine *(in the data)*, Shannury, Samard, Elizonda, Janice *(in the
-  data)*, Sara *(in the data)*, Helora, Tamila, Damrus. GRU: Ebmie, Doshing,
-  Thanniah, Sambie, Hantonda, Latiche, Tathawana, Jebria, Tamika *(in the
-  data)*, Eghris.
-* **Arabic names** — RNN: رامم، حنية، نشاد، ماسة، رادية، ضالف، نان، سطام، هؤار، ذارية.
-  LSTM: رالي، حهيد، نفاد، مجرال، زجديل، طبوف، نان، شعال، هؤاف، ذجديفن.
-  GRU: ذالي، حوناء، نصار *(in the data)*، مجراف، زحبيد، ضاقر، نان، ششام، هادر، دجحيرة.
-* **Alice** (`--prime Alice --temperature 0.7`) — GRU:
+* **English names** — RNN: Edrie, Clementina *(in the data)*, Shanne, Samera, Hally, Latisha *(in the data)*, Saranna, Jeanna *(in the data)*, Tamika *(in the data)*, Elizor.
+  LSTM: Edmina, Corine *(in the data)*, Shanika *(in the data)*, Regbie,
+  Hantie, Laticha, Sara *(in the data)*, Karole *(in the data)*, Sandra *(in
+  the data)*, Elixio. GRU: Hatlie, Erthero, Shaquine, Selena *(in the data)*,
+  Jamor, Latindreanne, Satharena, Kellie *(in the data)*, Tamekha, Garylo.
+* **Arabic names** — RNN: رامي *(in the data)*، حميم، هجاة، نار، سريى، عبدالحلير، هان، عبدال، هادي *(in the data)*، رافي.
+  LSTM: سالي، ريم *(in the data)*، نصب، نار، صبرة، عبدالليم، نال، عبدالرام، هاد، سعفيء.
+  GRU: زالم، حوفد، هدر، نارر، شاريم، عبدالغلي، هامد، عبدالحسني، هادية، زمرينة.
+* **Alice** (`generate Alice --temperature 0.7`) — GRU:
 
-  > Alice another of cerion, he _chourn_ timid. “Bith on of the botting of
-  > her know put it back—” “I? They a crose to say who been to be all very
-  > enpleeg,” said the Kings weind down all the seating and not to the
-  > Lorybe, said to play would be in a poon, and party, cried the Caterpillar.
+  > Alice as she as make which said while the Queen sat the soon as she was
+  > going and “Come did you have and was brough: I callest very sobse in the
+  > door her is onlion, she was a little distance.
 
-  LSTM: *“…the King, and the Queen was nothing of the Mock Turtle side it
-  would be little miss near-for could her a tall pallent.”* RNN: *“…The
-  March Hare had not they down as you can a little both are no at the
-  dinning the Gryphon.”*
-* **Kalila wa-Dimna** (`--prime قال --temperature 0.7`) — GRU:
+* **Kalila wa-Dimna** (`generate قال --temperature 0.7`) — LSTM:
 
-  > قال الملك وأنا الصديق إلى أشراوز في الناس في القول، والفيل الملك لهم إلى
-  > الملك قيل البراه يواعد في أمهاً التي التيت لا أنا بزوجه ونعافه ما يعلم بين
-  > يده، ولا يتم تنطعم وأنا على القتال والحسن في ذلك في الملوك.
-
-  LSTM, tashkeel stripped: *قال الملك وأنا أمر ما أعد أمرهم عنده من حتى إلى
-  ما كان في الملك وفي دمنة من الأسواد من أهلهم وبين العقل؟ قال دمنة: …*
+  > قال : لا تن يصدق به الإنسان كان الملك والاحرار به وعلموا على صاحبه وصاحب
+  > الملك في الماء والناس، والأشياء التي التي أعاد ما سبي لهم كان الأحوال. قال
+  > الملك: فرض ما يعرفته وتتعسل به ذلك من الملك عن الفيلة …
 
 Judged honestly: the **English names** of all three are pronounceable and
-name-like; the LSTM's are the most convincing (Darrice, Elizonda, Helora,
-Tamila) but it also repeats more training names. The **Arabic names** are
-still weak with 504 examples: one real name (ماسة; نصار was in the data),
-a few plausible-looking forms (رادية, هادر, سطام), several non-words that
-break Arabic patterns (ذجديفن, زجديل, مجرال), and نان from all three. **Alice**: book
-style, dialogue punctuation, the right characters (the King, the Queen, the
-Mock Turtle, the Caterpillar), real words, no sense — no visible difference
-in kind between the three. **Kalila**: the most striking output: mostly real
-Arabic words (قال الملك، الصديق، الناس، القول، العقل، العدو، الملوك), the book's
-names (دمنة, الفيل) and its rhetorical rhythm ("قال دمنة: …", "وأنا …"),
-correctly attached prefixes (و، ف، ب، ال), but invented words in between
-(أشراوز، تنطعم) and no syntax beyond a few words. A character model of this
+name-like, and every model repeats several training names (the LSTM five of
+ten). The **Arabic names** are weak with 504 examples: a few real names
+(رامي، هادي، ريم were in the data), the compound prefix عبدال learned and
+completed with invented endings (عبدالحلير، عبدالليم), and non-words.
+**Alice**: book style, dialogue punctuation, the right characters (the
+Queen, the March Hare, the Hatter, the Gryphon), real words, no sense — no
+visible difference in kind between the three. **Kalila**: mostly real Arabic
+words (قال الملك، الإنسان، الناس، الأشياء، الفيلة), the book's frame ("قال
+الملك:"), correctly attached prefixes (و، ف، ب، ال), invented words in between
+(يعرفته، وتتعسل) and no syntax beyond a few words. A character model of this
 size learns spelling and the shape of phrases, not meaning.
 
 **Transformer vs LSTM vs GRU** (`sh examples/benchmark_transformer.sh`,
-part of `--target bench`): the phase-4 LSTM and GRU against a Transformer with
+part of `--target bench`): the LSTM and GRU above against a Transformer with
 the same number of weights (char-gpt: 2 blocks of 32, 4 heads, context
-128, tied output), seed 42, one core of the same i7-7500U. The LSTM and
-GRU numbers reproduce phase 4 exactly (training is deterministic; the
-times are this run's). Validation loss in nats per character:
+128, tied output; for the names 2 blocks of 32 with dropout 0.1, context 32).
+The LSTM and GRU numbers reproduce the gated benchmark's exactly. Validation
+loss in nats per character:
 
-| data | LSTM (lstm:64) | GRU (gru:75) | Transformer (char-gpt / names-gpt) |
+| data | LSTM (64:lstm) | GRU (75:gru) | Transformer |
 |---|---|---|---|
-| English names | **2.028** · ppl 7.60 · 28 s | 2.056 · ppl 7.81 · 19 s | 2.097 · ppl 8.14 · 33 s |
-| Arabic names | **2.460** · ppl 11.70 · 3 s | 2.464 · ppl 11.75 · 2 s | 2.770 · ppl 15.96 · 1 s |
-| Alice | 1.614 · ppl 5.03 · 243 s | **1.580** · ppl 4.86 · 174 s | 1.633 · ppl 5.12 · 285 s |
-| Kalila wa-Dimna | 1.951 · ppl 7.03 · 333 s | **1.938** · ppl 6.95 · 149 s | 1.940 · ppl 6.96 · 588 s |
-| parameters (names / Alice / Kalila) | 25.0 k / 32.1 k / 30.0 k | 25.6 k / 32.4 k / 30.0 k | 24.1 k / 32.0 k / 31.3 k |
+| English names | 1.974 · ppl 7.20 · 5 s | 1.985 · ppl 7.28 · 8 s | **1.901** · ppl 6.69 · 25 s |
+| Arabic names | 2.387 · ppl 10.88 · 0.3 s | **2.323** · ppl 10.21 · 0.5 s | 2.479 · ppl 11.92 · 0.7 s |
+| Alice | **1.586** · ppl 4.88 · 18 s | 1.615 · ppl 5.03 · 20 s | 1.637 · ppl 5.14 · 109 s |
+| Kalila wa-Dimna | **1.909** · ppl 6.74 · 38 s | 1.930 · ppl 6.89 · 57 s | 1.954 · ppl 7.06 · 175 s |
+| parameters (names / Alice / Kalila) | 25.2 k / 32.2 k / 30.1 k | 25.7 k / 32.6 k / 30.2 k | 24.1 k / 32.0 k / 31.3 k |
 
-Larger models, each trained once, within about 20–25 minutes of one core:
+Larger models, each trained once:
 
 | model | parameters | validation | time |
 |---|---|---|---|
-| Alice: 4 blocks of 64, 4 heads, dropout 0.2, context 128 | 213 k | **1.564** · ppl 4.78 | 1 346 s (22 min, 30 epochs) |
-| Kalila: `--preset arabic-gpt` (3 blocks of 64, dropout 0.1) | 162 k | **1.883** · ppl 6.57 | 979 s (20 epochs) |
-| Kalila: `--preset arabic-text` (two LSTMs of 96, phase 4) | 130 k | **1.863** · ppl 6.44 | 865 s |
-
-The "best Transformer in reasonable CPU time" budget was about half an
-hour of one core for Alice. Three larger configurations were tried; the
-one above won. 4 blocks of 96 (467 k weights, dropout 0.1, 22 epochs, 27
-min) reached 1.627 but overfitted hard (training loss 1.07 against 1.63
-on validation): Alice's 130 k training characters are too few for it; the
-same size with dropout 0.3 was behind (1.688 after 18 epochs) and was
-stopped.
+| Alice: 4 blocks of 64, 4 heads, dropout 0.2, context 128 | 213 k | **1.565** · ppl 4.78 | 386 s (30 epochs) |
+| Kalila: `--preset arabic-gpt` (3 blocks of 64, dropout 0.1) | 162 k | 1.883 · ppl 6.57 | 306 s (20 epochs) |
+| Kalila: two LSTMs of 96 (`96:lstm 96:dropout:rate=0.1 96:lstm`) | 131 k | **1.831** · ppl 6.24 | 115 s |
 
 Honest summary:
 
-* **At equal size the Transformer does not win.** On the books it lands
-  next to the recurrent models — on Alice behind both (1.633 vs 1.614 /
-  1.580), on Kalila level with the GRU (1.940 vs 1.938) — and it takes
-  1.2–4× longer to train (every position attends to every earlier one, and
-  each epoch also re-evaluates the training set). On the names it is
-  behind, and on the 504 Arabic names clearly worse (2.77 vs 2.46): with
-  2.7 k characters it overfits after 9 epochs, before attention has learned
-  much. A recurrent model's built-in bias — read in order, remember
-  recent things — is worth a lot when data is small.
+* **At equal size the Transformer wins only on the English names** (1.901
+  against 1.974 / 1.985). On the books it is behind both gated models (Alice
+  1.637 against 1.586 / 1.615, Kalila 1.954 against 1.909 / 1.930) and it
+  takes 3–6× longer to train (every position attends to every earlier one).
+  On the 504 Arabic names it is clearly worse (2.48 against 2.32–2.39): with
+  2.7 k characters it overfits early, before attention has learned much. A
+  recurrent model's built-in bias — read in order, remember recent things —
+  is worth a lot when data is small.
 * **With more capacity it wins on Alice**: 213 k weights with dropout give
-  1.564, better than every 32 k model. On Kalila the larger recurrent model
-  is still slightly ahead (phase 4's two stacked LSTMs, 130 k: 1.863;
-  arabic-gpt, 162 k: 1.883).
+  1.565, better than every 32 k model. On Kalila the larger recurrent model
+  is ahead (two stacked LSTMs, 131 k: 1.831; arabic-gpt, 162 k: 1.883).
 * **Tiny Transformers need large learning rates**, ten times Adam's usual
-  0.001 (decision 106), and a warm-up.
+  0.001 (the library's BENCHMARKS.md has the sweep), and a warm-up.
 * What the comparison does show clearly is the *gradient path*
-  ("Attention vs recurrence" above): the Transformer's gradient 63
-  characters back is 120× the LSTM cell's and 18 000× the GRU's. At this
+  ("Attention vs recurrence" above): 63 characters back on Alice the
+  Transformer still receives 0.85 % of the last prediction's gradient,
+  against 2.4·10⁻⁷ along the LSTM's cell and 4.2·10⁻⁷ along the GRU. At this
   scale, next-character prediction does not need that reach.
 
 Generated with `--seed 1`, `--temperature 0.7` for the books (unedited):
 
-* **English names**, names-gpt: Darria, Corinette, Telenink, Sandie
-  *(in the data)*, Fantter, Lathalin, Tateny, Jeissa, Tamima, Danusta.
-* **Arabic names**, names-gpt: د، جنى *(in the data)*، نسد، ناسراسسسن، زة،
-  فالك، ن، سغامم، دياماكة، لمسعكياريه — one-letter "names" and runs of س:
-  the weak model of the table above.
+* **English names**, the names Transformer: Edria, Doriella, Shanton, Selena
+  *(in the data)*, Ilene *(in the data)*, Latia *(in the data)*, Sarann,
+  Karola, Samina, Elizena.
+* **Arabic names**, the names Transformer: سامم، ريم *(in the data)*، نسر، نارة، صادي، قالر، نام، عبدالحبدر، ناري، سدري.
 * **Alice**, char-gpt (32 k):
 
   > Alice broud the had grearer again, so not the Queen short the went once
-  > looked of you nead. “Well that way be with tick I urong, this a lef at
-  > sterying in good-assoon to as all course.
+  > looked of you nead. “Yes, that you call, and I’ll you dome to a little put
+  > to see the sole one tone, I had the door got for hear.”
 
   The 213 k model:
 
-  > Alice angoing the exectly, and to little for the hedgehog to dready to
-  > childen they dish as woment had the baby a down a but, and story see at
-  > so sitting to of as something about the could for thing minute were as is
-  > the fancy, and this the was she was she cament her sing had could
-* **Kalila wa-Dimna**, the matched Transformer (31 k):
+  > Alice another the excutione a little this the Queen the should right to
+  > growever over she ways to see quite a what to she was crowded about at so
+  > sitting to sit was she was and began cross …
 
-  > قال الملك وأنا ألا يجد على القيام من التي عن العمري. فلما الملك من غير من
-  > ذلك إليك تعاص، فيه من الأحدية. فأخرج بذلك فلا يدنو من الملك في أحسن من سوء
-  > الصيادانة والملك. … قال كليلة: فإنما ولا على الملك …
+* **Kalila wa-Dimna**, arabic-gpt (162 k):
 
-  arabic-gpt (162 k):
+  > قال : ما أن يصدق علي. فقال الفيل، ولا يدي بيدبا من الثور: إني لا يقدر على من
+  > العيش به المريم والعاقبة، والأديب المنجل المدين والعمل. باب إذا جهد في الصغر …
 
-  > قال إلى الماء والصديق الذي لا يستعمل لي من كان له من الصور به لا يقول له في
-  > الأسود في المخيل ولا يجاءه ولا ينبغي من قد أن يدعه لهم لا يحتاجه لي تكون
-  > على السمك … فلما جماعلم أن يحشر عليه عند سرار الصياده من قد أحسن على
-  > المنزلة، وقال: أيها ال
-
-Judged honestly: the English names are as name-like as the LSTM's
-(Corinette, Lathalin, Jeissa, Tamima) — the loss difference is not
-visible in ten samples. The Arabic names are the worst output of the
-project. The 32 k Alice text has the book's shape (dialogue, "the Queen")
-but more broken words than the GRU's; the 213 k model has fewer broken words and the book's
-vocabulary (the hedgehog, the baby, "sitting", "something about") but
-still no sentence that means anything — 0.07 nats are not a different kind
-of text. On Kalila the
-matched Transformer writes mostly real words (الملك، القيام، فلما، أحسن،
-كليلة), the book's frame ("قال كليلة:") and correct prefixes, like the
-recurrent models — and arabic-gpt's is the most fluent Arabic of the project: long runs of
-real words and phrases (الذي لا يستعمل، ولا ينبغي، أن يدعه، أحسن على المنزلة،
-"وقال: أيها"), the fable's water and fish (الماء، السمك، الصياد), few invented
-words (جماعلم), and still no meaning beyond a phrase.
+Judged honestly: the Transformer's English names are as name-like as the
+recurrent models'; its lower loss is not visible in ten samples. Its Arabic
+names are the weakest output here. The Alice texts have the book's shape
+(dialogue, "the Queen") with many broken words; the 213 k model's are no
+different in kind. arabic-gpt writes the book's names and frame (الفيل،
+بيدبا، الثور، "باب"), real words and phrases, a few invented words
+(المنجل المدين), and no meaning beyond a phrase.
 
 **Small datasets** (`sh examples/benchmark.sh ./build/neuromz 20`, seeds 1–20,
-defaults unless shown). Iris: 120 training rows, accuracy on the 30 held-out
+defaults unless shown; measured again on 2026-12-08 with the same results). Iris: 120 training rows, accuracy on the 30 held-out
 rows of `examples/iris_test.csv`.
 
 | example (seeds 1..20) | converged | median epochs | mean test accuracy |
@@ -1707,15 +1805,16 @@ normalisation, Transformer specs and presets, attention traces in UTF-8 and
 ASCII (Arabic included), `show attention`, `show params`, KV-cache and
 no-cache generation, models that remember their training data,
 no-network commands, malformed input, a 300 KB line and random binary
-input, model files written by earlier phases, devices (`--device`, `set
+input, model files written by earlier versions, devices (`--device`, `set
 --device`, `show device`; with a usable GPU also GPU training, a GPU file
 on the CPU, gradient checks and traces on the GPU, running out of GPU
 memory; without one, `--device cuda` failing cleanly), and MNIST, Alice
 and Kalila wa-Dimna when they have been downloaded. With `-DNMZ_SERVER=PATH`
 it also starts that neuromz-server on a free port and runs the remote flows
-against it (about 200 more checks: profiles, `--host`/`--token`, new,
+against it (about 370 more checks: profiles, `--host`/`--token`, new,
 train with progress, test, predict, save and load, trace, generate, show,
-show device, local-only commands, jobs, batches, datasets, a users-mode
+show device, gate and attention views, import, step, gradcheck, compare,
+reinit and set, jobs, batches, datasets, a users-mode
 server with projects and tokens, a wrong token, no server). In a CUDA build with a
 GPU the whole script runs on the GPU (`auto`). Every command must exit with the
 expected status and never crash; `--target sanitize` runs it under ASan +
@@ -1723,7 +1822,7 @@ UBSan with leak detection. The library's own tests (gradient checks,
 hand-computed values, file formats, ~111 000 checks) are in
 [neuromz](https://github.com/mzprog/neuromz#tests).
 
-**No test reaches a real server** (DESIGN C40). Your `client.conf` may name
+**No test reaches a real server.** Your `client.conf` may name
 a real server as its default profile, so every script that runs the
 program — the smoke test, `tests/golden_probe.sh`, the example benchmarks —
 goes through the guard in `tests/isolate.sh`: `NEUROMZ_CLIENT_CONFIG` must
@@ -1744,7 +1843,7 @@ Linux (also under ASan + UBSan), MSVC on Windows and Apple Clang on macOS,
 against the pinned library commit, and builds with CUDA on Linux (no GPU
 there: the smoke test checks that the program falls back to the CPU).
 The Linux and Windows jobs also build neuromz-server at its pinned commit and
-run the remote section against it. Testing is local (DESIGN C3); CI is kept for
+run the remote section against it. The tests that count run locally; CI is kept for
 the badge. Benchmarks and dataset downloads are
 not part of CI.
 
@@ -1753,9 +1852,9 @@ not part of CI.
 ```
 src/            the neuromz program (C11; src/platform.c is the only OS-specific file;
                 src/remote*.c are the remote mode, on the protocol's nmzp library;
-                the commands are in commands.c and cmd_*.c: DESIGN C39)
+                the commands are in commands.c and cmd_*.c)
 tests/          cli_smoke.sh, golden_probe.sh, isolate.sh (the guard every script uses) and
-                isolation_test.sh, model files written by earlier phases (fixtures), GPT-2's
+                isolation_test.sh, model files written by earlier versions (fixtures), GPT-2's
                 greedy continuations (gpt2_greedy.tsv)
 examples/       XOR, XOR+AND, Iris, English and Arabic names; run_examples.sh; the benchmarks
 data/           MNIST, Alice, Kalila (downloaded by --target data / data-text, gitignored)

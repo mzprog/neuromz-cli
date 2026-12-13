@@ -1,6 +1,6 @@
 #!/bin/sh
 # isolation_test.sh — the guard of tests/isolate.sh stops every mistake that
-# would let a test reach a real server (DESIGN C40). A fake program stands in
+# would let a test reach a real server. A fake program stands in
 # for neuromz: it only leaves a mark, so a guard that let it run is seen, and
 # no real program ever starts here.
 #   sh tests/isolation_test.sh
@@ -58,7 +58,7 @@ refuse() { # PATTERN DESCRIPTION CMD...: refused, the program never ran
     if nmz_refused "$D"; then ok "  ... and the refusal is marked for the script"; else bad "  ... no refusal mark"; fi
     rm -f "$D/.isolation-refused"
 }
-conf 'default = gpu\n[gpu]\nhost = 192.168.100.26\nport = 6769\ntoken = x\n'
+conf 'default = gpu\n[gpu]\nhost = 192.168.1.20\nport = 6769\ntoken = x\n'
 refuse "not this test's own" "a profile naming a LAN server is refused" "$B" show device
 conf '[srv]\nhost = 127.0.0.1\n'
 refuse "not this test's own" "this machine without a port (the default, 6769) is refused" "$B" --profile srv show device
@@ -66,7 +66,7 @@ conf '[srv]\nhost = 127.0.0.1:\n'
 refuse "not this test's own" "an empty port (a server that never wrote it) is refused" "$B" --profile srv show device
 conf '[srv]\nhost = 127.0.0.1:6769\n'
 refuse "not this test's own" "this machine on a port that is not the test's is refused" "$B" --profile srv show device
-# 6769 even when NMZ_TEST_PORTS names it by mistake: on the Windows GPU server 127.0.0.1:6769 is production
+# 6769 even when NMZ_TEST_PORTS names it by mistake: where a real server runs on this machine, 127.0.0.1:6769 is it
 refuse "not this test's own" "127.0.0.1:6769 is refused even in NMZ_TEST_PORTS" \
     env NMZ_TEST_PORTS="41234 6769" "$B" --profile srv show device
 conf ''

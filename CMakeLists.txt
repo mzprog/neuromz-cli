@@ -12,23 +12,23 @@
 #
 # The library comes from one of three places:
 #   default                    FetchContent from GitHub of the commit NMZ_LIBRARY_REF (a full SHA on
-#                              the library's 2.0.0-dev, DESIGN C4: update it with a change it needs)
+#                              the library's 2.1.0-dev: update it with a change it needs)
 #   -DNMZ_LOCAL_PATH=../neuromz  a local checkout (for working on both at once)
 #   -DNMZ_USE_INSTALLED=ON     an installed package: find_package(neuromz)
 # The protocol (nmzp) likewise: NMZP_REF, or -DNMZP_LOCAL_PATH=../neuromz-protocol.
 cmake_minimum_required(VERSION 3.21)
-project(neuromz_cli VERSION 2.0.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
+project(neuromz_cli VERSION 2.1.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
 
 # The program's version string: CMake's VERSION holds numbers only, so the
-# whole string (2.0.0-dev until the first release, DESIGN C2) is here; the
+# whole string (X.Y.Z-dev between releases; 2.0.0-dev until the first release) is here; the
 # program gets it as NMZ_CLI_VERSION. MINOR and PATCH are the program's own.
-set(NMZ_CLI_VERSION_STRING "2.0.0")
+set(NMZ_CLI_VERSION_STRING "2.1.0")
 if(NOT NMZ_CLI_VERSION_STRING MATCHES "^${PROJECT_VERSION}(-|$)")
   message(FATAL_ERROR "NMZ_CLI_VERSION_STRING (${NMZ_CLI_VERSION_STRING}) does not match VERSION ${PROJECT_VERSION}")
 endif()
 
-set(NMZ_LIBRARY_REF "391bad8a78e9791de4eb33789ae307ff9e67e821" CACHE STRING
-    "Commit of the NeuroMZ library fetched from GitHub (a full SHA on its 2.0.0-dev; a branch or tag to try one)")
+set(NMZ_LIBRARY_REF "1252ff7c051fbaa5b841060b1f1fb89e75e38483" CACHE STRING
+    "Commit of the NeuroMZ library fetched from GitHub (a full SHA on its 2.1.0-dev; a branch or tag to try one)")
 set(NMZ_LIBRARY_REPO "https://github.com/mzprog/neuromz.git" CACHE STRING "Git URL of the NeuroMZ library")
 set(NMZ_LOCAL_PATH "" CACHE PATH "Use a local checkout of the library instead of fetching it (e.g. ../neuromz)")
 option(NMZ_USE_INSTALLED "Use an installed NeuroMZ (find_package) instead of fetching it" OFF)
@@ -36,8 +36,8 @@ option(NMZ_CLI_WERROR "Treat compiler warnings in the CLI as errors" ON)
 option(NMZ_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(NMZ_OPENMP "Multi-threaded CPU kernels in the library (OpenMP, when the compiler has it; the fast kernels' threads)" ON)
 option(NMZ_CUDA "Build the library's CUDA backend: --device cuda trains on an NVIDIA GPU" OFF)
-set(NMZP_REF "f3ee340bc42a06c460fd6be3c6d4b97e1b71a98b" CACHE STRING
-    "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 1.0.0-dev; a branch or tag to try one)")
+set(NMZP_REF "58ecd3c08d3c7254b1eda38924e6a51c52c4fbaa" CACHE STRING
+    "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 2.1.0-dev; a branch or tag to try one)")
 set(NMZP_REPO "https://github.com/mzprog/neuromz-protocol.git" CACHE STRING "Git URL of neuromz-protocol")
 set(NMZP_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-protocol instead (e.g. ../neuromz-protocol)")
 set(NMZ_SERVER "" CACHE FILEPATH "A neuromz-server program for the smoke test's remote section (else skipped)")
@@ -51,6 +51,9 @@ add_library(cli_flags INTERFACE)
 if(MSVC)
   target_compile_options(cli_flags INTERFACE /W4 /wd4244 /wd4267 /wd4305 /utf-8 $<$<BOOL:${NMZ_CLI_WERROR}>:/WX>)
   target_compile_definitions(cli_flags INTERFACE _CRT_SECURE_NO_WARNINGS)
+  if(CMAKE_C_COMPILER_ID MATCHES "Clang") # clang-cl contracts a·b + c as Clang does (MSVC's cl does not)
+    target_compile_options(cli_flags INTERFACE /clang:-ffp-contract=off)
+  endif()
 else()
   target_compile_options(cli_flags INTERFACE -Wall -Wextra -pedantic -Wshadow -Wstrict-prototypes
                                              -Wmissing-prototypes -Wvla -ffp-contract=off
@@ -61,7 +64,9 @@ if(NMZ_SANITIZE)
     message(FATAL_ERROR "NMZ_SANITIZE is for GCC/Clang")
   endif()
   set(NMZ_SAN_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
-  add_compile_options(${NMZ_SAN_FLAGS}) # the library too
+  # -O1, with the debug information and the frame pointers kept: the sanitizers' usual level, several times faster
+  # than none, with whole stacks
+  add_compile_options(${NMZ_SAN_FLAGS} -O1 -g) # the library too
   add_link_options(${NMZ_SAN_FLAGS})
 endif()
 
@@ -77,7 +82,7 @@ endfunction()
 
 # ------------------------------------------------------------- the library
 # The library builds its CUDA module itself (NMZ_CUDA, NMZ_CUDA_ARCHITECTURES
-# reach it as cache variables; the library's decision 224): the program links
+# reach it as cache variables): the program links
 # nothing of CUDA and loads the module at run time from next to itself.
 if(NMZ_CUDA AND NOT NMZ_USE_INSTALLED)
   enable_language(CUDA)
@@ -116,13 +121,32 @@ else()
 endif()
 
 # ----------------------------------------------------------------- the CLI
+# The presets shipped with the program: presets/*.preset, built into shipped_presets.c (cli_shipped_presets) and
+# copied into the user's presets folder the first time one is needed. Edited files reconfigure the build.
+file(GLOB NMZ_CLI_PRESETS CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/presets/*.preset)
+list(SORT NMZ_CLI_PRESETS)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${NMZ_CLI_PRESETS}) # a preset's text, not only the list
+set(_presets_c "/* generated by CMakeLists.txt from presets/NAME.preset: the presets shipped with the program */\n")
+string(APPEND _presets_c "#include \"cli.h\"\n\nconst cli_shipped_preset cli_shipped_presets[] = {\n")
+foreach(_p ${NMZ_CLI_PRESETS})
+  get_filename_component(_name ${_p} NAME_WE)
+  file(READ ${_p} _text)
+  string(REPLACE "\\" "\\\\" _text "${_text}")
+  string(REPLACE "\"" "\\\"" _text "${_text}")
+  string(REPLACE "\r" "" _text "${_text}")
+  string(REPLACE "\n" "\\n\"\n     \"" _text "${_text}")
+  string(APPEND _presets_c "    {\"${_name}\",\n     \"${_text}\"},\n")
+endforeach()
+string(APPEND _presets_c "    {NULL, NULL}};\n")
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shipped_presets.c CONTENT "${_presets_c}" @ONLY)
 add_executable(neuromz_cli
-    src/main.c src/commands.c src/cmd_show.c src/cmd_generate.c src/cmd_train.c src/cmd_new.c src/cmd_seq.c src/cmd_chat.c src/device.c src/remote.c src/remote_config.c src/remote_data.c src/remote_run.c src/cmd_server.c src/util.c src/line.c src/platform.c src/json.c
-    src/print.c src/print_conv.c src/print_seq.c src/print_attn.c src/build.c)
+    src/main.c src/options.c src/commands.c src/cmd_show.c src/cmd_generate.c src/cmd_train.c src/cmd_new.c src/cmd_seq.c src/cmd_chat.c src/device.c src/remote.c src/remote_config.c src/remote_data.c src/remote_run.c src/cmd_server.c src/util.c src/line.c src/edit.c src/platform.c src/json.c
+    src/print.c src/build.c ${CMAKE_CURRENT_BINARY_DIR}/shipped_presets.c)
 set_target_properties(neuromz_cli PROPERTIES OUTPUT_NAME neuromz C_STANDARD 11 C_STANDARD_REQUIRED ON
                                              C_EXTENSIONS OFF)
+target_include_directories(neuromz_cli PRIVATE ${PROJECT_SOURCE_DIR}/src) # for the generated shipped_presets.c
 target_link_libraries(neuromz_cli PRIVATE neuromz::neuromz nmzp::nmzp cli_flags)
-if(TARGET neuromz_cuda) # the CUDA module, next to the program (the library's decision 224)
+if(TARGET neuromz_cuda) # the CUDA module, next to the program (where the library loads it from)
   add_dependencies(neuromz_cli neuromz_cuda)
 endif()
 # The build id (cli_build_id): the source's git short SHA and the build date, written at every build into a
@@ -151,23 +175,32 @@ add_test(NAME build COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} "$<$<BO
          COMMAND_EXPAND_LISTS)
 set_tests_properties(build PROPERTIES FIXTURES_SETUP built)
 add_test(NAME version COMMAND neuromz_cli --version)
-set_tests_properties(version PROPERTIES FIXTURES_REQUIRED built PASS_REGULAR_EXPRESSION
+set_tests_properties(version PROPERTIES FIXTURES_REQUIRED built PASS_REGULAR_EXPRESSION "^neuromz 2\\.[0-9]+\\.[0-9]+[^ \n]*\n$")
+add_test(NAME version_full COMMAND neuromz_cli --version --full)
+set_tests_properties(version_full PROPERTIES FIXTURES_REQUIRED built PASS_REGULAR_EXPRESSION
                      "^neuromz-cli 2\\.[0-9]+\\.[0-9]+[^ ]* \\(build [^ ]+ [0-9-]+; library 2\\.[^ ]+, build [^;]+; protocol 1\\.[^ ]+, build [^)]+\\)")
 if(NMZ_SH)
-  # the guard every script that runs the program goes through (tests/isolate.sh, C40): it refuses a
+  # the guard every script that runs the program goes through (tests/isolate.sh): it refuses a
   # client.conf outside the test's own directory and any server but the test's own (a fake program)
   add_test(NAME isolation COMMAND ${NMZ_SH} tests/isolation_test.sh WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
   add_test(NAME cli_smoke COMMAND ${NMZ_SH} tests/cli_smoke.sh $<TARGET_FILE:neuromz_cli>
            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
   set_tests_properties(cli_smoke PROPERTIES FIXTURES_REQUIRED built)
+  # every help page well below C99's 4,095-character string literal, and new's examples run as written
+  add_test(NAME help_pages COMMAND ${NMZ_SH} tests/help_pages_test.sh $<TARGET_FILE:neuromz_cli>
+           WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+  set_tests_properties(help_pages PROPERTIES FIXTURES_REQUIRED built)
   if(NMZ_SERVER) # the remote section starts this server on a random port
     set_property(TEST cli_smoke APPEND PROPERTY ENVIRONMENT "NMZ_SERVER=${NMZ_SERVER}")
   endif()
   if(NMZ_SANITIZE)
-    set_property(TEST cli_smoke APPEND PROPERTY ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1" "UBSAN_OPTIONS=print_stacktrace=1")
+    # OMP_TOOL=disabled: LLVM's OpenMP runtime would load its tool library (libarcher, with libstdc++), whose
+    # thread-local storage Clang 14's leak checker cannot walk at the exit of a training stopped by Ctrl-C
+    set_property(TEST cli_smoke APPEND PROPERTY ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1" "UBSAN_OPTIONS=print_stacktrace=1"
+                 "OMP_TOOL=disabled")
   endif()
 endif()
-# the Windows package script's checks (dist/package-windows-checks.sh, C46) with fake dependency lists: bash, for
+# the Windows package script's checks (dist/package-windows-checks.sh) with fake dependency lists: bash, for
 # pipefail (Debian's sh, dash, has none); on Windows Git for Windows' sh is bash (and a bare "bash" may be WSL's)
 if(WIN32)
   set(NMZ_BASH ${NMZ_SH})
@@ -184,6 +217,39 @@ if(NMZ_BASH)
            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
   set_tests_properties(package_checks PROPERTIES FIXTURES_REQUIRED built)
 endif()
+if(WIN32)
+  # Ctrl-C as a console delivers it (Git Bash's kill and timeout cannot, so cli_smoke.sh skips those checks on
+  # Windows): importance keeps its finished repeats, training stops after its batch and saves (a second Ctrl-C
+  # ends it), the shell keeps the model, `jobs wait` detaches (with the server)
+  find_program(NMZ_POWERSHELL NAMES powershell pwsh)
+  if(NMZ_POWERSHELL)
+    set(_nmz_ctrlc -NoProfile -ExecutionPolicy Bypass -File ${PROJECT_SOURCE_DIR}/tests/ctrl_c_windows.ps1
+                   -Exe $<TARGET_FILE:neuromz_cli>)
+    if(NMZ_SERVER)
+      list(APPEND _nmz_ctrlc -Server ${NMZ_SERVER})
+    endif()
+    add_test(NAME ctrl_c_windows COMMAND ${NMZ_POWERSHELL} ${_nmz_ctrlc})
+    set_tests_properties(ctrl_c_windows PROPERTIES FIXTURES_REQUIRED built)
+  endif()
+endif()
+if(NMZ_SH AND (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32))
+  # the Python-based tests' Python 3 (on Windows: a python.org or py-launcher install found in the registry or
+  # on PATH; Python3_EXECUTABLE=... names another)
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  # the --json contract (docs/JSON.md): every command prints exactly one JSON object, checked by Python; the
+  # server's commands too when NMZ_SERVER names a neuromz-server program (not on Windows). Without a Python 3
+  # that runs, the test says so and is skipped
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME json_contract COMMAND ${NMZ_SH} tests/json_contract_test.sh $<TARGET_FILE:neuromz_cli>
+             ${Python3_EXECUTABLE} ${_nmz_srv} WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(json_contract PROPERTIES SKIP_RETURN_CODE 77)
+  else()
+    add_test(NAME json_contract COMMAND ${CMAKE_COMMAND} -E echo
+             "json_contract: skipped: no Python 3 found (it checks each JSON object); install one or configure with -DPython3_EXECUTABLE=PATH")
+    set_tests_properties(json_contract PROPERTIES SKIP_REGULAR_EXPRESSION "json_contract: skipped")
+  endif()
+  set_tests_properties(json_contract PROPERTIES FIXTURES_REQUIRED built)
+endif()
 if(NMZ_SH AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # dist/check-linux-package.sh's checks, on fake tool outputs and this build's program (ldd, objdump)
   add_test(NAME linux_package_checks COMMAND ${NMZ_SH} tests/linux_package_checks_test.sh $<TARGET_FILE:neuromz_cli>
@@ -191,11 +257,16 @@ if(NMZ_SH AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set_tests_properties(linux_package_checks PROPERTIES FIXTURES_REQUIRED built)
   # dist/quickstart_check.py (the Windows package test's QUICKSTART checker) on this build's program: QUICKSTART's
   # numbers are those of an x86-64 build, so there only
-  find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     add_test(NAME quickstart_check COMMAND ${NMZ_SH} tests/quickstart_check_test.sh ${Python3_EXECUTABLE}
              $<TARGET_FILE:neuromz_cli> WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(quickstart_check PROPERTIES FIXTURES_REQUIRED built)
+  endif()
+  # the shell's line editor on a pseudo-terminal: POSIX (Python's pty module)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME line_edit COMMAND ${Python3_EXECUTABLE} tests/line_edit_test.py $<TARGET_FILE:neuromz_cli>
+             WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(line_edit PROPERTIES FIXTURES_REQUIRED built)
   endif()
 endif()
 

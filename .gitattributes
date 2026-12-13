@@ -4,3 +4,4 @@
 * text=auto eol=lf
 *.nmz binary
 *.pdf binary
+*.safetensors binary

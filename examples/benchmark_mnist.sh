@@ -4,7 +4,7 @@
 # Usage: sh examples/benchmark_mnist.sh [path/to/neuromz]
 set -e
 B=${1:-./build/neuromz}
-# never the user's client.conf: local mode, every run guarded (tests/isolate.sh, C40)
+# never the user's client.conf: local mode, every run guarded (tests/isolate.sh)
 NMZ_ISOLATE_SH="$(cd "$(dirname "$0")/../tests" && pwd)/isolate.sh"
 . "$NMZ_ISOLATE_SH"
 NMZ_ISO=$(mktemp -d "${TMPDIR:-/tmp}/nmz_iso.XXXXXX") || exit 1
@@ -16,9 +16,9 @@ mkdir -p "$OUT"
 
 for p in mnist-cnn mnist-mlp; do
     echo "== $p"
-    "$B" new --preset "$p" -o "$OUT/$p.nmz" | tail -1
+    "$B" new --preset "$p" --seed 42 -o "$OUT/$p.nmz" | tail -1   # seed 42: the same run every time
     start=$(date +%s)
-    "$B" -m "$OUT/$p.nmz" train mnist -o "$OUT/$p.nmz" | grep -E "epoch|Finished|Converged"
+    "$B" -m "$OUT/$p.nmz" train mnist -o "$OUT/$p.nmz" | grep -E "epoch|Trained|Converged"
     end=$(date +%s)
     "$B" -m "$OUT/$p.nmz" test mnist | sed -n 2p
     echo "   wall time for training: $((end - start)) s"

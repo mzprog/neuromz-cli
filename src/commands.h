@@ -1,5 +1,5 @@
 /* commands.h — private to the commands' sources (commands.c, cmd_show.c,
- * cmd_generate.c, cmd_train.c; decision C39): the short names of the
+ * cmd_generate.c, cmd_train.c): the short names of the
  * error helpers and the functions they share. */
 #ifndef NMZ_CLI_COMMANDS_H
 #define NMZ_CLI_COMMANDS_H
@@ -7,6 +7,7 @@
 #include "cli.h"
 
 #define fail cli_fail
+#define fail_hint cli_fail_hint
 #define lib_fail cli_lib_fail
 #define need_net cli_need_net
 

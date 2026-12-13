@@ -1,5 +1,5 @@
 #!/bin/sh
-# check-linux-package.sh PKGDIR — what the Linux package is made of (DESIGN C45, C46), checked on the build
+# check-linux-package.sh PKGDIR — what the Linux package is made of (see docs/DESIGN.md), checked on the build
 # machine (binutils: ldd, nm, objdump; cuobjdump from $CUDA when the package has the CUDA module). Run by the
 # Packages workflow after dist/package-linux.sh, before the clean-container test (dist/test-package.sh); the
 # checks are functions (sourced by tests/linux_package_checks_test.sh with fake tool outputs):
@@ -80,7 +80,8 @@ nmz_check_linux_package() { # PKGDIR
         fail "the package needs a glibc newer than $GLIBC_MAX"
     for d in INSTALL.md README.md CHANGELOG.md LICENSE THIRD-PARTY-NOTICES.md docs/QUICKSTART.md docs/USING-NEUROMZ.md \
         docs/SERVER.md docs/TRACE.md docs/BENCHMARKS.md examples/iris_train.csv examples/DATASETS.md \
-        config/server.conf.example config/client.conf.example config/neuromz-server.service lib/libgomp.so.1; do
+        config/server.conf.example config/client.conf.example config/neuromz-server.service lib/libgomp.so.1 \
+        scripts/get_mnist.sh scripts/get_cifar10.sh scripts/get_text.sh; do
         [ -s "$p/$d" ] || fail "$d is missing or empty"
     done
     for n in "UNICODE LICENSE V3" "Unicode Character Database 15.1.0" "BSD License" "Zstandard" "GCC RUNTIME LIBRARY EXCEPTION"; do

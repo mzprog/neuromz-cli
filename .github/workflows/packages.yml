@@ -1,4 +1,4 @@
-# The Linux package (DESIGN C45, C46): one archive with everything, the CUDA module and cuBLAS included,
+# The Linux package: one archive with everything, the CUDA module and cuBLAS included,
 # built on Ubuntu 22.04 (glibc 2.35: it runs on Ubuntu 22.04+ and Debian 12+), uploaded as this run's
 # artifact (90 days), then tested in clean containers without a GPU or a driver: the module loads and says
 # there is no driver, a training runs on the CPU, QUICKSTART's steps give the guide's output. The same
