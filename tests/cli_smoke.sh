@@ -61,6 +61,20 @@ abs_pat() {
 # end), so the Ctrl-C checks run where signals do; on Windows they are checked with a console's Ctrl-C (see
 # tests/ctrl_c_windows.ps1)
 if command -v cygpath >/dev/null 2>&1; then can_sigint=0; else can_sigint=1; fi
+# sigint_after N CMD...: CMD, and one SIGINT to it alone after N seconds, as a terminal's Ctrl-C sends; CMD's exit
+# status. What GNU timeout --foreground -s INT --preserve-status N does, in POSIX sh (macOS has no timeout). CMD reads
+# the caller's input through fd 3: an asynchronous command's own input is /dev/null
+sigint_after() {
+    _sig_n=$1
+    shift
+    exec 3<&0
+    "$@" <&3 3<&- &
+    _sig_pid=$!
+    exec 3<&-
+    sleep "$_sig_n"
+    kill -INT "$_sig_pid" 2>/dev/null
+    wait "$_sig_pid"
+}
 # a home folder that does not exist, as the program receives it (Git Bash rewrites /x in a Windows program's
 # environment to its own install folder; C:/x it leaves alone)
 if command -v cygpath >/dev/null 2>&1; then nohome=C:/nonexistent-home; else nohome=/nonexistent-home; fi
@@ -386,19 +400,17 @@ awk 'BEGIN { for (i = 0; i < 30000; i++) { a = (i * 37 % 1000) / 1000; b = (i * 
 check 0 "^Input importance on .*imp.csv: 200 samples" "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --sample 200 --repeats 2
 check 0 '"targets_ci95"' "$B" --json -m "$T/imp.nmz" show importance --data "$T/imp.csv" --sample 200 --repeats 2
 if [ "$can_sigint" = 1 ]; then
-    check 0 "^Stopped (Ctrl-C) after [0-9]* of 1000 repeat" timeout -s INT --preserve-status 2 "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --repeats 1000
-    # training stopped (Ctrl-C): after the batch running, the model as it is saved to -o FILE, exit 0. --foreground:
-    # one SIGINT, to the program, as a terminal's Ctrl-C sends (without it GNU timeout signals the program and then its
-    # process group, and the second signal ends the program, as a second Ctrl-C does)
+    check 0 "^Stopped (Ctrl-C) after [0-9]* of 1000 repeat" sigint_after 2 "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --repeats 1000
+    # training stopped (Ctrl-C): after the batch running, the model as it is saved to -o FILE, exit 0
     check 0 "^Stopped (Ctrl-C) after batch [0-9]* of [0-9]* in epoch [0-9]*: the model as it is saved to $T/int.nmz" \
-        timeout --foreground -s INT --preserve-status 2 "$B" -m "$T/imp.nmz" train "$T/imp.csv" --epochs 100000 --device cpu -o "$T/int.nmz"
+        sigint_after 2 "$B" -m "$T/imp.nmz" train "$T/imp.csv" --epochs 100000 --device cpu -o "$T/int.nmz"
     check 0 "dense 3->16 " "$B" -m "$T/int.nmz" show   # it loads
     check 0 '"interrupted": true' \
-        timeout --foreground -s INT --preserve-status 2 "$B" --json -m "$T/imp.nmz" train "$T/imp.csv" --epochs 100000 --device cpu
+        sigint_after 2 "$B" --json -m "$T/imp.nmz" train "$T/imp.csv" --epochs 100000 --device cpu
     # in the shell: the model stays in the session and the next command runs
     printf 'load %s/imp.nmz\ntrain %s/imp.csv --epochs 100000 --device cpu\nsave %s/int2.nmz\n' "$T" "$T" "$T" >"$T/int-shell"
     check 0 "^Stopped (Ctrl-C) after batch [0-9]* of [0-9]* in epoch [0-9]*: the model as it is, in this session" \
-        timeout --foreground -s INT --preserve-status 2 "$B" <"$T/int-shell"
+        sigint_after 2 "$B" <"$T/int-shell"
     check 0 "" test -s "$T/int2.nmz"
     # the stop comes after the batch running, not at the epoch's end: one long epoch (7,500 batches of 4 rows through
     # a wide net), one Ctrl-C soon after "training starts" (NEUROMZ_TIMING), the stop in the epoch's first half
@@ -584,7 +596,7 @@ check 0 "^step -> .*step.json" "$B" -m "$T/st2.nmz" step --text "Anna" --out "$T
 
 # --- predictions as .nmzd; --f64-columns digits; missing cells; show sample of a .nmzd, no model
 check 0 "^predict -> .*pd1.nmzd" "$B" -m "$T/xor.nmz" predict --data examples/xor.csv --out "$T/pd1.nmzd"
-check 0 "NMZD" head -c 5 "$T/pd1.nmzd"
+check 0 "^NMZD$" sh -c "head -c 5 '$T/pd1.nmzd' | tail -c 4"   # its magic (after a byte that is not text)
 printf 'p,q,y\n2034.567,0.25,1\n2034.12345678,0.5,2\n2035.5,0.75,3\n' >"$T/d2.csv"
 check 0 "p .*12 significant digits.*float64" "$B" --verbose pack "$T/d2.csv" --out "$T/d2.nmzd" --f64-columns digits
 printf 'p,y\n2034.567,1\n2034.125,2\n' >"$T/d2b.csv"
@@ -815,6 +827,7 @@ check 0 "" test "$(grep -c '^<<done>>$' "$T/sh_out")" -eq 3   # a marker after e
 printf 'load %s\ngenerate --file %s --length 6 --seed 1\ngenerate --file %s --length 6 --seed 2\n' \
     "$T/b.nmz" "$T/prime.txt" "$T/prime.txt" | "$B" --json >"$T/sh_json" 2>&1
 check 0 '"cached_tokens": [1-9]' tail -1 "$T/sh_json"            # the second generate took its prime from the cache
+check 0 "" iconv -f UTF-8 -t UTF-8 "$T/sh_json"   # valid UTF-8 (JSON), though the text generated may stop inside a character
 # GPT-2 (when NEUROMZ_GPT2 names gpt2.nmz): greedy continuations equal PyTorch's (tests/gpt2_greedy.tsv)
 if [ -n "${NEUROMZ_GPT2:-}" ] && [ -f "$NEUROMZ_GPT2" ]; then
     while IFS="$(printf '\t')" read -r prompt want; do

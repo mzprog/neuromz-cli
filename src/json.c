@@ -55,27 +55,34 @@ static void putf(const char *fmt, ...) {
     if (n > 0) put(tmp, (size_t)n < sizeof tmp ? (size_t)n : sizeof tmp - 1);
 }
 
-/* a JSON string: UTF-8 kept, control characters escaped */
+/* a JSON string: UTF-8, control characters escaped. A byte that is not part of valid UTF-8 (a text cut inside a
+ * character, as a byte-level BPE model can generate) becomes U+FFFD, so the output stays valid JSON */
 static void put_str(const char *s) {
-    const unsigned char *p = (const unsigned char *)(s ? s : "");
+    uint32_t *cps = NULL;
+    size_t n = 0, i;
+    char u[5];
+    if (!s) s = "";
+    if (nmz_utf8_decode(s, strlen(s), &cps, &n, NULL) != NMZ_OK) n = 0;
     puts_("\"");
-    for (; *p; p++) {
-        if (*p == '"' || *p == '\\') {
-            char e[2] = {'\\', (char)*p};
+    for (i = 0; i < n; i++) {
+        uint32_t c = cps[i];
+        if (c == '"' || c == '\\') {
+            char e[2] = {'\\', (char)c};
             put(e, 2);
-        } else if (*p == '\n') {
+        } else if (c == '\n') {
             puts_("\\n");
-        } else if (*p == '\t') {
+        } else if (c == '\t') {
             puts_("\\t");
-        } else if (*p == '\r') {
+        } else if (c == '\r') {
             puts_("\\r");
-        } else if (*p < 0x20) {
-            putf("\\u%04x", *p);
+        } else if (c < 0x20) {
+            putf("\\u%04x", (unsigned)c);
         } else {
-            put((const char *)p, 1);
+            put(u, (size_t)nmz_utf8_encode(c, u));
         }
     }
     puts_("\"");
+    free(cps);
 }
 
 static void sep(void) {

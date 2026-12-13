@@ -37,7 +37,9 @@ A step is `{"step": NAME, "ok": BOOL, FIELDS..., "notes": [...]?, "error": {...}
 `step` is the command, with its view or subcommand (`show weights`, `models
 list`); `notes` are the warnings and notes it gave, present only when there
 are some; `error` only when the step failed. A field that does not apply is
-left out, never given a placeholder. Numbers have full precision: float32
+left out, never given a placeholder. Strings are UTF-8: a byte of a text
+that is not part of a character (a generated text that stops inside one)
+is U+FFFD. Numbers have full precision: float32
 values `%.9g`, doubles `%.17g`, so they read back bit for bit; NaN and the
 infinities are `null`. Paths are absolute where the program wrote the
 file. A run that fails before any step (a bad option, client.conf, a

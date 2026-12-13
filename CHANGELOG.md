@@ -447,6 +447,10 @@ and `--explain`.
 
 #### Fixed
 
+- **`--json` is valid UTF-8:** a byte that is not part of a character (a
+  generated text that stops inside one, as a byte-level BPE model's can) is
+  written as U+FFFD; it was copied as it was, and a JSON parser refused the
+  line.
 - **`train --verbose` with several `--val-file`s:** the validation line
   names every file; a list longer than 300 characters was cut short.
 - **The shell's line editor and long commands:** a command longer than the
