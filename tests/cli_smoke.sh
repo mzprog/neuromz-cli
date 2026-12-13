@@ -1235,16 +1235,20 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 1 "no job $JD" "$B" --profile srv jobs show "$JD"
     check 1 "for the commands that run as jobs" "$B" --profile srv -m sm-st predict 0.5 0.25 --detach
     # a batch past the queue's limits is taken whole, the rest held: two workers run two long
-    # jobs, one waits in the queue (max_queued_jobs 1), the fourth is held whatever the timing
+    # jobs, one waits in the queue (max_queued_jobs 1), the fourth is held whatever the timing.
+    # The jobs train on 6,000 rows, minutes per job: none ends before the batch is cancelled
+    # (on 60 rows a fast machine finished one in a few seconds, and the held job took its place)
+    awk 'BEGIN { print "a,b,y"; for (i = 0; i < 6000; i++) { a = (i % 97) / 97; b = (i % 89) / 89
+        printf "%.4f,%.4f,%.4f\n", a, b, 0.5 * a - 0.3 * b } }' >"$T/hold.csv"
     check 0 "max_queued_jobs" "$B" --profile srv settings set max_queued_jobs 1 --user admin
     check 0 "Created batch" "$B" --profile srv batch create held
     BH=$("$B" --profile srv batch list 2>/dev/null | awk '$1 ~ /^b[0-9]+$/ {print $1; exit}')
     for k in 1 2 3 4; do
         "$B" --profile srv new 2 6 1 --seed $k --name "sm-h$k" --overwrite >/dev/null 2>&1
-        [ $k -lt 4 ] && "$B" --profile srv -m "sm-h$k" train "$T/m1.csv" --epochs 10000 --batch 1 --target-loss 0 \
+        [ $k -lt 4 ] && "$B" --profile srv -m "sm-h$k" train "$T/hold.csv" --epochs 10000 --batch 1 --target-loss 0 \
             --detach --queue-batch "$BH" >/dev/null 2>&1
     done
-    check 0 "is held on .*, in batch $BH (for room in the queue" "$B" --profile srv -m sm-h4 train "$T/m1.csv" \
+    check 0 "is held on .*, in batch $BH (for room in the queue" "$B" --profile srv -m sm-h4 train "$T/hold.csv" \
         --epochs 10000 --batch 1 --target-loss 0 --detach --queue-batch "$BH"
     JH=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
     check 0 "waiting for room in the queue" "$B" --profile srv jobs show "$JH"

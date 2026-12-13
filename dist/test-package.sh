@@ -16,7 +16,9 @@
 #     NMZ_PKG_EXPECT_GPU=1 (a GPU machine) the GPU must be ready instead;
 #   - a training on the CPU has no error;
 #   - QUICKSTART's steps, as the package's own docs/QUICKSTART.md writes them, give the guide's output: timings and
-#     --version's build ids and dates aside (they differ on every build); at least 8 commands compared.
+#     --version's build ids and dates aside (they differ on every build); at least 8 commands compared. A new model
+#     starts from random weights unless --seed is given and the guide's commands give none: its outputs are those of
+#     seed 42, which the check adds to every `new` without --seed (as dist/quickstart_check.py does).
 # The program never reads a real client.conf: NEUROMZ_CLIENT_CONFIG names a file in the test's own folder that does
 # not exist (local mode), and the guard refuses anything else. Exit status 0 when every check passed.
 set -u
@@ -140,6 +142,7 @@ while [ -f "$T/cases/$i.cmd" ]; do
     "cat "*) cp "$T/cases/$i.exp" "$W/${cmd#cat }"; ok "quickstart: $cmd (written from the guide)"; i=$((i + 1)); continue ;;
     esac
     run=$(printf '%s' "$cmd" | sed "s|\\./build/neuromz|\"$B\"|g")
+    case "$cmd " in "./build/neuromz new "*) case "$cmd " in *" --seed "*) ;; *) run="$run --seed 42" ;; esac ;; esac
     (cd "$W" && sh -c "$run") >"$T/got" 2>&1
     norm "$T/cases/$i.exp" >"$T/want.n"
     norm "$T/got" >"$T/got.n"

@@ -19,6 +19,7 @@
  * (the screen section below). */
 #if !defined(_WIN32)
 #define _XOPEN_SOURCE 700 /* termios, read */
+#define _DARWIN_C_SOURCE  /* SIGWINCH on macOS, which _XOPEN_SOURCE alone hides */
 #endif
 #include "cli.h"
 
