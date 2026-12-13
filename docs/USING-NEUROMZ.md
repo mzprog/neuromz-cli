@@ -984,7 +984,7 @@ beside regression outputs with heads, e.g. `--loss "mse:0-1,bce:2"`
 
 ## Limitations
 
-Stated as they are in 2.0.0:
+Stated as they are in 2.1.0:
 
 * **Numbers in sequence** (`new 32x4 16:lstm 16:last 1`) feed recurrent and
   Transformer layers (with `D:proj` before the blocks); text models
@@ -1001,13 +1001,15 @@ Stated as they are in 2.0.0:
   classes. Windows are cut from the series per batch; a dataset that does
   not fit in the memory available is refused before it is made.
 * **Float32 only.**
-* **Speed**: the GPU backend is im2col + cuBLAS: about 3× slower than
-  PyTorch/cuDNN on a VGG-sized CNN, 1.4× slower on a small Transformer,
-  faster than PyTorch eager on very small nets. On the CPU the fast kernels train at 0.8–1.3× PyTorch's
-  time on the library's benchmarks (bench/; the reference loops: 4–9×). GPU memory for Transformers is about twice
-  PyTorch's (measured on the same models).
+* **Speed** (the library's release benchmarks, its docs/BENCHMARKS.md): on
+  the GPU PyTorch trains Transformers 1.06–1.07× faster (a 25 M
+  Transformer, a GPT, GPT-2's fine-tune) with 60–80 % of NeuroMZ's memory
+  peak, while NeuroMZ trains the MNIST CNN 5.1× and an LSTM 3.3× faster.
+  Convolutions use im2col and cuBLAS, or cuDNN when it is installed. On the
+  CPU the fast kernels train at 0.5–1.0× PyTorch's time on the library's
+  benchmarks (bench/).
 * **Remote mode**: no TLS (trusted networks or a tunnel only); one GPU per
-  server; datasets and models must fit the server's upload limits.
+  server; datasets and models must fit the server's storage quota.
 * **Options of `train` do not persist**: they apply to one run; use `set`.
 * **The default target loss** (0.07 for cross-entropy, 0.001 for MSE) can
   end training early; pass `--target-loss 0` when you want all epochs.
