@@ -104,7 +104,7 @@ per event, in logfmt:
 ```
 ts=2026-12-12T13:16:09Z level=info event=accounts mode=tokens users=0 tokens=0 projects=1 file=/home/me/nmz-test/state/accounts.json
 ts=2026-12-12T13:16:09Z level=info event=store models=0 datasets=0 models_dir=/home/me/nmz-test/state/models datasets_dir=/home/me/nmz-test/state/datasets
-ts=2026-12-12T13:16:09Z level=info event=start version=2.1.0 build="9ee39b9 2026-12-12" protocol=1.0 library=2.1.0 library_build="81b9660 2026-12-12" device=cpu cuda="no CUDA module: libneuromz_cuda.so is not next to the program (/usr/local/bin); the NeuroMZ package has it there (from source: configure with -DNMZ_CUDA=ON), or set cuda_module to its folder" auth=tokens tokens=1 max_concurrent=1 config=/home/me/nmz-test/server.conf
+ts=2026-12-12T13:16:09Z level=info event=start version=2.1.0 build="9ee39b9 2026-12-12" protocol=1.1 library=2.1.0 library_build="81b9660 2026-12-12" device=cpu cuda="no CUDA module: libneuromz_cuda.so is not next to the program (/usr/local/bin); the NeuroMZ package has it there (from source: configure with -DNMZ_CUDA=ON), or set cuda_module to its folder" auth=tokens tokens=1 max_concurrent=1 config=/home/me/nmz-test/server.conf
 ts=2026-12-12T13:16:09Z level=info event=listen address=127.0.0.1 port=6769 protocol=1.0
 ```
 

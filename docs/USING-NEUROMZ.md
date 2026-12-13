@@ -3,7 +3,7 @@
 A practical guide for another project — or an AI agent — that wants to
 train and use small neural networks through the `neuromz` program, locally
 or on a remote GPU server. It describes the program as it is in
-2.1.0-dev (`neuromz --version`: `neuromz 2.1.0-dev`; `--version --full`
+release 2.1.0 (`neuromz --version`: `neuromz 2.1.0`; `--version --full`
 names the library, the protocol and the builds); everything below was
 checked against that code. NeuroMZ is a neural network manager system in
 C: it explains its defaults and can print every number of a forward and

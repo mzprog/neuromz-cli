@@ -29,8 +29,8 @@ LSTM and GRU gates, and attention.
   NeuroMZ protocol (profiles in `client.conf`, `--profile`, training
   progress pushed by the server) — train on a GPU machine from a laptop
 
-This is neuromz-cli 2.1.0-dev, the development of 2.1.0 (2.0.0 was released
-on 2026-12-02); development continues on the `2.1.0-dev` branch.
+This is neuromz-cli 2.1.0, released on 2026-12-13 (2.0.0 was released on
+2026-12-02); development continues on the `2.1.0-dev` branch.
 
 Using NeuroMZ from another project, a script or an AI agent (build, remote
 GPU profiles, data formats, the stable output lines, exit codes and the
@@ -1636,7 +1636,7 @@ architectures (`128:rnn`, `64:lstm`, `75:gru`: ±3 %). The validation split is
 10 % of each text (for a list of names, names taken at random); early
 stopping with patience 3. Learning rates: RNN 0.003 (names) and 0.004 (books),
 LSTM and GRU 0.01 — the rates of the earlier sweeps; the library's
-[BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/2.1.0-dev/docs/BENCHMARKS.md)
+[BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/BENCHMARKS.md)
 has the new sweeps, where the gated layers do better at half that rate.
 Validation loss is in nats per character; lower is better.
 
