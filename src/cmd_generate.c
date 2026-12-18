@@ -324,6 +324,7 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     tk = nmz_net_tokenizer(st->net);
     if ((!v && !tk) || !nmz_net_is_sequence(st->net))
         return fail("generate needs a text model (see `new --preset names-lstm`)%s", NULL);
+    if (nmz_net_generate_check(st->net) != NMZ_OK) return fail("%s", nmz_last_error());
     g = nmz_net_gen_opts(st->net); /* the model's length, temperature and end */
     if (cli_generate_text(argc, argv, &g.prime, &prime_buf)) return 1;
     for (i = 1; i < argc; i++) {

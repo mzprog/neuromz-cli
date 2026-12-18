@@ -531,6 +531,26 @@ check 0 "Adam state stored" "$B" -m "$T/pt.nmz" show
 check 0 "PASS" "$B" -m "$T/pt.nmz" gradcheck --sample 3 --data "$T/img.csv"
 check 0 "predicted class" "$B" -m "$T/pt.nmz" predict --sample 4 --data "$T/img.csv"
 check 0 "accuracy" "$B" -m "$T/pt.nmz" test "$T/img.csv"
+# attention modes: a block's squares see every square (full), or the prefix's (here all of them)
+check 0 "attention  *full  *\[yours\] *each position sees every position" "$B" new --explain 1x4x4 8:patch:k=2 8:attn=full 8:attn=prefix 2:softmax --seed 5 -o "$T/pf.nmz"
+check 0 "attention  *prefix  *\[yours\] *the 4 squares (the prefix) see one another" "$B" -m "$T/pf.nmz" new --explain 1x4x4 8:patch:k=2 8:attn=prefix 2:softmax --seed 5
+check 0 "block 8 attn=full (1 heads x 8" "$B" -m "$T/pf.nmz" show
+check 0 "accuracy" "$B" -m "$T/pf.nmz" train "$T/img.csv" --epochs 20 -o "$T/pf.nmz"
+check 0 "block 8 attn=prefix (1 heads x 8" "$B" -m "$T/pf.nmz" show
+check 0 "PASS" "$B" -m "$T/pf.nmz" gradcheck --sample 3 --data "$T/img.csv"
+check 0 "predicted class" "$B" -m "$T/pf.nmz" predict --sample 4 --data "$T/img.csv"
+check 0 "accuracy" "$B" -m "$T/pf.nmz" test "$T/img.csv"
+check 0 "attention" "$B" -m "$T/pf.nmz" trace --sample 2 --data "$T/img.csv"
+check 0 "Saved" "$B" -m "$T/pf.nmz" save "$T/pf2.nmz"
+check 0 "block 8 attn=full (1 heads x 8" "$B" -m "$T/pf2.nmz" show
+check 0 "" sh -c "'$B' -m '$T/pf.nmz' predict --sample 4 --data '$T/img.csv' >'$T/pf-a' && '$B' -m '$T/pf2.nmz' predict --sample 4 --data '$T/img.csv' >'$T/pf-b' && cmp '$T/pf-a' '$T/pf-b'"
+check 1 "attn is causal, full or prefix (e.g. 64:attn=full), in '8:attn=all'" "$B" new 1x4x4 8:patch:k=2 8:attn=all 2
+check 0 "^text 16 -> embed 16 -> block 16 attn=full -> out 53" "$B" new text 16 16:embed 16:attn=full 53:out --vocab examples/names_en.txt --seed 1 -o "$T/tf-full.nmz"
+check 1 "attn=full blocks: each position sees the later ones" "$B" -m "$T/tf-full.nmz" generate --count 2
+check 1 "--sample: the model has attn=full blocks" "$B" -m "$T/tf-full.nmz" train examples/names_en.txt --epochs 1 --sample Ma
+check 0 "^text 16 -> embed 16 -> block 16 attn=prefix -> out 53" "$B" new text 16 16:embed 16:attn=prefix 53:out --vocab examples/names_en.txt --seed 1 -o "$T/tf-pre.nmz"
+check 0 "" sh -c "'$B' new text 16 16:embed 16 53:out --vocab examples/names_en.txt --seed 1 -o '$T/tf-cau.nmz' >/dev/null &&
+    '$B' -m '$T/tf-pre.nmz' generate --seed 3 --count 2 --length 12 >'$T/tg-a' && '$B' -m '$T/tf-cau.nmz' generate --seed 3 --count 2 --length 12 >'$T/tg-b' && cmp '$T/tg-a' '$T/tg-b'"
 check 1 "'8:patch:k=3': the image is 4x4, not a multiple of k=3" "$B" new 1x4x4 8:patch:k=3 8 2
 check 1 "'8:patch:k=2:frob': patch takes k=K, pos=" "$B" new 1x4x4 8:patch:k=2:frob 8 2
 check 0 "max epochs  *3  *\[yours\]" "$B" new --preset mnist-cnn --explain
@@ -1622,6 +1642,26 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         '$B' -m '$T/pt-r.nmz' predict --sample 4 --data '$T/img.csv' | grep '^predicted' >'$T/pt-local' &&
         test -s '$T/pt-local' && cmp '$T/pt-remote' '$T/pt-local'"
     check 0 "accuracy" "$B" --profile srv -m sm-patch test "$T/img.csv"
+    # the attention modes on the server: the same model, the same training, saved with its modes
+    check 0 "attention  *full  *\[yours\]" "$B" --profile srv new --explain 1x4x4 8:patch:k=2 8:attn=full 8:attn=prefix 2:softmax --seed 5 --name sm-full
+    "$B" new 1x4x4 8:patch:k=2 8:attn=full 8:attn=prefix 2:softmax --seed 5 -o "$T/full-l.nmz" >/dev/null 2>&1
+    check 0 "" sh -c "'$B' --json --profile srv -m sm-full train '$T/img.csv' --epochs 3 | grep -o '\"loss\": [-0-9.e]*' >'$T/full-remote' &&
+        '$B' --json -m '$T/full-l.nmz' train '$T/img.csv' --epochs 3 | grep -o '\"loss\": [-0-9.e]*' >'$T/full-local' &&
+        test -s '$T/full-local' && cmp '$T/full-remote' '$T/full-local'"
+    check 0 "block 8 attn=full (1 heads x 8" "$B" --profile srv -m sm-full show
+    check 0 "Saved model sm-full" "$B" --profile srv -m sm-full save "$T/full-r.nmz"
+    check 0 "block 8 attn=prefix (1 heads x 8" "$B" -m "$T/full-r.nmz" show
+    check 0 "" sh -c "'$B' --profile srv -m sm-full predict --sample 4 --data '$T/img.csv' | grep '^predicted' >'$T/full-remote' &&
+        '$B' -m '$T/full-r.nmz' predict --sample 4 --data '$T/img.csv' | grep '^predicted' >'$T/full-local' &&
+        test -s '$T/full-local' && cmp '$T/full-remote' '$T/full-local'"
+    check 0 "accuracy" "$B" --profile srv -m sm-full test "$T/img.csv"
+    check 0 "attention" "$B" --profile srv -m sm-full trace --sample 2 --data "$T/img.csv"
+    cp "$T/full-r.nmz" "$T/sm-full2.nmz"
+    check 0 "Uploaded" "$B" --verbose --profile srv load "$T/sm-full2.nmz"
+    check 0 "block 8 attn=full (1 heads x 8" "$B" --profile srv -m sm-full2 show
+    check 0 "^text 16 -> embed 16 -> block 16 attn=full -> out 53" "$B" --profile srv new text 16 16:embed 16:attn=full 53:out --vocab examples/names_en.txt --seed 1 --name sm-tfull
+    check 1 "attn=full blocks" "$B" --profile srv -m sm-tfull generate --count 2
+    check 1 "attn=full blocks" "$B" --profile srv -m sm-tfull train examples/names_en.txt --epochs 1 --sample Ma
     check 1 "show gates needs a text model with LSTM or GRU layers" "$B" --profile srv -m sm-xor show gates --text "ab"
     check 1 "show attention needs a Transformer text model" "$B" --profile srv -m sm-xor show attention --text "ab"
     check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" --profile srv new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --seed 42 --name sm-names

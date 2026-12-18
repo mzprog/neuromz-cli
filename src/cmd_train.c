@@ -589,6 +589,10 @@ static int train_body(cli_state *st, int argc, char **argv) {
         fail("--sample: this is not a text model (it has no vocabulary to write with)%s", NULL);
         goto out;
     }
+    if (pr.sample && nmz_net_generate_check(st->net) != NMZ_OK) {
+        fail("--sample: %s", nmz_last_error());
+        goto out;
+    }
     if (groups && nmz_net_set_normalization_groups(st->net, !strcmp(groups, "feature") ? NMZ_NORM_GROUPS_FEATURE
                                                                                        : NMZ_NORM_GROUPS_CHANNEL) != NMZ_OK) {
         lib_fail("--normalize-groups");

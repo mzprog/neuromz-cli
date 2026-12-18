@@ -35,6 +35,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- A block's attention mode in `new`: `64:attn=causal` (the default),
+  `64:attn=full` (every position sees every position, e.g. an image's
+  squares after `patch`) and `64:attn=prefix` (an image's squares see one
+  another; the positions after them see them and the positions before
+  them). Saved with the model and shown in its summary (`block 64
+  attn=full`) and in `new --explain`, locally and on a server; a model with
+  full blocks cannot `generate` or `train --sample`, and says so.
 - `models grow [NAME] --add N [--as NEW]`: N Transformer blocks after the
   last, each passing its input through, so the model computes what it did
   and training goes on from its level (the old weights keep their optimizer
