@@ -640,6 +640,22 @@ static int add_spec(char ***v, int *n, int *cap, const char *a, int depth) {
         fclose(f);
         return 0;
     }
+    if (cli_is_dir(a)) { /* a folder: its files, in the order of their names (not the files in its folders) */
+        size_t len = strlen(a);
+        char *pat = malloc(len + 3), **m = NULL;
+        int k, nm = 0, r = 0;
+        if (!pat) return cli_fail("out of memory%s", NULL);
+        snprintf(pat, len + 3, "%s%s*", a, len && (a[len - 1] == '/' || a[len - 1] == '\\') ? "" : "/");
+        r = cli_glob(pat, &m, &nm) ? cli_fail("cannot list the folder '%s'", a) : 0;
+        free(pat);
+        if (!r && nm == 0) r = cli_fail("the folder %s has no files", a);
+        for (k = 0; k < nm; k++) {
+            if (!r) r = add_file(v, n, cap, m[k]);
+            free(m[k]);
+        }
+        free(m);
+        return r;
+    }
     if (cli_has_wildcard(a) && !cli_file_exists(a)) {
         char **m = NULL;
         int k, nm = 0, r = 0;

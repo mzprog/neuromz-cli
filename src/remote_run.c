@@ -14,7 +14,7 @@
 
 int r_test(cli_state *st, int argc, char **argv) {
     const char *spec = NULL, *out_path = NULL;
-    long limit = 0;
+    long limit = 0, batch = 0;
     int i, header = -1, seq;
     char ds[96];
     req r;
@@ -30,12 +30,17 @@ int r_test(cli_state *st, int argc, char **argv) {
         if (dr) continue;
         if (!strcmp(argv[i], "--limit") && i + 1 < argc) limit = atol(argv[++i]);
         else if (!strcmp(argv[i], "--out") && i + 1 < argc) out_path = argv[++i];
-        else if (!strcmp(argv[i], "--header") || !strcmp(argv[i], "--no-header")) header = !strcmp(argv[i], "--header");
+        else if (!strcmp(argv[i], "--batch")) {
+            const char *v = cli_opt_value(argc, argv, &i);
+            if (!v || !cli_parse_int(v, 1, 1000000, &batch))
+                return v ? cli_fail("--batch needs 1 to 1000000 rows (sequences) a pass, got '%s'", v) : 1;
+        } else if (!strcmp(argv[i], "--header") || !strcmp(argv[i], "--no-header")) header = !strcmp(argv[i], "--header");
         else if (cli_is_option(argv[i])) return cli_fail("unknown option '%s' for test", argv[i]);
         else spec = argv[i];
     }
     d.header = header;
-    if (!spec) return cli_fail("usage: test DATA [--limit N] [--out FILE.csv]%s", NULL);
+    if (!spec) return cli_fail("usage: test DATA [--limit N] [--batch N] [--out FILE.csv]%s", NULL);
+    if (batch > 0 && ((remote_client(st) && fetch_caps(st)) || need_cap(st, "test-batch", "test --batch"))) return 1;
     if (selection_caps(st, &d) || remote_data(st, spec, 1, seq, ds, sizeof ds)) return 1;
     if (out_path || st->remote.detach) { /* the rows as a predict job (with the targets), then the aggregate from its result */
         follow s;
@@ -68,6 +73,7 @@ int r_test(cli_state *st, int argc, char **argv) {
     nmzp_mw_kstr(&r.w, "name", st->remote.model);
     nmzp_mw_kstr(&r.w, "dataset", ds);
     if (limit > 0) nmzp_mw_kint(&r.w, "limit", limit);
+    if (batch > 0) nmzp_mw_kint(&r.w, "batch", batch);
     if (header >= 0) nmzp_mw_kbool(&r.w, "header", header);
     device_arg(st, &r.w);
     if (remote_call(st, &r, &rp) != 0) {

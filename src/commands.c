@@ -1256,9 +1256,10 @@ static const cmd k_cmds[] = {
      "  file; default the --window-rows column]. Windows are cut as batches need them (memory\n"
      "  holds the series, not the windows). --shuffle-files-from N: the listed order for the epochs before N, then\n"
      "  a new order every epoch. Normalisation: --normalize-from FILE, --normalize-groups\n"
-     "  feature|channel (a warning when it was fitted on few rows). Remotely: --detach (print the job and\n"
-     "  return; `jobs wait ID`), --queue-batch B (`help batch`), --stages (a plan, `help status`), --as NAME\n"
-     "  (train a copy, the new current model NAME), --label LABEL (also the read-only version MODEL@LABEL).\n"
+     "  feature|channel (a warning on few rows). Remotely: --detach (print the job and\n"
+     "  return), --queue-batch B, --stages or data too large: a plan (`help plans`), --as NAME (train a\n"
+     "  copy), --label LABEL (also MODEL@LABEL). DATA: also a folder. --accumulate N: N batches an update.\n"
+     "  --sample TEXT [--sample-length N]: a continuation each epoch.\n"
      "  --checkpoint-every N (epochs), Nm or Nh (default 30m, within an epoch too; 0m: none): MODEL@checkpoint,\n"
      "  here MODEL.checkpoint.nmz. With validation the best epoch's weights are kept; with bce outputs, the\n"
      "  AUC per output is printed.\n"
@@ -1278,9 +1279,10 @@ static const cmd k_cmds[] = {
      "  the schedule in batches and as a rate. --device auto|cpu|cuda: where this run computes (`show device`);\n"
      "  out of GPU memory, try a smaller --batch. Ctrl-C (training here) stops after the running batch and keeps\n"
      "  the model (-o FILE, or the session); a second Ctrl-C ends the program."},
-    {"test", cmd_test, "test DATA [--limit N] [--out FILE.csv] [--inputs/--targets/--window ...] [--detach] [--queue-batch B]",
+    {"test", cmd_test, "test DATA [--limit N] [--batch N] [--out FILE.csv] [--inputs/--targets/--window ...] [--detach] [--queue-batch B]",
      "Loss and accuracy on a dataset (`mnist` = the 10 000 test images), a confusion matrix for a classifier,\n"
      "  each head's loss for a heads model; --out FILE: every row's predictions beside its targets (%.9g).\n"
+     "  --batch N: N rows (text: sequences) a pass, the memory of a pass grows with it (the same loss).\n"
      "  Remotely --detach makes it a job and returns (`jobs wait ID` prints the loss)."},
     {"predict", cmd_predict, "predict X1 ... Xn  |  predict --rows FILE|-  |  predict --sample N [--data SPEC]  |  predict --data FILE [--out FILE.csv] [--limit N]",
      "Run one sample forward and print the outputs; --rows FILE (- = standard input): one sample per line,\n"
@@ -1439,13 +1441,24 @@ static const struct {
 } k_server_help[] = {
     {"status", "status [MODEL]",
      "A model's jobs on the server, oldest first: each training stage's dataset and state, the progress of\n"
-     "  the one running with the time left at its pace so far, and what the waiting ones wait for. Stages are\n"
-     "  queued with `train A B C --stages` (one job per file, in order, each from the one before; the plan is\n"
-     "  summed up when queued; a --val-file is every stage's) or by several `train ... --detach`. Training always\n"
-     "  updates the model it trains, as a new version (save only places a new model: `train --as NAME`).\n"
-     "  Each stage saves a read-only version, MODEL@stage1, MODEL@stage2 ... (or `--label a,b,c`): test, predict,\n"
+     "  the one running with the time left at its pace so far, and what the waiting ones wait for; a --sample's\n"
+     "  newest text; a job resumed after a restart. Stages are a plan (`help plans`) or several `train ...\n"
+     "  --detach`. Training always updates the model it trains, as a new version (save only places a new model:\n"
+     "  `train --as NAME`). Each stage saves a read-only version, MODEL@stage1, MODEL@stage2 ...: test, predict,\n"
      "  show and save take NAME@VERSION while the next stage trains; `models delete NAME@VERSION` removes one,\n"
      "  `models delete --latest MODEL` goes back to the newest version."},
+    {"plans", "train DATA... --stages | train BIG-FILE | train FOLDER [--no-split]",
+     "A plan trains a model in stages on a server, each a job from the weights the one before left, as one\n"
+     "  batch. `train A B C --stages`: a stage per file. Data larger than the server's limits (jobs.split_mb,\n"
+     "  10 MiB, and jobs.split_rows, 10 000 CSV rows) is cut by the server into parts (text at line ends, CSV\n"
+     "  rows with the header in each: datasets NAME.p01 ...) and trained as such a chain; a folder is its files.\n"
+     "  --no-split trains the data as it is, in one job. The plan is summed up when queued: its stages, how the\n"
+     "  data was cut, the validation (a --val-file is every stage's). The stages share one learning-rate\n"
+     "  schedule: the warmup once at the start, the decay over all of them to the end of the last (--lr,\n"
+     "  --min-lr, --warmup are the plan's). Each stage saves MODEL@stageN, N counting on from the model's last\n"
+     "  (a second plan goes on at stage61 after stage60); `--label a,b,c` names them, one --label the last one.\n"
+     "  A job running when the server stops goes on from its checkpoint (`--checkpoint-every`) when it\n"
+     "  starts again, and the rest of the plan follows; `jobs show` says where it went on."},
     {"jobs", "jobs list [--state S] [--queue-batch B] [--tag T] [--all-projects] [--limit N] | jobs show ID [--follow] | jobs wait|cancel|retry|delete ID... | jobs output ID [--out FILE] | jobs queue | jobs pause|resume ID | jobs move ID --first|--before ID2",
      "The jobs on the server (remote mode): training, predict (`predict --data`, `test --out`) and importance\n"
      "  jobs. A job command takes --tag T (repeatable, up to 4) and `jobs list --tag T` lists those; `jobs show\n"
@@ -1643,6 +1656,7 @@ static const struct {
     {"Text", "generate", "sample text from a text model"},
     {"Text", "chat", "a conversation with a text model, in its own turn format"},
     {"Server", "status", "a model's training stages: done, running (time left), waiting"},
+    {"Server", "plans", "training in stages: --stages, data cut to the server's limits, one schedule"},
     {"Server", "jobs", "the server's jobs: list, show, wait, output, cancel, retry, delete"},
     {"Server", "datasets", "datasets on the server: list, upload, delete"},
     {"Server", "models", "models on the server: list, rename, delete"},

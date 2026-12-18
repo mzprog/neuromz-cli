@@ -690,6 +690,38 @@ static int list_jobs(cli_state *st, const char *state, const char *batch, const 
     return 0;
 }
 
+/* a job's newest --sample text on one line (line ends shown as such), at most `max` characters of it */
+static void sample_line(const nmzp_val *j, const char *indent, size_t max) {
+    const nmzp_val *t = nmzp_get(nmzp_get(j, "sample"), "texts");
+    const nmzp_val *last = t && t->type == NMZP_ARRAY && t->n ? nmzp_at(t, t->n - 1) : NULL;
+    const char *p = last ? nmzp_get_str(last, "text") : NULL;
+    size_t k;
+    if (!p) return;
+    printf("%ssample after epoch %lld: %s", indent, int_or(last, "epoch", 0), str_or(nmzp_get(j, "sample"), "prime", ""));
+    for (k = 0; p[k] && k < max; k++) {
+        if (p[k] == '\n') printf("%s", cli_char_label('\n', (char[8]){0}, 8));
+        else if (p[k] == '\r' || p[k] == '\t') putchar(' ');
+        else putchar(p[k]);
+    }
+    printf("%s\n", p[k] ? " ..." : "");
+}
+
+/* how a job was resumed after a restart, and its place in a plan */
+static void plan_lines(const nmzp_val *j, const char *indent) {
+    const nmzp_val *rs = nmzp_get(j, "resumed"), *sg = nmzp_get(j, "stage");
+    if (nmzp_get(sg, "k"))
+        printf("%sstage %lld of %lld of its plan (batch %s)\n", indent, int_or(sg, "k", 0), int_or(sg, "n", 0),
+               str_or(j, "batch", "?"));
+    if (nmzp_get(rs, "epoch")) {
+        long long b = int_or(rs, "batch", 0), t = int_or(rs, "times", 1);
+        printf("%sresumed after a server restart from its checkpoint: epoch %lld", indent, int_or(rs, "epoch", 0));
+        if (b > 0) printf(" after batch %lld", b);
+        else printf(" from its start");
+        if (t > 1) printf(" (resumed %lld times)", t);
+        printf("\n");
+    }
+}
+
 static int job_op(cli_state *st, const char *op, const char *id, const char *verb) {
     req r;
     reply rp;
@@ -710,8 +742,12 @@ static int job_op(cli_state *st, const char *op, const char *id, const char *ver
         double loss = 0, su = 0;
         const char *type = str_or(rp.v, "type", "train");
         nmzp_get_num(res, "loss", &loss);
-        if (!strcmp(type, "train"))
-            printf("           result: %lld epoch%s, loss %g\n", int_or(res, "epochs", 0), CLI_S(int_or(res, "epochs", 0)), loss);
+        if (!strcmp(type, "train")) {
+            long long bs = int_or(res, "batch_size", 0), acc = int_or(res, "accumulate", 1);
+            printf("           result: %lld epoch%s, loss %g", int_or(res, "epochs", 0), CLI_S(int_or(res, "epochs", 0)), loss);
+            if (bs > 0 && acc > 1) printf(", batch %lld x %lld = %lld an update", bs, acc, bs * acc);
+            printf("\n");
+        }
         else if (!strcmp(type, "predict"))
             printf("           result: %lld row%s (`jobs output %s --out FILE` fetches %s)\n", int_or(res, "rows", 0),
                    CLI_S(int_or(res, "rows", 0)), id, int_or(res, "rows", 0) == 1 ? "it" : "them");
@@ -738,6 +774,14 @@ static int job_op(cli_state *st, const char *op, const char *id, const char *ver
     if (nmzp_get_str(nmzp_get(rp.v, "checkpoint"), "model")) /* the checkpoint's name and epoch */
         printf("           checkpoint: %s (epoch %lld)\n", nmzp_get_str(nmzp_get(rp.v, "checkpoint"), "model"),
                int_or(nmzp_get(rp.v, "checkpoint"), "epoch", 0));
+    plan_lines(rp.v, "           ");
+    {
+        const nmzp_val *t = nmzp_get(nmzp_get(rp.v, "sample"), "texts");
+        size_t k;
+        for (k = 0; t && t->type == NMZP_ARRAY && k < t->n; k++) /* every sample it kept, the newest last */
+            printf("           sample after epoch %lld: %s%s\n", int_or(nmzp_at(t, k), "epoch", 0),
+                   str_or(nmzp_get(rp.v, "sample"), "prime", ""), str_or(nmzp_at(t, k), "text", ""));
+    }
     printf("           attempt %lld, project %s, owner %s\n", int_or(rp.v, "attempt", 1), str_or(rp.v, "project", "?"),
            str_or(rp.v, "owner", "?"));
     reply_free(&rp);
@@ -1455,6 +1499,10 @@ static int c_status(cli_state *st, int argc, char **argv) {
         printf("  %-6s %-8s %-9s %-24.24s %-11s %s%s%s\n", num, str_or(j, "id", "?"), type, str_or(j, "dataset", "?"), state,
                prog, nmzp_get_str(j, "version_saved") ? ", saved as " : "",
                nmzp_get_str(j, "version_saved") ? nmzp_get_str(j, "version_saved") : ""); /* saved as MODEL@LABEL */
+        if (!cli_json_enabled()) {
+            plan_lines(j, "         ");
+            sample_line(j, "         ", 100);
+        }
         cli_json_begin_obj(NULL);
         if (nmzp_get_str(j, "version_saved")) cli_json_str("version_saved", nmzp_get_str(j, "version_saved"));
         cli_json_str("job", str_or(j, "id", "?"));

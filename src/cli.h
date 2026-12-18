@@ -366,10 +366,13 @@ typedef struct cli_train_end {
     int cancelled, converged, early, ce;
     long epochs, best;
     double loss, target, acc, vloss, vacc, secs;
+    int batch, accumulate; /* the mini-batch and the mini-batches an update (> 1: the line says the update's samples) */
     char val_what[410]; /* " (FILES)", " (last 10% of the data)": --verbose's validation line */
     char where[300];    /* --verbose: " (on server ...)" after a remote run, "" */
 } cli_train_end;
 void cli_print_train_summary(const cli_train_end *e);
+#define CLI_SAMPLE_LENGTH 200 /* train --sample: the characters of each sample, unless --sample-length says */
+#define CLI_SAMPLE_MAX 4000 /* (the messages say 4000) */
 /* "  AUC per output (validation): 1 0.93 2 0.71" when any is known; --json "output_auc" */
 void cli_warn_collapse(int bit, int a, int b, int layer, double v, int epoch); /* the collapse warnings */
 void cli_print_output_auc(const double *auc, int n);

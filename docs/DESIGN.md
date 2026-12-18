@@ -399,6 +399,11 @@ The first six rules are the same in every NeuroMZ repository.
   warnings print once in the same words (`cli_warn_collapse`), and `jobs show --json` has
   `warnings`.
 - `--checkpoint-every N` and `--as LABEL` are server options, refused locally with `save FILE`.
+- **Accumulation and samples** (here and on a server): `--accumulate N` makes an update the mean
+  gradient of N mini-batches (the result line: `batch B x N = M an update`); `--sample TEXT
+  [--sample-length N]` (text models, default 200 characters) prints the model's continuation of
+  TEXT after each epoch, with seed 1 so the texts differ only by what was learned. `test --batch N`
+  evaluates in passes of N rows (the same loss as one pass).
 
 ## Trace, step and the views
 
@@ -548,14 +553,19 @@ In local mode they say they need a server.
 - **Batches:** `batch create LABEL [--jobs N]|list|show|cancel|delete`; with `--jobs N` the server
   refuses a batch it cannot hold whole, saying how many fit, so a sweep is never half submitted.
   `show progress-status`: a line per batch and job (id, state, done/total).
-- **Plans:** `train A B C --stages` submits a job per file, each queued behind the previous on the
-  same model, so they run back to back (followed in turn without `--detach`; each a full job with
-  the command's options; `jobs cancel` cancels a waiting one). `status [MODEL]` lists the model's
+- **Plans:** with `train-plans` the server makes the plan in one request: `train A B C --stages` (a
+  stage per file, no count limit), or data larger than the server's `split_mb`/`split_rows`, which
+  the server cuts into parts (one file or a folder; `--no-split` and `--limit` send it whole). The
+  summary prints the stages, their versions (`stage61 ... stage64` after a plan that ended at 60)
+  and how each file was cut; the CLI then waits for the plan's jobs (`jobs wait`) unless
+  `--detach`. The stages share one schedule (one warmup, one decay). An older server gets the old
+  loop: a job per file, each queued behind the previous on the same model, followed in turn.
+  `jobs cancel` cancels a waiting stage. `status [MODEL]` lists the model's
   jobs oldest first (stage, job, type, dataset, state, "saved as MODEL@LABEL", the running one as
   `300/1000 mini-batches (30%), about 70 s left`, what others wait for) from `jobs.list` (newest
   1000).
 - **Versions** (`model-versions`): `train --as LABEL` also keeps read-only `MODEL@LABEL`; `--stages`
-  labels each stage (`stage1`, ... or `--as a,b,c`), and an older server gets no labels rather than
+  labels each stage (`stageN`, ... or `--label a,b,c`; one `--label` names the last), and an older server gets no labels rather than
   a refusal, so a plan still runs. `NAME@LABEL` serves test, predict, show, save, generate; train,
   step, set and reinit on it are refused with the command that changes the model.
 - **Models:** `models list` names each model's job. `models delete NAME` removes it and every

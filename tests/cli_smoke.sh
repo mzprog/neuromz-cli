@@ -541,6 +541,16 @@ check 0 " 5\. " "$B" -m "$T/n.nmz" generate --count 5 --data examples/names_en.t
 "$B" -m "$T/n.nmz" generate --seed 7 --count 3 >"$T/g2" 2>&1
 check 0 "" cmp "$T/g1" "$T/g2"                     # same seed, same names
 check 0 "Mar" "$B" -m "$T/n.nmz" generate Mar --count 2 --temperature 0.5 --top-k 3
+# 2.2: train --sample TEXT: the model's continuation after each epoch; test --batch N; --accumulate N
+check 0 "^  sample after epoch 2: Ma" "$B" -m "$T/n.nmz" train examples/names_en.txt --limit 300 --epochs 2 --sample Ma --sample-length 8
+check 1 "goes with --sample" "$B" -m "$T/n.nmz" train examples/names_en.txt --epochs 1 --sample-length 8
+check 1 "not a text model" "$B" -m "$T/xor.nmz" train examples/xor.csv --epochs 1 --sample x
+check 0 "^Tested on examples/names_en.txt" "$B" -m "$T/n.nmz" test examples/names_en.txt --batch 3
+"$B" -m "$T/n.nmz" test examples/names_en.txt >"$T/tb1" 2>&1
+"$B" -m "$T/n.nmz" test examples/names_en.txt --batch 3 >"$T/tb2" 2>&1
+check 0 "^same loss$" sh -c "[ \"\$(grep -o 'loss [0-9.e+-]*' \"$T/tb1\")\" = \"\$(grep -o 'loss [0-9.e+-]*' \"$T/tb2\")\" ] && echo same loss"
+check 1 "--batch needs 1 to" "$B" -m "$T/n.nmz" test examples/names_en.txt --batch 0
+check 0 ", batch 2 x 2 = 4 an update" "$B" -m "$T/xor.nmz" train examples/xor.csv --epochs 2 --batch 2 --accumulate 2
 check 0 "U+000A" "$B" -m "$T/n.nmz" show vocab
 check 0 "perplexity" "$B" -m "$T/n.nmz" test examples/names_en.txt --limit 50
 check 0 "UNROLLED" "$B" -m "$T/n.nmz" trace --text "Anna"
@@ -1010,7 +1020,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     printf 'admin admin %s\n' "$TOK" >"$S/tokens.conf"
     "$NMZ_SERVER" --port 0 --port-file "$S/port" --models-dir "$S/models" --datasets-dir "$S/datasets" \
         --tokens-file "$S/tokens.conf" --log-file "$S/server.log" --set "auth.accounts_file=$S/accounts.json" \
-        --set "jobs.dir=$S/jobs" --set "logging.audit_file=$S/audit.log" >"$S/out" 2>&1 &
+        --set "jobs.dir=$S/jobs" --set "logging.audit_file=$S/audit.log" --set "jobs.split_rows=200" >"$S/out" 2>&1 &
     SRV_PID=$!
     i=0
     while [ ! -s "$S/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
@@ -1126,7 +1136,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     # a training plan, one job per file in order; status per stage
     check 0 "^Job j[0-9]* (train of sm-xor on xor-csv[^)]*): [A-Z]" "$B" --profile srv -m sm-xor train examples/xor.csv "$T/m1.csv" --inputs 0-1 --targets 2 --epochs 2 --stages
     # 2.2: the plan summed up when queued; a --val-file is every stage's; save=client chains on a stored model
-    check 0 "^Plan: 2 stages on model sm-xor, 2 epochs each, each from the one before" "$B" --profile srvc -m sm-xor train examples/xor.csv "$T/m1.csv" --inputs 0-1 --targets 2 --epochs 2 --stages --val-file examples/xor.csv
+    # (a second plan on the model: its stages go on at 3)
+    check 0 "^Plan: 2 stages on model sm-xor (versions stage3 ... stage4), 2 epochs each, each from the one before; one learning-rate schedule" "$B" --profile srvc -m sm-xor train examples/xor.csv "$T/m1.csv" --inputs 0-1 --targets 2 --epochs 2 --stages --val-file examples/xor.csv
     cp "$T/out" "$T/plan.out"
     check 0 "^  validation: examples/xor.csv, the same for every stage" cat "$T/plan.out"
     check 0 '"validation": "xor-csv' "$B" --json --profile srv jobs show "$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')"
@@ -1145,7 +1156,22 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^  saved versions  .*sm-xor@best (v1)" "$B" --profile srv -m sm-xor show
     check 0 "^Model sm-xor@best (a saved version of sm-xor, read-only) on server " "$B" --profile srv -m sm-xor@best show
     check 1 "is a saved version" "$B" --profile srv -m sm-xor@best train examples/xor.csv --epochs 1
-    check 1 "names each stage's version" "$B" --profile srv -m sm-xor train examples/xor.csv "$T/m1.csv" --stages --label a
+    check 1 "\"labels\": 3 for a plan of 2 stages" "$B" --profile srv -m sm-xor train examples/xor.csv "$T/m1.csv" --stages --label a,b,c
+    check 1 "give --stages too" "$B" --profile srv -m sm-xor train examples/xor.csv --label a,b
+    # 2.2: data larger than the server's limits (split_rows 200 here) cut into parts and trained as a chain; a folder;
+    # --no-split; --sample, test --batch, --accumulate on a server
+    awk 'BEGIN { print "x1,x2,xor"; for (i = 0; i < 500; i++) print i % 2 "," int(i / 2) % 2 "," (i % 2 + int(i / 2) % 2) % 2 }' >"$T/x500.csv"
+    check 0 "^17 parameters" "$B" --profile srv new 2 4 1 --name sm-split
+    check 0 "^  split: x500-csv.* into 3 parts" "$B" --profile srv -m sm-split train "$T/x500.csv" --epochs 1
+    cp "$T/out" "$T/split.out"
+    check 0 "^Plan: 3 stages on model sm-split (versions stage1 ... stage3)" cat "$T/split.out"
+    check 0 "sm-split@stage3 .*made by j[0-9]" "$B" --profile srv models list
+    check 0 "^Trained" "$B" --profile srv -m sm-split train "$T/x500.csv" --epochs 1 --no-split
+    mkdir -p "$T/fold" && cp examples/xor.csv "$T/fold/a.csv" && cp examples/xor.csv "$T/fold/b.csv"
+    check 0 "^Plan: 2 stages on model sm-split (versions stage4 ... stage5)" "$B" --profile srv -m sm-split train "$T/fold" --epochs 1 --stages
+    check 0 "stage 2 of 2 of its plan" "$B" --profile srv jobs show "$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')"
+    check 0 ", batch 2 x 2 = 4 an update" "$B" --profile srv -m sm-split train examples/xor.csv --epochs 1 --batch 2 --accumulate 2
+    check 0 "^Tested on" "$B" --profile srv -m sm-split test examples/xor.csv --batch 2
     check 1 "a name of up to 24" "$B" --profile srv -m sm-xor train examples/xor.csv --label 'a b'
     # --as NAME: a copy trained, the model left as it was; NAME taken: conflict
     check 0 "^Model sm-xas: a copy of sm-xor, trained by job j[0-9]" "$B" --profile srvc -m sm-xor train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --as sm-xas
@@ -1164,8 +1190,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "Deleted model sm-gone" "$B" --profile srv models delete sm-gone
     check 0 "Deleted model sm-xor@best" "$B" --profile srv models delete sm-xor@best
     # --latest goes back to the newest version (which stays); NAME deletes the model with its versions (below)
-    check 0 "Model sm-xor now continues from sm-xor@stage2" "$B" --profile srv models delete --latest sm-xor
-    check 0 '"restored": \[{"model": "sm-xor", "from": "sm-xor@stage2"' "$B" --json --profile srv models delete --latest sm-xor
+    check 0 "Model sm-xor now continues from sm-xor@stage4" "$B" --profile srv models delete --latest sm-xor
+    check 0 '"restored": \[{"model": "sm-xor", "from": "sm-xor@stage4"' "$B" --json --profile srv models delete --latest sm-xor
     check 0 "sm-xor@stage2" "$B" --profile srv models list
     check 1 "not a saved version" "$B" --profile srv models delete --latest sm-xor@stage1
     # names: new --name makes a server model whatever the profile's save; models rename takes the versions along
@@ -1187,7 +1213,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "Deleted model sm-renamed3" "$B" --profile srv models delete sm-renamed3 sm-named
     # the queue: a long job, one behind it on the same model; pause, move, resume, cancel
     awk 'BEGIN { for (i = 0; i < 16000; i++) printf "%d,%d,%d\n", int(i / 2) % 2, i % 2, (int(i / 2) + i) % 2 }' > "$T/qbig.csv"
-    "$B" --profile srv -m sm-xor train "$T/qbig.csv" --inputs 0-1 --targets 2 --epochs 10000 --target-loss 0 --detach >/dev/null 2>&1
+    "$B" --profile srv -m sm-xor train "$T/qbig.csv" --inputs 0-1 --targets 2 --epochs 10000 --target-loss 0 --no-split --detach >/dev/null 2>&1
     "$B" --profile srv -m sm-xor train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --detach >/dev/null 2>&1
     QB=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
     QA=$("$B" --profile srv jobs list --limit 2 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {n++; if (n == 2) {print $1; exit}}')
@@ -1302,10 +1328,10 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     for k in 1 2 3 4; do
         "$B" --profile srv new 2 6 1 --seed $k --name "sm-h$k" --overwrite >/dev/null 2>&1
         [ $k -lt 4 ] && "$B" --profile srv -m "sm-h$k" train "$T/hold.csv" --epochs 10000 --batch 1 --target-loss 0 \
-            --detach --queue-batch "$BH" >/dev/null 2>&1
+            --no-split --detach --queue-batch "$BH" >/dev/null 2>&1
     done
     check 0 "is held on .*, in batch $BH (for room in the queue" "$B" --profile srv -m sm-h4 train "$T/hold.csv" \
-        --epochs 10000 --batch 1 --target-loss 0 --detach --queue-batch "$BH"
+        --epochs 10000 --batch 1 --target-loss 0 --no-split --detach --queue-batch "$BH"
     JH=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
     check 0 "waiting for room in the queue" "$B" --profile srv jobs show "$JH"
     check 0 " held " "$B" --profile srv jobs list --state held
@@ -1428,6 +1454,9 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 1 "show attention needs a Transformer text model" "$B" --profile srv -m sm-xor show attention --text "ab"
     check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" --profile srv new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --seed 42 --name sm-names
     check 0 "epochs*" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1
+    check 0 "^  sample after epoch 1: Ma" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1 --sample Ma --sample-length 6
+    check 0 "^           sample after epoch 1: Ma" "$B" --profile srv jobs show "$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')"
+    check 0 "^         sample after epoch 1: Ma" "$B" --profile srv status sm-names
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4
     # a Transformer's schedule on a server: the job follows the run's rate, as locally
     check 0 "^text 16 -> embed 16 -> block 16 -> out 53 " "$B" --profile srv new text 16 16:embed 16 53:out --vocab examples/names_en.txt --items --seed 3 --name sm-tf

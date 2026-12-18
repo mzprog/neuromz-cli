@@ -31,6 +31,8 @@ typedef struct follow {
     nmzp_buf result; /* the end's "result", encoded (predict and importance jobs) */
     double auc[64];  /* the last epoch's val_auc */
     int n_auc;
+    long long batch, accumulate; /* the result's mini-batch and mini-batches an update */
+    const char *sample;          /* train --sample: its prime (its texts come as "sample" events) */
 } follow;
 
 /* functions of remote.c shared between its files */

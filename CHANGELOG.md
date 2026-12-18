@@ -9,12 +9,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `--label` with `--stages`: one label names the plan's last stage; several
+  (commas) one each.
 - Training a server's model always updates it; `train --as NAME` now trains
   a copy, the new model NAME; the read-only version label is `--label`.
 - With validation the best epoch's weights are kept; the summary says which.
 
 ### Added
 
+- `train` on a server cuts data larger than the server's limits into parts
+  and trains them as a plan of stages (`--no-split`: one job as before);
+  `train FOLDER` trains its files; `--stages` has no 64-file limit; the plan
+  summary says how the data was cut. The stages share one learning-rate
+  schedule, and their versions go on from the model's last `@stageN`
+  (`help plans`).
+- `--accumulate N`: an update from N batches; the result line shows the
+  effective batch.
+- `train --sample TEXT [--sample-length N]`: a continuation after each
+  epoch, here and on a server; `jobs show` and `status` show it.
+- `test --batch N`: evaluation in passes of N rows, here and on a server.
+- `jobs show` and `status` say when a job resumed after a server restart,
+  and a job's stage in its plan.
 - `--stages` prints the plan when it is queued, and a `--val-file` is every
   stage's.
 - The progress line shows the phase: training, then validating, then saving.
