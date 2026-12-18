@@ -501,19 +501,21 @@ static int on_event(void *user, const char *event, long long seq, const nmzp_val
         info.clipped_batches = nmzp_get_int(j, "clipped_batches", &v) ? (int)v : 0;
         if (nmzp_get_bool(j, "improved", &b)) info.improved = b;
         s->has_val = s->line.has_val = !isnan(info.val_loss);
-        { /* each output's AUC on the validation split */
-            const nmzp_val *au = nmzp_get(j, "val_auc");
+        { /* each output's AUC and accuracy on the validation split */
+            const nmzp_val *au = nmzp_get(j, "val_auc"), *ac = nmzp_get(j, "val_output_accuracy");
             size_t q;
             if (au && au->n) {
-                s->n_auc = au->n < 64 ? (int)au->n : 64;
-                for (q = 0; q < (size_t)s->n_auc; q++) {
-                    double av = NAN;
-                    s->auc[q] = nmzp_num(au->items[q], &av) ? av : NAN;
+                info.n_val_auc = au->n < 64 ? (int)au->n : 64;
+                for (q = 0; q < (size_t)info.n_val_auc; q++) {
+                    double av = NAN, cv = NAN;
+                    s->ev_auc[q] = nmzp_num(au->items[q], &av) ? av : NAN;
+                    s->ev_acc[q] = ac && q < ac->n && nmzp_num(ac->items[q], &cv) ? cv : NAN;
                 }
-                info.val_auc = s->auc;
-                info.n_val_auc = s->n_auc;
+                info.val_auc = s->ev_auc;
+                info.val_output_accuracy = ac ? s->ev_acc : NULL;
             }
         }
+        cli_keep_output_metrics(&info, s->auc, s->out_acc, &s->n_auc);
         cli_json_epoch(&info);
         cli_prog_epoch(&s->line, &info);
     }
@@ -581,7 +583,8 @@ static const char *const k_known_caps[] = {
     "upload-resume",  "importance-outputs", "data-windows-2", "train-curriculum", "model-queue",   "build-id",
     "gpu-driver",     "nmzd-f64",       "upload-zstd",    "generate-2",      "generate-stream",   "model-cache",
     "train-updates",  "job-phases",     "checkpoint-minutes", "train-plans", "train-accumulate", "train-resume",
-    "train-sample",   "test-batch",       "model-copy",
+    "train-sample",   "test-batch",       "model-copy",     "jobs-prune",      "importance-groups", "output-accuracy",
+    "class-match",
     NULL};
 
 int cli_server_lacks(cli_state *st, char *out, size_t n) {
@@ -930,7 +933,7 @@ static int follow_job(cli_state *st, const char *jid, follow *s) {
     }
     if (!s->ended) return cli_fail("the server ended the progress before the job finished%s", NULL);
     if (!strcmp(s->state, "cancelled") && !strcmp(s->type, "importance") && s->result.len) {
-        fprintf(stderr, "note: job %s was cancelled on %s; it keeps the repeats it finished\n", jid, cli_remote_where(st));
+        fprintf(stderr, "note: job %s was cancelled on %s; it keeps the groups it finished\n", jid, cli_remote_where(st));
         return 0; /* its partial ranking is printed as a result */
     }
     if (strcmp(s->state, "succeeded")) {
@@ -1466,7 +1469,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
         te.accumulate = (int)s.accumulate;
         snprintf(te.where, sizeof te.where, "%s", cli_remote_on(st, NULL));
         cli_print_train_summary(&te);
-        cli_print_output_auc(s.auc, s.n_auc);
+        cli_print_output_metrics(s.auc, s.out_acc, s.n_auc);
     }
     if (s.peak > 0 && cli_verbose()) printf("  GPU memory: %.*f MiB at most for this job's tensors (on the server)\n", s.peak < 10 ? 1 : 0, s.peak);
     st->remote.fetched = 0;
@@ -2486,7 +2489,7 @@ static int importance_decode(const nmzp_val *res, nmz_importance *imp) {
     imp->repeats = nmzp_get_int(res, "repeats", &v) ? (int)v : 0;
     {
         int b = 0;
-        imp->stopped = nmzp_get_bool(res, "stopped", &b) && b; /* a cancel's finished repeats */
+        imp->stopped = nmzp_get_bool(res, "stopped", &b) && b; /* a cancel's finished groups (an older server: repeats) */
     }
     imp->base_loss = num_or_nan(res, "base_loss");
     imp->scale_ratio = num_or_nan(res, "scale_ratio");
@@ -2876,7 +2879,7 @@ int remote_jobs_wait(cli_state *st, int n, char **ids) {
             nmz_importance imp;
             int cut = !strcmp(s.state, "cancelled");
             printf("Job %s (%s of %s on %s) %s%s:\n  ", ids[k], s.type, s.model, s.dataset,
-                   cut ? "cancelled, with the repeats it finished" : "succeeded", cli_remote_on(st, NULL));
+                   cut ? "cancelled, with the groups it finished" : "succeeded", cli_remote_on(st, NULL));
             if (!importance_decode(res, &imp)) {
                 cli_print_importance(&imp, s.dataset);
                 ok += !cut;
@@ -2898,11 +2901,49 @@ int remote_jobs_wait(cli_state *st, int n, char **ids) {
 }
 
 /* jobs output ID [--out FILE]: a predict job's rows */
+/* an importance job's ranking: its result (a cancel's: the groups it finished), or while it runs the groups
+ * finished so far; 1: not an importance job (rows to fetch) */
+static int importance_output(cli_state *st, const char *id, const char *path, int *rc) {
+    reply rp;
+    const nmzp_val *res, *part;
+    const char *state, *type, *data;
+    nmz_importance imp;
+    long long total = 0;
+    if (job_status(st, id, &rp)) return 1; /* the rows' request says what is wrong */
+    type = nmzp_get_str(rp.v, "type");
+    if (!type || strcmp(type, "importance")) {
+        reply_free(&rp);
+        return 1;
+    }
+    res = nmzp_get(rp.v, "result");
+    part = nmzp_get(rp.v, "partial");
+    state = nmzp_get_str(rp.v, "state") ? nmzp_get_str(rp.v, "state") : "?";
+    data = nmzp_get_str(rp.v, "dataset") ? nmzp_get_str(rp.v, "dataset") : "?";
+    if (res && nmzp_is_nil(res)) res = NULL;
+    if (path && strcmp(path, "-")) {
+        *rc = cli_fail("an importance job's output is its ranking, printed (--json for its numbers), not a file: drop "
+                       "--out%s", "");
+    } else if (!res && !part) {
+        fprintf(stderr, "error: job %s (importance, %s) has no group finished yet\n", id, state);
+        *rc = 1;
+    } else if (!(*rc = importance_decode(res ? res : part, &imp))) {
+        nmzp_get_int(res ? res : part, "groups_total", &total);
+        if (total > imp.n_groups)
+            printf("Job %s (%s): the %d group%s finished of %lld\n", id, state, imp.n_groups, CLI_S(imp.n_groups), total);
+        cli_print_importance(&imp, data);
+        importance_clear(&imp);
+    }
+    reply_free(&rp);
+    return 0;
+}
+
 int remote_jobs_output(cli_state *st, const char *id, const char *path) {
     req r;
     reply rp;
     nmzp_buf data;
     FILE *f;
+    int done = 0;
+    if (!importance_output(st, id, path, &done)) return done;
     nmzp_buf_init(&data);
     begin(&r, "jobs.output");
     nmzp_mw_kstr(&r.w, "id", id);

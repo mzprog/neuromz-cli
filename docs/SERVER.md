@@ -288,7 +288,7 @@ The keys you are most likely to change (defaults from `--print-config`):
 | `[storage] default_save`, `allowed_save` | `server`, `server,client` | where a trained model goes when the request does not say; what clients may choose |
 | `[storage] quota_per_user_mb` | 0 | storage per user (and, as `quota_mb`, per project): the only limit on what is stored, everything counted (models with every version, datasets, jobs, unfinished uploads, files kept for an import); 0 = the disk is the limit |
 | `[jobs] max_concurrent`, `queue_size`, `max_held`, `max_held_per_user` | 2, 16, 1000, 100 | jobs at once; jobs waiting; batch jobs held past the queue's limits, server-wide and per user |
-| `[jobs] keep_finished_hours`, `dir` | 0, state path | how long finished jobs stay listed (0: until `jobs delete`); the queue on disk |
+| `[jobs] keep_finished_hours`, `dir` | 0, state path | how long finished jobs stay listed (0: until `jobs delete` or `jobs prune`); the queue on disk |
 | `[limits] max_epochs` | 10000 | the epochs of one job |
 | `[limits] max_frame_mb`, `max_message_mb` | 4, 256 | the largest frame a client sends; the largest request or answer that goes as a stream when it does not fit a frame (a long text, a large sample or answer; 0 = none) |
 | `[logging] level`, `file`, `audit_file` | `info`, stderr, state path | the log; logins and admin actions |
@@ -665,8 +665,10 @@ p_setosa,p_versicolor,p_virginica
 ```
 
 (This small job had finished before the command printed its state.)
-Finished jobs stay listed until `jobs delete ID…` or `batch delete B`
-forgets them, or for `keep_finished_hours` when that is set above 0.
+Finished jobs stay listed until `jobs delete ID…`, `batch delete B` or
+`jobs prune` (every finished job at once, or those `--older-than AGE`,
+`--model M`, `--tag T`, `--state S` choose) forgets them, or for
+`keep_finished_hours` when that is set above 0.
 
 ### Cancelling, and later jobs on the same model
 

@@ -470,6 +470,11 @@ void cli_json_epoch(const nmz_epoch_info *e) {
         cli_json_begin_arr("val_auc");
         for (k = 0; k < e->n_val_auc; k++) cli_json_num(NULL, e->val_auc[k]);
         cli_json_end_arr();
+        if (e->val_output_accuracy) {
+            cli_json_begin_arr("val_output_accuracy");
+            for (k = 0; k < e->n_val_auc; k++) cli_json_num(NULL, e->val_output_accuracy[k]);
+            cli_json_end_arr();
+        }
     }
     cli_json_end_obj();
 }

@@ -11,6 +11,7 @@
  */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "duration.h"
 
@@ -27,4 +28,21 @@ const char *cli_fmt_duration(double s, char *buf, size_t len) {
     else if (t < 50 * 3600) snprintf(buf, len, "%lldh %lldm %llds", t / 3600, t / 60 % 60, t % 60);
     else snprintf(buf, len, "%lldd %lldh %lldm %llds", t / 86400, t / 3600 % 24, t / 60 % 60, t % 60);
     return buf;
+}
+
+long long cli_parse_duration(const char *s) {
+    char *end;
+    long long n;
+    if (!s || *s < '0' || *s > '9') return -1;
+    n = strtoll(s, &end, 10);
+    if (n < 0 || n > 100000000LL) return -1;
+    if (!*end) return n == 0 ? 0 : -1; /* a number needs its unit, but for 0 */
+    if (end[1]) return -1;
+    switch (*end) {
+    case 's': return n;
+    case 'm': return n * 60;
+    case 'h': return n * 3600;
+    case 'd': return n * 86400;
+    default: return -1;
+    }
 }

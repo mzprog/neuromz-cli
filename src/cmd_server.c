@@ -15,6 +15,7 @@
  * password is never sent: `user create` and `user passwd` compute the
  * verifier (salt, PBKDF2, StoredKey, ServerKey) here, and `token create`
  * draws the token here and sends its SHA-256 (PROTOCOL §6.2, §12.7). */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -761,16 +762,37 @@ static int job_op(cli_state *st, const char *op, const char *id, const char *ver
         else if (!strcmp(type, "predict"))
             printf("           result: %lld row%s (`jobs output %s --out FILE` fetches %s)\n", int_or(res, "rows", 0),
                    CLI_S(int_or(res, "rows", 0)), id, int_or(res, "rows", 0) == 1 ? "it" : "them");
-        else
-            printf("           result: %lld group%s (`jobs wait %s` prints the ranking)\n",
-                   (long long)(nmzp_get(res, "groups") ? nmzp_get(res, "groups")->n : 0),
-                   CLI_S(nmzp_get(res, "groups") ? nmzp_get(res, "groups")->n : 0), id);
+        else { /* a cancel's: the groups it finished, of groups_total */
+            long long ng = nmzp_get(res, "groups") ? (long long)nmzp_get(res, "groups")->n : 0;
+            long long total = int_or(res, "groups_total", ng);
+            printf("           result: %lld group%s", ng, CLI_S(ng));
+            if (total > ng) printf(" of %lld", total);
+            printf(" (`jobs output %s` ranks them)\n", id);
+        }
         if (nmzp_get_num(rp.v, "setup_s", &su)) printf("           setup (model and data): %s\n", CLI_DUR(su));
     } else if (!strcmp(op, "jobs.status")) {
         double su = 0;
         if (nmzp_get_num(rp.v, "setup_s", &su))
             printf("           setup (model and data): %s%s\n", CLI_DUR(su),
                    !strcmp(str_or(rp.v, "state", ""), "preparing") ? " so far" : "");
+    }
+    { /* a running importance job: the groups finished so far, each final (all its repeats) */
+        const nmzp_val *pv = nmzp_get(rp.v, "partial"), *gv = nmzp_get(pv, "groups");
+        size_t g;
+        if (gv && gv->type == NMZP_ARRAY) {
+            printf("           groups finished: %lu of %lld, loss increase [95%% interval] over %lld repeat%s "
+                   "(`jobs output %s` ranks them):\n",
+                   (unsigned long)gv->n, int_or(pv, "groups_total", 0), int_or(pv, "repeats", 0),
+                   CLI_S(int_or(pv, "repeats", 0)), id);
+            for (g = 0; g < gv->n && g < 40; g++) {
+                double d = NAN, c = NAN;
+                nmzp_get_num(gv->items[g], "delta", &d);
+                nmzp_get_num(gv->items[g], "ci95", &c);
+                if (isnan(c)) printf("             %-24.24s %.4g\n", str_or(gv->items[g], "name", "?"), d);
+                else printf("             %-24.24s %.4g [%.4g, %.4g]\n", str_or(gv->items[g], "name", "?"), d, d - c, d + c);
+            }
+            if (gv->n > 40) printf("             ... (%lu more; --json has them all)\n", (unsigned long)gv->n - 40);
+        }
     }
     if (nmzp_get_str(rp.v, "output_model")) printf("           trained model: %s\n", nmzp_get_str(rp.v, "output_model"));
     if (nmzp_get_str(rp.v, "from_model")) /* train --as NAME: a copy of this one */
@@ -800,7 +822,8 @@ static int job_op(cli_state *st, const char *op, const char *id, const char *ver
 
 #define JOBS_USAGE                                                                                                     \
     "usage: jobs list [--state S] [--queue-batch B] [--tag T] [--all-projects] [--limit N] | jobs show ID [--follow] | "  \
-    "jobs wait ID|MODEL... | jobs cancel|retry|delete ID... | jobs output ID [--out FILE] | jobs queue | jobs pause|resume ID | "    \
+    "jobs wait ID|MODEL... | jobs cancel|retry|delete ID... | jobs prune [--older-than AGE] [--model M] [--tag T] [--state S] "  \
+    "[--dry-run] | jobs output ID [--out FILE] | jobs queue | jobs pause|resume ID | "                                   \
     "jobs move ID --first|--before ID2"
 
 /* the server can do it, or a clear error (an older server) */
@@ -837,6 +860,42 @@ static int delete_jobs(cli_state *st, int n, char **ids, int batches) {
         reply_free(&rp);
     }
     return rc;
+}
+
+/* jobs prune: the finished jobs (succeeded, failed, cancelled) now, those the filters let through, and the
+ * batches they leave empty; --dry-run lists them only */
+static int prune_jobs(cli_state *st, const char *older, const char *model, const char *tag, const char *state, int all,
+                      int dry) {
+    req r;
+    reply rp;
+    const nmzp_val *d, *b;
+    long long age = older ? cli_parse_duration(older) : 0, followed = 0;
+    size_t k;
+    if (age < 0) return cli_fail("--older-than takes an age: 90m, 72h, 3d (got '%s')", older);
+    if (!has_cap(st, "jobs-prune", "jobs prune")) return 1;
+    begin(&r, "jobs.prune");
+    if (age > 0) nmzp_mw_kint(&r.w, "older_than", age);
+    if (model) nmzp_mw_kstr(&r.w, "model", model);
+    if (tag) nmzp_mw_kstr(&r.w, "tag", tag);
+    if (state) nmzp_mw_kstr(&r.w, "state", state);
+    if (all) nmzp_mw_kbool(&r.w, "all_projects", 1);
+    if (dry) nmzp_mw_kbool(&r.w, "dry_run", 1);
+    if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+    d = nmzp_get(rp.v, "deleted");
+    b = nmzp_get(rp.v, "batches");
+    nmzp_get_int(rp.v, "followed", &followed);
+    printf("%s %lu finished job%s", dry ? "Would delete" : "Deleted", (unsigned long)(d ? d->n : 0),
+           CLI_S(d ? d->n : 0));
+    if (b && b->n) printf(" and %lu empty batch%s", (unsigned long)b->n, b->n == 1 ? "" : "es");
+    printf(" on %s%s\n", cli_remote_where(st), d && d->n ? ":" : ".");
+    for (k = 0; d && k < d->n; k++) printf("%s%s", k % 12 ? " " : "  ", nmzp_str(d->items[k]) ? nmzp_str(d->items[k]) : "?");
+    if (d && d->n) printf("\n");
+    for (k = 0; b && k < b->n; k++) printf("%s%s", k ? " " : "  batches: ", nmzp_str(b->items[k]) ? nmzp_str(b->items[k]) : "?");
+    if (b && b->n) printf("\n");
+    if (followed > 0) printf("  kept %lld being followed right now\n", followed);
+    remote_json_val("pruned", rp.v);
+    reply_free(&rp);
+    return 0;
 }
 
 /* the waiting jobs in the order they start (jobs.list queued + held, by "order") */
@@ -932,13 +991,18 @@ static int c_jobs(cli_state *st, int argc, char **argv) {
     const char *lim = take(&argc, argv, "--limit", 1), *out = take(&argc, argv, "--out", 1), *tag = take(&argc, argv, "--tag", 1);
     int all = take(&argc, argv, "--all-projects", 0) != NULL, follow = take(&argc, argv, "--follow", 0) != NULL;
     const char *before = take(&argc, argv, "--before", 1);
-    int first = take(&argc, argv, "--first", 0) != NULL;
+    int first = take(&argc, argv, "--first", 0) != NULL, dry = take(&argc, argv, "--dry-run", 0) != NULL;
+    const char *older = take(&argc, argv, "--older-than", 1), *model = take(&argc, argv, "--model", 1);
     const char *sub = argc > 1 ? argv[1] : "list";
     long limit = lim ? atol(lim) : 50;
     if (!batch) batch = take(&argc, argv, "--batch", 1); /* the older spelling: a queue's batch here, never a mini-batch */
     if (limit < 1) limit = 1;
     if (!strcmp(sub, "list")) return list_jobs(st, state, batch, tag, all, limit, "Jobs");
     if (!strcmp(sub, "queue")) return jobs_queue(st, tag, all);
+    if (!strcmp(sub, "prune")) {
+        if (argc > 2) return cli_fail("jobs prune takes options only, got '%s'", argv[2]);
+        return prune_jobs(st, older, model, tag, state, all, dry);
+    }
     if (argc < 3) return cli_fail(JOBS_USAGE "%s", "");
     if (!strcmp(sub, "show") && follow) return remote_jobs_follow(st, argv[2]); /* the progress, live, to the end */
     if (!strcmp(sub, "show")) return job_op(st, "jobs.status", argv[2], "Job");

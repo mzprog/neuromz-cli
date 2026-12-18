@@ -389,10 +389,16 @@ The first six rules are the same in every NeuroMZ repository.
 - **The verbose header** shows only the active optimizer's settings and notes that epoch lines
   re-evaluate the whole set after the epoch's updates while the live bar shows the last batch's
   loss; each epoch line labels its accuracy `train` or `val`, so the two are not confused.
-- **bce:** accuracy is right decisions over every output, in history and summary, then per output
-  (`accuracy per output (p >= 0.5): 1 76.0% 2 82.2% 3 81.2%`, JSON `output_accuracy`) and the last
-  epoch's validation AUC (`AUC per output (validation): 1 0.93 2 0.71`, JSON `output_auc`, `val_auc`
-  per history entry), locally and from job events.
+- **bce:** accuracy is right decisions over every output (the mean of the outputs' accuracies), in
+  history and summary, then per output on the training set (`accuracy per output (p >= 0.5, training
+  set): 1 76.0% 2 82.2%`, JSON `output_accuracy`) and the kept epoch's on the validation set
+  (`val_output_accuracy`, also per history entry) and AUC (`AUC per output (validation): 1 0.93 2 0.71`,
+  JSON `output_auc`, `val_auc` per history entry), locally and from job events; `test` prints each
+  output's accuracy too (a server's `models.test` `output_accuracy`), and no confusion matrix.
+- **Class labels by name:** a CSV numbers its labels as they first appear in it; every file is matched
+  to the model's classes by name (`nmz_dataset_match_classes`, in the loaders here and in the server's
+  `work_data_ex`). The training files give a new model its classes (a model with fewer names than
+  outputs takes the next label as its next class); anywhere else an unknown label is an error naming it.
 - **Collapse warnings:** `train` checks after epoch 1 and every tenth of the run on one batch of the
   first rows: dead relu units (at least 2, and half), the same output for every sample (from epoch
   2), a pre-activation above 1000. Each is one stderr line per run with the remedy; a server job's

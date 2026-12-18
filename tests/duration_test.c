@@ -19,6 +19,19 @@ int main(void) {
             printf("FAIL %g s: %s, want %s\n", k[i].s, b, k[i].want);
             bad++;
         }
+    {
+        static const struct {
+            const char *s;
+            long long want;
+        } p[] = {{"0", 0}, {"45s", 45}, {"90m", 5400}, {"72h", 259200}, {"3d", 259200}, {"5", -1}, {"h", -1},
+                 {"2w", -1}, {"-1h", -1}, {"1hh", -1}, {"", -1}};
+        int q;
+        for (q = 0; q < (int)(sizeof p / sizeof p[0]); q++)
+            if (cli_parse_duration(p[q].s) != p[q].want) {
+                printf("FAIL '%s': %lld, want %lld\n", p[q].s, cli_parse_duration(p[q].s), p[q].want);
+                bad++;
+            }
+    }
     printf("%d durations, %d wrong\n", i, bad);
     return bad != 0;
 }

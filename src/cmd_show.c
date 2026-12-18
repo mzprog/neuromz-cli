@@ -78,23 +78,81 @@ static void show_filters(cli_state *st) {
     if (!found) printf("This network has no conv2d layers (`show weights` prints dense weights).\n");
 }
 
-static int show_sample(cli_state *st, long idx, const char *spec, int header) {
-    nmz_dataset *ds = NULL;
+/* the model's input normalization applied to a sample's values (0: none fitted, out untouched) */
+static int normalized(const nmz_net *net, const float *x, int n, float *out) {
+    int fitted = 0, groups = 0, i;
+    const float *off = NULL, *sc = NULL;
+    if (!net || nmz_net_normalization(net, &fitted, &groups, &off, &sc) == NMZ_NORM_NONE || !fitted || groups < 1 || !off ||
+        !sc)
+        return 0;
+    for (i = 0; i < n; i++) { /* a group per feature (the last dimension) or per input value */
+        int g = groups == n ? i : i % groups;
+        out[i] = (x[i] - off[g]) * sc[g];
+    }
+    return 1;
+}
+
+/* a window's values, a row a time step, a column a feature */
+static void print_window(const char *title, const char *key, const float *x, int T, int F, const nmz_dataset *ds) {
+    int t, f, nf = F < 12 ? F : 12;
+    printf("  %s:\n  %5s", title, "row");
+    for (f = 0; f < nf; f++)
+        printf(" %12.12s", ds->input_names && f < ds->n_input_names && ds->input_names[f] ? ds->input_names[f] : "");
+    printf(F > nf ? " ...\n" : "\n");
+    for (t = 0; t < T; t++) {
+        if (t == 20 && T > 40) { /* the first and the last rows */
+            printf("  %5s (%d more rows; --json has them all)\n", "...", T - 40);
+            t = T - 20;
+        }
+        printf("  %5d", t + 1);
+        for (f = 0; f < nf; f++) printf(" %12.6g", (double)x[(size_t)t * F + f]);
+        printf(F > nf ? " ...\n" : "\n");
+    }
+    cli_json_floats(key, x, T * F);
+}
+
+/* show sample N --data FILE [data options]: the sample as the net sees it; with window options the window raw
+ * (the file's rows), scaled (the window's scaling) and normalized (the model's input normalization) */
+static int show_sample(cli_state *st, long idx, const char *spec, const cli_data_opts *dop) {
+    nmz_dataset *ds = NULL, *raw_ds = NULL;
     const float *x;
-    float *xrow = NULL;
-    int i, rc = 0;
-    if (cli_load_data(st, spec, 1, (int)idx, header, 0, &ds)) return 1;
+    float *xrow = NULL, *raw = NULL, *nx = NULL;
+    int i, rc = 0, has_norm = 0;
+    cli_data_opts d = *dop;
+    d.inputs_only = cli_data_used(&d); /* the sample's inputs: the target columns may be missing */
+    d.want_names = cli_data_used(&d);
+    if (cli_data_used(&d) ? cli_load_data_ex(st, spec, 1, &d, &ds) : cli_load_data(st, spec, 1, (int)idx, d.header, 0, &ds))
+        return 1;
     if (idx < 1 || idx > ds->n_samples) {
         fprintf(stderr, "error: sample %ld is out of range (1..%d)\n", idx, ds->n_samples);
         nmz_dataset_free(ds);
         return 1;
     }
-    if (!(xrow = malloc((size_t)ds->n_inputs * sizeof *xrow + 1)) || nmz_dataset_inputs(ds, NULL, (int)(idx - 1), 1, xrow) != NMZ_OK) {
+    if (d.windowed && (d.win.scale != NMZ_WSCALE_NONE || d.win.scale_only)) { /* the same window, not scaled */
+        cli_data_opts r = d;
+        r.win.scale = NMZ_WSCALE_NONE;
+        r.win.scale_only = r.win.scale_columns = r.win.scale_ref = r.win.target_modes = NULL;
+        r.win.has_range = r.win.scale_targets = 0;
+        if (cli_load_data_ex(st, spec, 1, &r, &raw_ds)) {
+            nmz_dataset_free(ds);
+            return 1;
+        }
+    }
+    xrow = malloc((size_t)ds->n_inputs * sizeof *xrow + 1);
+    nx = malloc((size_t)ds->n_inputs * sizeof *nx + 1);
+    raw = raw_ds ? malloc((size_t)ds->n_inputs * sizeof *raw + 1) : NULL;
+    if (!xrow || !nx || (raw_ds && !raw) || nmz_dataset_inputs(ds, NULL, (int)(idx - 1), 1, xrow) != NMZ_OK ||
+        (raw && nmz_dataset_inputs(raw_ds, NULL, (int)(idx - 1), 1, raw) != NMZ_OK)) {
         free(xrow);
+        free(nx);
+        free(raw);
         nmz_dataset_free(ds);
+        nmz_dataset_free(raw_ds);
         return fail("out of memory%s", NULL);
     }
+    nmz_dataset_free(raw_ds);
     x = xrow; /* (cut now from lazy windows) */
+    has_norm = ds->sample_rank != 3 && normalized(st->net, x, ds->n_inputs, nx);
     printf("Sample %ld of %s", idx, spec);
     if (ds->n_classes)
         printf(", label %s\n", ds->class_names[argmax(ds->y + (size_t)(idx - 1) * ds->n_outputs, ds->n_outputs)]);
@@ -120,10 +178,27 @@ static int show_sample(cli_state *st, long idx, const char *spec, int header) {
         printf("  +");
         for (i = 0; i < ds->sample_shape[2] * 2; i++) putchar('-');
         printf("+\n");
+    } else if (ds->sample_rank == 2) { /* a window: [T, F] */
+        int T = ds->sample_shape[0], F = ds->sample_shape[1];
+        if (raw) print_window("raw (the file's rows)", "raw", raw, T, F, ds);
+        print_window(raw ? "scaled (the window's scaling)" : "inputs", "scaled", x, T, F, ds);
+        if (has_norm) print_window("normalized (the model's input normalization: what the first layer reads)",
+                                   "normalized", nx, T, F, ds);
     } else {
         printf("  inputs:");
         for (i = 0; i < ds->n_inputs && i < 32; i++) printf(" %g", (double)x[i]);
         printf(ds->n_inputs > 32 ? " ...\n" : "\n");
+        if (has_norm) {
+            printf("  normalized:");
+            for (i = 0; i < ds->n_inputs && i < 32; i++) printf(" %g", (double)nx[i]);
+            printf(ds->n_inputs > 32 ? " ...\n" : "\n");
+            cli_json_floats("normalized", nx, ds->n_inputs);
+        }
+    }
+    if (st->net && !has_norm && ds->sample_rank != 3) {
+        int fitted = 0;
+        if (nmz_net_normalization(st->net, &fitted, NULL, NULL, NULL) == NMZ_NORM_NONE)
+            printf("  (the model normalizes nothing: its first layer reads these values)\n");
     }
     if (st->net) {
         int n = nmz_net_output_size(st->net), k, best, ncls = nmz_net_class_count(st->net);
@@ -169,6 +244,8 @@ static int show_sample(cli_state *st, long idx, const char *spec, int header) {
         free(y);
     }
     free(xrow);
+    free(nx);
+    free(raw);
     nmz_dataset_free(ds);
     return rc;
 }
@@ -362,7 +439,7 @@ static int imp_pass(int done, int total, void *user) {
         w->said = 1;
         if (all >= 2.0)
             fprintf(stderr, "importance: about %s (%d passes over %d samples: %d group(s) x %d repeat(s) and the "
-                            "base); Ctrl-C keeps the repeats finished by then\n",
+                            "base); Ctrl-C keeps the groups finished by then\n",
                     CLI_DUR(all), total, w->samples, w->groups, w->repeats);
     }
     return g_imp_stop != 0;
@@ -422,7 +499,7 @@ static int show_importance(cli_state *st, int argc, char **argv) {
         lib_fail("show importance");
         goto out;
     }
-    { /* an estimate after the first pass; Ctrl-C keeps the repeats finished so far */
+    { /* an estimate after the first pass; Ctrl-C keeps the groups finished so far */
         imp_watch w;
         memset(&w, 0, sizeof w);
         w.t0 = cli_now();
@@ -435,12 +512,13 @@ static int show_importance(cli_state *st, int argc, char **argv) {
         imp_signal(1);
         s = nmz_net_importance_set(st->net, ds, set, &io, &imp); /* the handler stays until the ranking is out */
         if (s != NMZ_OK) {
-            lib_fail(g_imp_stop ? "show importance (stopped before a whole repeat)" : "show importance");
+            lib_fail("show importance");
             goto out;
         }
     }
     if (imp->stopped)
-        printf("Stopped (Ctrl-C) after %d of %d repeat(s): the ranking of those\n", imp->repeats, io.repeats);
+        printf("Stopped (Ctrl-C) after %d of %d group(s), each with all its repeats: the ranking of those\n",
+               imp->n_groups, set->n_groups);
     cli_print_importance(imp, data);
     fflush(stdout);
     rc = 0;
@@ -648,6 +726,7 @@ int cmd_show(cli_state *st, int argc, char **argv) {
     nmz_explain_opts eo = cli_explain_opts();
     long sample = 0;
     const char *data = "mnist:test", *csv = NULL;
+    cli_data_opts dop;
     char desc[160];
     nmz_norm norm;
     if (argc > 1 && !strcmp(argv[1], "storage")) /* show storage */
@@ -666,6 +745,7 @@ int cmd_show(cli_state *st, int argc, char **argv) {
         if (argc > 2) return fail("show params takes no options, got '%s'", argv[2]);
         return need_net(st) ? show_params(st) : 1;
     }
+    cli_data_defaults(&dop);
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "weights") || !strcmp(argv[i], "--weights"))
             weights = 1;
@@ -682,11 +762,15 @@ int cmd_show(cli_state *st, int argc, char **argv) {
         } else if (!strcmp(argv[i], "--data")) {
             if (!(data = cli_opt_value(argc, argv, &i))) return 1;
         } else if (parse_header_opt(argv[i], &header)) {
+        } else if ((j = cli_data_option(argc, argv, &i, &dop)) != 0) { /* show sample: columns, windows */
+            if (j < 0) return 1;
         } else
             return fail("show takes `weights`, `filters`, `vocab`, `params`, `device`, `gates [--text T | --data FILE]`, "
                         "`attention [--text T | --data FILE]` or `sample N [--data SPEC]`, got '%s'", argv[i]);
     }
-    if (sample) return show_sample(st, sample, data, header);
+    dop.header = header;
+    if (sample) return show_sample(st, sample, data, &dop);
+    if (cli_data_used(&dop)) return fail("--inputs, --targets and the window options are for `show sample N --data FILE`%s", "");
     if (csv && !weights) return fail("--out is for `show weights`%s", NULL);
     if (!need_net(st)) return 1;
     if (csv) {

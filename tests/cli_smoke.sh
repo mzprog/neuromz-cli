@@ -394,13 +394,17 @@ check 0 "^Restored 1 shipped preset in .*: names-lstm$" "$B" preset restore name
 check_not 0 "^# mine$" cat "$PD/names-lstm.preset"
 check 1 "'nope' is not a preset shipped with the program" "$B" preset restore nope
 check 1 "not a preset name" "$B" preset save "a b" 2 1
-# importance on a sample; stopped (Ctrl-C) it keeps the repeats it finished
+# importance on a sample; stopped (Ctrl-C) it keeps the groups it finished
 awk 'BEGIN { for (i = 0; i < 30000; i++) { a = (i * 37 % 1000) / 1000; b = (i * 61 % 1000) / 1000; c = (i * 17 % 1000) / 1000; printf "%f,%f,%f,%f\n", a, b, c, a * 2 + b } }' > "$T/imp.csv"
 "$B" new 3 16:tanh 1 --seed 1 -o "$T/imp.nmz" >/dev/null 2>&1
 check 0 "^Input importance on .*imp.csv: 200 samples" "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --sample 200 --repeats 2
 check 0 '"targets_ci95"' "$B" --json -m "$T/imp.nmz" show importance --data "$T/imp.csv" --sample 200 --repeats 2
 if [ "$can_sigint" = 1 ]; then
-    check 0 "^Stopped (Ctrl-C) after [0-9]* of 1000 repeat" sigint_after 2 "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --repeats 1000
+    G100=$(awk 'BEGIN { for (i = 1; i <= 100; i++) printf "%sg%d=%d", (i > 1 ? ";" : ""), i, (i - 1) % 3 }') # ~8 s, 80 ms a group
+    check 0 "^Stopped (Ctrl-C) after [1-9][0-9]* of 100 group(s), each with all its repeats" \
+        sigint_after 2 "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --groups "$G100" --repeats 20
+    check 1 "error: show importance: stopped before a whole group" \
+        sigint_after 1 "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --repeats 1000
     # training stopped (Ctrl-C): after the batch running, the model as it is saved to -o FILE, exit 0
     check 0 "^Stopped (Ctrl-C) after batch [0-9]* of [0-9]* in epoch [0-9]*: the model as it is saved to $T/int.nmz" \
         sigint_after 2 "$B" -m "$T/imp.nmz" train "$T/imp.csv" --epochs 100000 --device cpu -o "$T/int.nmz"
@@ -640,6 +644,48 @@ printf 'a,b,c,d,e\n1,2,3,4,5\n2,3,4,5,6\n' >"$T/f4.csv"
 "$B" new 2 4 1 -o "$T/f4.nmz" >/dev/null 2>&1
 check 0 "^out0$" "$B" -m "$T/f4.nmz" predict --data "$T/f4.csv" --inputs a,b --out -
 check 1 "3 target value" "$B" -m "$T/f4.nmz" test "$T/f4.csv" --inputs a,b   # test needs its targets
+
+# --- class labels by name: each file numbers its labels as they first appear; the model keeps its order
+cls_csv() { # cls_csv FILE "L1 L2 L3": 90 rows, the labels first in that order (cat 1,0; dog 0,1; eel and fox 0,0)
+    awk -v order="$2" 'BEGIN { n = split(order, l, " "); print "x,y,label"
+        for (i = 0; i < 90; i++) { c = l[i % n + 1]; printf "%s,%s\n", c == "cat" ? "1,0" : c == "dog" ? "0,1" : "0,0", c } }' >"$1"
+}
+cls_csv "$T/cls-a.csv" "cat dog eel"
+cls_csv "$T/cls-b.csv" "eel dog cat"
+cls_csv "$T/cls-c.csv" "dog cat"
+cls_csv "$T/cls-f.csv" "fox dog cat"
+"$B" new 2 8:relu 3:softmax --seed 1 -o "$T/cls.nmz" >/dev/null 2>&1
+check 0 "Saved" "$B" -m "$T/cls.nmz" train "$T/cls-a.csv" --epochs 200 -o "$T/cls-t.nmz"
+check 0 "accuracy 100.0%" "$B" -m "$T/cls-t.nmz" test "$T/cls-b.csv"     # another order: matched by name
+check 0 "accuracy 100.0%" "$B" -m "$T/cls-t.nmz" test "$T/cls-c.csv"     # fewer classes
+check 1 "class 'fox' is not one of the model's 3 classes" "$B" -m "$T/cls-t.nmz" test "$T/cls-f.csv"
+check 1 "class 'fox' is not one of the model's 3 classes" "$B" -m "$T/cls-t.nmz" train "$T/cls-a.csv" --val-file "$T/cls-f.csv" --epochs 1
+check 1 "its outputs have no room for another" "$B" -m "$T/cls-t.nmz" train "$T/cls-f.csv" --epochs 1
+check 0 "^out0,out1,out2$\|^p_cat" "$B" -m "$T/cls-t.nmz" predict --data "$T/cls-f.csv" --inputs x,y --out -   # labels ignored
+printf '%s\n%s\n' "$T/cls-c.csv" "$T/cls-b.csv" >"$T/cls-list.txt"
+check 0 "Saved" "$B" -m "$T/cls.nmz" train @"$T/cls-list.txt" --epochs 100 -o "$T/cls-l.nmz"   # dog cat, then eel
+check 0 "classes      1=dog 2=cat 3=eel" "$B" -m "$T/cls-l.nmz" show
+check 0 "accuracy 100.0%" "$B" -m "$T/cls-l.nmz" test "$T/cls-a.csv"
+
+# --- bce outputs: each one's accuracy, validation and test; their mean is the accuracy
+"$B" new 2 4 2:linear --loss bce --seed 1 -o "$T/b2.nmz" >/dev/null 2>&1
+printf 'a,b,y,z\n1,0,1,0\n0,1,0,1\n1,1,1,1\n0,0,0,0\n' >"$T/b2.csv"
+check 0 "^  accuracy per output (p >= 0.5, validation): 1 [0-9.]*% 2 [0-9.]*%; their mean is the accuracy" \
+    "$B" -m "$T/b2.nmz" train "$T/b2.csv" --val-file "$T/b2.csv" --epochs 2
+check 0 "^  accuracy per output (p >= 0.5, .*b2.csv): 1 " "$B" -m "$T/b2.nmz" test "$T/b2.csv"
+check 0 '"val_output_accuracy": \[' "$B" --json -m "$T/b2.nmz" train "$T/b2.csv" --val-file "$T/b2.csv" --epochs 2
+
+# --- show sample of a window: raw, scaled, normalized
+awk 'BEGIN { print "open,close,atr,y"; for (i = 0; i < 40; i++) printf "%d,%d,%d,%d\n", 100 + i % 7, 101 + i % 5, 1 + i % 3, i % 2 }' >"$T/sw.csv"
+SW="--window 4 --inputs open,close,atr --window-scale minmax:-1,1 --scale-columns open,close --scale-only atr"
+check 0 "^  raw (the file's rows):" "$B" show sample 2 --data "$T/sw.csv" $SW
+check 0 "^  scaled (the window's scaling):" "$B" show sample 2 --data "$T/sw.csv" $SW
+check 0 '"raw": \[101, 102, 2, ' "$B" --json show sample 2 --data "$T/sw.csv" $SW
+"$B" new 4x3 8:lstm 8:last 1 --seed 1 -o "$T/sw.nmz" >/dev/null 2>&1
+"$B" -m "$T/sw.nmz" set normalize zscore -o "$T/sw.nmz" >/dev/null 2>&1
+"$B" -m "$T/sw.nmz" train "$T/sw.csv" $SW --targets y --epochs 1 -o "$T/sw.nmz" >/dev/null 2>&1
+check 0 "^  normalized (the model's input normalization" "$B" -m "$T/sw.nmz" show sample 2 --data "$T/sw.csv" $SW
+check 1 "are for .show sample N --data FILE." "$B" -m "$T/sw.nmz" show weights --window 4
 
 # --- a fixed ASCII vocabulary; escapes in text options; generate --escape
 check 0 "embedding 96 tokens" "$B" --verbose -m "$T/agent.nmz" show
@@ -1272,6 +1318,25 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     awk 'BEGIN { for (i = 0; i < 200; i++) { a = (i * 37 % 100) / 100; b = (i * 61 % 100) / 100; printf "%.2f,%.2f,%d,%d\n", a, b, (a + b > 1), (i % 3 == 0) } }' > "$T/bce.csv"
     "$B" new 2 8 2 --loss bce --seed 1 -o "$T/bce.nmz" >/dev/null 2>&1
     check 0 "^  AUC per output (validation): 1 [01]\.[0-9]* 2 " "$B" -m "$T/bce.nmz" train "$T/bce.csv" --inputs 0-1 --targets 2-3 --epochs 5 --lr 0.05 --val 0.2
+    # on a server too: each bce output's accuracy; predict reads the inputs only; classes by name; importance's
+    # ranking from jobs output; jobs prune
+    "$B" --profile srv new 2 4 2:linear --loss bce --seed 1 --name sm-b2 >/dev/null 2>&1
+    check 0 "^  accuracy per output (p >= 0.5, validation): 1 " "$B" --profile srv -m sm-b2 train "$T/b2.csv" --val-file "$T/b2.csv" --epochs 2
+    check 0 "^  accuracy per output (p >= 0.5, " "$B" --profile srv -m sm-b2 test "$T/b2.csv"
+    "$B" --profile srv new 2 4 1 --name sm-f4 >/dev/null 2>&1
+    check 0 "^out0$" "$B" --profile srv -m sm-f4 predict --data "$T/f4.csv" --inputs a,b --out -
+    "$B" --profile srv new 2 8:relu 3:softmax --seed 1 --name sm-cls >/dev/null 2>&1
+    check 0 "accuracy 100.0%" "$B" --profile srv -m sm-cls train "$T/cls-a.csv" --epochs 200
+    check 0 "accuracy 100.0%" "$B" --profile srv -m sm-cls test "$T/cls-b.csv"
+    check 1 "class 'fox' is not one of the model's 3 classes" "$B" --profile srv -m sm-cls test "$T/cls-f.csv"
+    JI=$("$B" --profile srv -m sm-cls show importance --data "$T/cls-a.csv" --repeats 2 --detach 2>&1 | grep -o 'j[0-9][0-9]*' | head -1)
+    check 0 "^  Input importance on" "$B" --profile srv jobs wait "$JI"
+    check 0 "^Input importance on" "$B" --profile srv jobs output "$JI"
+    check 1 "not a file: drop --out" "$B" --profile srv jobs output "$JI" --out "$T/imp.txt"
+    check 0 "^Would delete [1-9][0-9]* finished job" "$B" --profile srv jobs prune --model sm-cls --dry-run
+    check 0 "^Deleted [1-9][0-9]* finished job" "$B" --profile srv jobs prune --model sm-cls
+    check_not 0 " sm-cls " "$B" --profile srv jobs list --limit 200
+    check 1 "--older-than takes an age" "$B" --profile srv jobs prune --older-than 3x
     check 0 "^  checkpoint: .*bce\.checkpoint\.nmz, the model at batch [0-9]* of [0-9]* in epoch 2 (written again every 2 epochs" "$B" -m "$T/bce.nmz" train "$T/bce.csv" --inputs 0-1 --targets 2-3 --epochs 2 --checkpoint-every 2
     check 0 "^Network" "$B" -m "$T/bce.checkpoint.nmz" show
     check 1 "--checkpoint-every" "$B" -m "$T/bce.nmz" train "$T/bce.csv" --checkpoint-every 2x

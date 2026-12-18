@@ -29,7 +29,8 @@ typedef struct follow {
     int val_random;           /* validation rows were taken at random (items, CSV rows) */
     char type[16], model[80], dataset[80];
     nmzp_buf result; /* the end's "result", encoded (predict and importance jobs) */
-    double auc[64];  /* the last epoch's val_auc */
+    double auc[64], out_acc[64]; /* the kept epoch's val_auc and val_output_accuracy */
+    double ev_auc[64], ev_acc[64]; /* the epoch event's */
     int n_auc;
     long long batch, accumulate; /* the result's mini-batch and mini-batches an update */
     const char *sample;          /* train --sample: its prime (its texts come as "sample" events) */

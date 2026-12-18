@@ -103,6 +103,14 @@ int r_test(cli_state *st, int argc, char **argv) {
         }
         cli_print_acc(acc);
         printf("\n");
+        { /* several bce outputs: each one's accuracy */
+            const nmzp_val *oa = nmzp_get(rp.v, "output_accuracy");
+            double a[64];
+            size_t q;
+            for (q = 0; oa && oa->type == NMZP_ARRAY && q < oa->n && q < 64; q++)
+                if (!nmzp_num(oa->items[q], &a[q])) a[q] = NAN;
+            if (oa && oa->type == NMZP_ARRAY) cli_print_output_accuracy(spec, "output_accuracy", a, (int)q);
+        }
         if (cm && cm->type == NMZP_ARRAY && cm->n > 1 && isfinite(acc)) { /* an older server sends one for regression too */
             size_t ri, c, k = cm->n;
             int named = cls && cls->type == NMZP_ARRAY && cls->n == k;

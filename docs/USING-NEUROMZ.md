@@ -209,9 +209,13 @@ These need a server; in local mode they say so.
   - several numeric target columns: used as they are (one-hot class
     columns, or several regression outputs);
   - one target column with **any non-number** (e.g. `setosa`, `up`): class
-    labels, one-hot encoded; classes are numbered **in order of first
-    appearance** in the file and stored in the model (`predict` prints their
-    names); at most 10 000 classes;
+    labels, one-hot encoded; at most 10 000 classes. A new model takes its
+    classes from its training files, **in order of first appearance** (file
+    by file), and stores them (`predict` prints their names). Every file
+    after that — test, predict, validation, more training — is matched to
+    the model's classes **by name**, whatever order its labels first appear
+    in, and may hold fewer of them; a label the model does not know is an
+    error naming it;
   - one **numeric** target column: a single regression output. Numeric class
     ids (`0`, `1`, `2`) are *not* one-hot encoded — write them as labels
     (`c0`, `c1`) or as one-hot columns.
@@ -320,7 +324,9 @@ in remote mode:
 Windows are not built in memory: the program (and the server) keep one
 copy of the columns the windows read, and cut each mini-batch's windows
 when it is needed, with the same numbers as
-windows made at once. Memory is the series plus one batch: a 5-minute series of
+windows made at once. `show sample N --data FILE` with the same window
+options prints window N as the net sees it: the file's rows, after the
+window's scaling, and after the model's input normalization. Memory is the series plus one batch: a 5-minute series of
 2,000,000 bars × 72 features is about 549 MiB, where its 200-bar windows
 would take 107 GiB. The series and targets are measured before they are
 made, against the memory available (`show server` says how much).
@@ -715,7 +721,10 @@ pass; a group without inputs is an error. Repeat r uses seed `--seed` + r
 every group, so the groups are compared on the same draws and a repeat can
 be run alone. With several targets a table shows the increase of **each
 target's own loss term** (they add up to the group's increase): which
-output a group matters for. Remotely it is a job too.
+output a group matters for. Remotely it is a job too. The groups are
+measured one after the other, each with all its repeats: Ctrl-C (or `jobs
+cancel`) keeps the groups finished by then, and while a job runs `jobs
+show ID` lists the groups finished so far and `jobs output ID` ranks them.
 
 ## 7. What runs remotely
 
@@ -781,8 +790,11 @@ show` and `jobs list` show the time so far), then `running`, then
 `succeeded`, `failed` or `cancelled`. Progress counts mini-batches for
 training, rows for predict jobs and passes over the data for importance
 jobs. `jobs delete ID...` and `batch delete B` forget finished jobs (a
-running one is refused: `jobs cancel` it first); a project's trainers
-delete their own jobs, its owners every job, readers none. `help jobs`,
+running one is refused: `jobs cancel` it first); `jobs prune` deletes every
+finished (succeeded, failed, cancelled) job now, with the batches it leaves
+empty — `--older-than 3d`, `--model M`, `--tag T` and `--state S` choose,
+`--dry-run` only lists; a project's trainers delete their own jobs, its
+owners every job, readers none. `help jobs`,
 `help batch`. (`--batch N` is something else: the mini-batch size.)
 
 **Uploads survive a dropped link.** Against a server with `upload-resume`

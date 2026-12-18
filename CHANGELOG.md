@@ -24,6 +24,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   progress (`45%, 1m 20s left`, `done in 2m 0s`, `after j377`).
 - `generate` without `--seed` uses a new seed each run (`--verbose` prints
   it); `--seed N` repeats a text. Training samples keep their fixed seed.
+- Class labels are matched by name to the model's classes in train, test,
+  predict and validation files, here and on a server: a file whose labels
+  first appear in another order no longer tests or trains the wrong classes,
+  and several files (`@LIST`, `--stages`, a server's split) train together.
+  An unknown label is an error naming it; the training files give a new
+  model its classes, in their order.
+- `show importance` (and its jobs) work a group at a time: Ctrl-C or
+  `jobs cancel` keeps the groups finished, each with all its repeats.
 
 ### Added
 
@@ -54,6 +62,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `--checkpoint-every` takes minutes (`30m`, `2h`) and works locally; every
   30 minutes by default, also within an epoch.
 - `generate` says at the start when the text goes past the context window.
+- `jobs prune [--older-than AGE] [--model M] [--tag T] [--state S]
+  [--dry-run]`: finished jobs deleted now, and the batches they leave empty.
+- `jobs show` lists a running importance job's finished groups; `jobs
+  output ID` prints an importance job's ranking (running or cancelled: of
+  the groups finished).
+- `show sample N --data FILE` takes the column and window options and
+  prints the window raw, scaled and normalized.
+- Several bce outputs: each one's validation accuracy after training (the
+  kept epoch's, in the history too as `val_output_accuracy`) and each one's
+  accuracy in `test`, locally and on a server; the accuracy is their mean.
 
 ### Fixed
 
@@ -61,6 +79,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `status MODEL` shows only the current model's jobs.
 - Ctrl-C during `generate`, here or on a server, stops the generation and
   comes back to the shell.
+- `predict --data FILE --inputs SPEC` on a server failed when the file had
+  other columns; they are ignored, as here.
+- The per-output AUC after training was the last epoch's, not the kept
+  epoch's.
 
 ## 2.1.0 — 2026-12-13
 

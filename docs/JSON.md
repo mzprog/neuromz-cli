@@ -77,8 +77,10 @@ already: it is not sent again).
 `history` (one object per epoch: `epoch`, `loss`, `accuracy`, `val_loss`,
 `val_accuracy`, `lr`, `improved`), `files`, `samples`, `epochs`, `loss`,
 `accuracy`, `val_loss`, `val_accuracy`, `best_epoch`, `converged`,
-`norm_fit_rows`; `output_accuracy` (each output's accuracy, for bce
-outputs); `train_samples`, `val_samples` and `val_random` (the
+`norm_fit_rows`; `output_accuracy` (each output's accuracy on the
+training set, for several bce outputs) and `val_output_accuracy` (on the
+validation set, the kept epoch's; also per history entry); `test` has
+`output_accuracy` too; `train_samples`, `val_samples` and `val_random` (the
 validation rows of items and CSV rows are taken at random); on a server
 also `job`. A local run stopped by Ctrl-C has `history` (the epochs it
 finished), `interrupted` (`true`) and, when `-o FILE` saved the model as
@@ -145,7 +147,7 @@ event with `type`, `layer`, and only what applies (`time_step`, `detail`,
 * `show filters`: `conv_layers` (`layer`, `filters`, `channels`,
   `kernel_h`, `kernel_w`, `weights`)
 * `show vocab`: `size`, `characters` (`codepoint`, `count`)
-* `show sample N`: `sample`, `inputs`, `outputs`, `targets`
+* `show sample N`: `sample`, `inputs`, `outputs`, `targets`; with window options `raw`, `scaled` and (a model with input normalization) `normalized`, each the window row by row
 * `show gates`: `gated_layers` (`layer`, `type`, `units`)
 * `show attention`: `characters`, `window`, `layer`, `head`
 * `show importance`: `samples`, `repeats`, `base_loss`, `scale_ratio`,
@@ -208,7 +210,8 @@ The lists hold the server's objects as they are (PROTOCOL §13):
 `models list`: `models`; `datasets list`: `datasets`; `jobs list`:
 `jobs`; `batch list` and `show progress-status`: `batches`; `project
 list`: `projects`; `user list`: `users`; `token list`: `tokens`. `jobs
-show ID`: `job`. `quota show`, `retention show`, `settings show`:
+show ID`: `job` (a running importance job's has `partial`: the groups finished so far). `jobs
+prune`: `pruned` (`deleted`, `batches`, `followed`, `dry_run`). `quota show`, `retention show`, `settings show`:
 `level`, `target`, `settings`, `usage`?. `models delete` and `datasets
 delete`: `deleted` (every name deleted: a model's saved versions too);
 `models delete --latest`: `restored` (`model`, `from`) for each model that

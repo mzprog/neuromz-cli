@@ -220,7 +220,7 @@ typedef struct progress {
     double ckpt_minutes;    /* and every N minutes, within an epoch too (0 = none) */
     double ckpt_t;          /* the last one (or the start) */
     int ckpt_said;          /* the first one was said */
-    double auc[64]; /* the last epoch's AUC per output */
+    double auc[64], acc[64]; /* the kept epoch's AUC and accuracy per output (validation) */
     int n_auc;
     int n_batches;  /* an epoch's (the batch callback's) */
     nmz_net *net;          /* the health checks (NULL: none) */
@@ -346,10 +346,7 @@ static int on_epoch(const nmz_epoch_info *info, void *user) {
     cli_json_epoch(info);
     cli_prog_epoch(&p->line, info);
     health_check(p, info->epoch); /* the collapse warnings */
-    if (info->val_auc && info->n_val_auc > 0) { /* the epoch's AUC per bce output */
-        p->n_auc = info->n_val_auc < 64 ? info->n_val_auc : 64;
-        memcpy(p->auc, info->val_auc, (size_t)p->n_auc * sizeof *p->auc);
-    }
+    cli_keep_output_metrics(info, p->auc, p->acc, &p->n_auc);
     if (!g_train_stop && p->ckpt[0] && ((p->ckpt_epochs > 0 && info->epoch % p->ckpt_epochs == 0) || checkpoint_due(p)))
         checkpoint(p, info->epoch, p->n_batches, p->n_batches);
     if (!g_train_stop && p->sample) print_sample(p, info->epoch);
@@ -383,8 +380,35 @@ static int stopped_by_ctrl_c(cli_state *st, long steps, int n_batches, int best)
     return 0;
 }
 
-void cli_print_output_auc(const double *auc, int n) {
+/* the bce outputs' validation AUC and accuracy of the epoch whose weights are kept (the best validation loss: the
+ * last epoch that improved), as the history has them */
+void cli_keep_output_metrics(const nmz_epoch_info *info, double *auc, double *acc, int *n) {
+    int k;
+    if (!info->val_auc || info->n_val_auc < 1 || !info->improved) return;
+    *n = info->n_val_auc < 64 ? info->n_val_auc : 64;
+    for (k = 0; k < *n; k++) {
+        auc[k] = info->val_auc[k];
+        acc[k] = info->val_output_accuracy ? info->val_output_accuracy[k] : NAN;
+    }
+}
+
+/* several bce outputs each decide: their accuracy one by one (`what`: the data), the accuracy shown is their mean */
+void cli_print_output_accuracy(const char *what, const char *key, const double *acc, int n) {
     int q, shown = 0;
+    for (q = 0; q < n; q++) shown += !isnan(acc[q]);
+    if (shown < 2) return;
+    printf("  accuracy per output (p >= 0.5, %s):", what);
+    for (q = 0; q < n; q++)
+        if (!isnan(acc[q])) printf(" %d %.1f%%", q + 1, 100.0 * acc[q]);
+    printf("; their mean is the accuracy\n");
+    cli_json_begin_arr(key);
+    for (q = 0; q < n; q++) cli_json_num(NULL, acc[q]);
+    cli_json_end_arr();
+}
+
+void cli_print_output_metrics(const double *auc, const double *acc, int n) {
+    int q, shown = 0;
+    cli_print_output_accuracy("validation", "val_output_accuracy", acc, n);
     for (q = 0; q < n; q++) shown += !isnan(auc[q]);
     if (!shown) return;
     printf("  AUC per output (validation):");
@@ -575,6 +599,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
         goto out;
     }
     d.seq_len = o.seq_len;
+    d.learn_classes = 1; /* the training files: a new model takes their labels as its classes, in the files' order */
     for (k = 0; k < n_files; k++) {
         if (cli_load_data_ex(st, files[k], 0, &d, &parts[k])) goto out;
         cli_timing("%s: read and parsed (%d sample%s)", files[k], parts[k]->n_samples, CLI_S(parts[k]->n_samples));
@@ -591,6 +616,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
     if (val_file) {
         cli_data_opts dv = d;
         dv.limit = 0;
+        dv.learn_classes = 0; /* a label the training files did not have: an error */
         if (d.val_rows) dv.win.rows = d.val_rows; /* the validation file's own window ends */
         if (n_val_files == 1) {
             if (cli_load_data_ex(st, val_file, 1, &dv, &vds)) goto out;
@@ -612,6 +638,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
         nmz_dataset *nd = NULL;
         cli_data_opts dn = d;
         dn.limit = 0;
+        dn.learn_classes = 0; /* its inputs fit the normalization: not training data */
         if (nmz_net_normalization(st->net, NULL, NULL, NULL, NULL) == NMZ_NORM_NONE) {
             fail("--normalize-from: this model has no input normalization (set normalize zscore or minmax)%s", NULL);
             goto out;
@@ -767,19 +794,10 @@ static int train_body(cli_state *st, int argc, char **argv) {
     }
     { /* a bce head's outputs each decide: their accuracy one by one (the summary's is their mean) */
         double acc[64];
-        int q, n = n_files == 1 ? nmz_net_output_accuracy(st->net, parts[0], acc, 64) : 0, shown = 0;
-        for (q = 0; q < n && q < 64; q++) shown += !isnan(acc[q]);
-        if (shown > 1) {
-            printf("  accuracy per output (p >= 0.5):");
-            for (q = 0; q < n && q < 64; q++)
-                if (!isnan(acc[q])) printf(" %d %.1f%%", q + 1, 100.0 * acc[q]);
-            printf("\n");
-            cli_json_begin_arr("output_accuracy");
-            for (q = 0; q < n && q < 64; q++) cli_json_num(NULL, acc[q]);
-            cli_json_end_arr();
-        }
+        int n = n_files == 1 ? nmz_net_output_accuracy(st->net, parts[0], acc, 64) : 0;
+        cli_print_output_accuracy("training set", "output_accuracy", acc, n < 64 ? n : 64);
     }
-    cli_print_output_auc(pr.auc, pr.n_auc);
+    cli_print_output_metrics(pr.auc, pr.acc, pr.n_auc);
     cli_device_memory_report();
     cli_json_train(&res, n_files, total);
     rc = 0;
@@ -941,6 +959,11 @@ int cmd_test(cli_state *st, int argc, char **argv) {
                 cli_json_end_obj();
             }
             cli_json_end_arr();
+        }
+        {
+            double oa[64];
+            int no = nmz_net_output_accuracy(st->net, ds, oa, 64);
+            cli_print_output_accuracy(spec, "output_accuracy", oa, no < 64 ? no : 64);
         }
     } else if (!is_forecast_loss(st->net) && n_out > 1 && n_out <= 20 && isfinite(acc) && ds->n_outputs == n_out &&
                (y = malloc(sizeof(float) * (size_t)n_out)) != NULL) {

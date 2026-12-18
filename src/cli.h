@@ -139,6 +139,7 @@ typedef struct cli_data_opts {
     const char *val_rows; /* --val-window-rows: the validation file's column of window ends (default win.rows) */
     int inputs_only; /* prediction: target columns are not needed */
     int want_names;  /* through a table, for the input names (importance groups) */
+    int learn_classes; /* training data: a new model takes its class labels (nmz_dataset_match_classes) */
 } cli_data_opts;
 void cli_print_train_head(int cancelled, int converged, int early, long epochs, long best, double loss, double target);
 int cli_groups_arg(const char *spec, char **out);
@@ -383,7 +384,9 @@ void cli_print_train_summary(const cli_train_end *e);
 #define CLI_SAMPLE_MAX 4000 /* (the messages say 4000) */
 /* "  AUC per output (validation): 1 0.93 2 0.71" when any is known; --json "output_auc" */
 void cli_warn_collapse(int bit, int a, int b, int layer, double v, int epoch); /* the collapse warnings */
-void cli_print_output_auc(const double *auc, int n);
+void cli_keep_output_metrics(const nmz_epoch_info *info, double *auc, double *acc, int *n);
+void cli_print_output_accuracy(const char *what, const char *key, const double *acc, int n);
+void cli_print_output_metrics(const double *auc, const double *acc, int n);
 /* cmd_train.c: the epoch line of train (shared with remote training) */
 void cli_print_epoch(const nmz_epoch_info *info, int ce, int has_val, double t0);
 void cli_print_acc(double acc);

@@ -137,7 +137,9 @@ static int file_exists(const char *p) {
     return f != NULL;
 }
 
-static int check_fit(cli_state *st, const char *spec, int inputs_only, nmz_dataset **out);
+static int check_fit(cli_state *st, const char *spec, int inputs_only, int learn, nmz_dataset **out);
+static int load_data(cli_state *st, const char *spec, int want_test, int limit, int header, int seq_len, int learn,
+                     nmz_dataset **out);
 
 int cli_is_csv(const char *path) {
     size_t n = strlen(path);
@@ -174,6 +176,12 @@ static int load_text(cli_state *st, const char *spec, int limit, int seq_len, co
  * "cifar10:test", an IDX image file (labels found by name), or a CSV file. */
 int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int header, int seq_len,
                   nmz_dataset **out) {
+    return load_data(st, spec, want_test, limit, header, seq_len, 0, out);
+}
+
+/* learn: training data, whose class labels a new model takes as its classes */
+static int load_data(cli_state *st, const char *spec, int want_test, int limit, int header, int seq_len, int learn,
+                     nmz_dataset **out) {
     nmz_status s;
     *out = NULL;
     if (st->net && nmz_net_is_sequence(st->net)) { /* text: the model's vocabulary (or tokenizer) and item mode */
@@ -256,11 +264,19 @@ int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int
         if (s == NMZ_OK && limit > 0) nmz_dataset_truncate(*out, limit);
     }
     if (s != NMZ_OK) return cli_lib_fail("cannot read data");
-    return check_fit(st, spec, 0, out);
+    return check_fit(st, spec, 0, learn, out);
 }
 
-/* the data fits the network: its inputs, and the targets its loss reads */
-static int check_fit(cli_state *st, const char *spec, int inputs_only, nmz_dataset **out) {
+/* the data fits the network: its class labels matched by name to the model's classes (learn: training data, a
+ * new model takes them), its inputs, and the targets its loss reads */
+static int check_fit(cli_state *st, const char *spec, int inputs_only, int learn, nmz_dataset **out) {
+    /* (a prediction that ignores the other columns has no labels to match) */
+    if (st->net && !inputs_only && nmz_dataset_match_classes(*out, st->net, learn) != NMZ_OK) {
+        fprintf(stderr, "error: %s: %s\n", spec, nmz_last_error());
+        nmz_dataset_free(*out);
+        *out = NULL;
+        return 1;
+    }
     if (st->net && ((*out)->n_inputs != nmz_net_input_size(st->net) ||
                     (!inputs_only && (*out)->n_outputs != nmz_net_target_size(st->net)))) {
         if (nmz_net_target_size(st->net) != nmz_net_output_size(st->net))
@@ -572,7 +588,7 @@ int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_d
     if (special || (!cli_data_used(d) && !d->inputs_only && !d->want_names && !cli_is_nmzd(spec))) { /* as before */
         if (special && cli_data_used(d))
             return cli_fail("--inputs, --targets and --window are for CSV and .nmzd files, not '%s'", spec);
-        return cli_load_data(st, spec, want_test, d->limit, d->header, d->seq_len, out);
+        return load_data(st, spec, want_test, d->limit, d->header, d->seq_len, d->learn_classes, out);
     }
     if (d->windowed && !d->targets && !d->inputs)
         return cli_fail("--window needs the columns: --inputs (the features of each row) and --targets%s", NULL);
@@ -593,7 +609,7 @@ int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_d
     if (s != NMZ_OK) return cli_lib_fail("cannot read data");
     if (d->limit > 0) nmz_dataset_truncate(*out, d->limit);
     /* predict without --targets reads the inputs; the other columns are not targets to check */
-    return check_fit(st, spec, d->inputs_only && ((*out)->n_outputs == 0 || !d->targets), out);
+    return check_fit(st, spec, d->inputs_only && ((*out)->n_outputs == 0 || !d->targets), d->learn_classes, out);
 }
 
 /* the files of DATA arguments: FILE, a glob pattern, or @LIST (a file of
