@@ -121,6 +121,7 @@ static int show_sample(cli_state *st, long idx, const char *spec, const cli_data
     cli_data_opts d = *dop;
     d.inputs_only = cli_data_used(&d); /* the sample's inputs: the target columns may be missing */
     d.want_names = cli_data_used(&d);
+    if (cli_data_check(&d)) return 1;
     if (cli_data_used(&d) ? cli_load_data_ex(st, spec, 1, &d, &ds) : cli_load_data(st, spec, 1, (int)idx, d.header, 0, &ds))
         return 1;
     if (idx < 1 || idx > ds->n_samples) {

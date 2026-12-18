@@ -39,6 +39,16 @@ static const char *take(int *argc, char **argv, const char *flag, int has_value)
     return NULL;
 }
 
+/* models grow [NAME] --add N [--as NEW]: NAME the current model (-m) when left out */
+static int grow_args(int *argc, char **argv, const char *current, const char **name, long *add, const char **as) {
+    const char *n = take(argc, argv, "--add", 1);
+    *as = take(argc, argv, "--as", 1);
+    *name = *argc == 3 ? argv[2] : current && *current ? current : NULL;
+    if (!n || *argc > 3 || !*name) return cli_fail("usage: models grow [NAME] --add N [--as NEW] (NAME: the model, -m)%s", "");
+    if (!cli_parse_int(n, 1, 1000, add)) return cli_fail("--add N: the blocks to add, 1 .. 1000, not '%s'", n);
+    return 0;
+}
+
 static int fail_reply(cli_state *st, reply *rp) {
     int rc = server_error(st, rp);
     reply_free(rp);
@@ -1190,6 +1200,28 @@ static int c_store(cli_state *st, int argc, char **argv, int models) {
         reply_free(&rp);
         return 0;
     }
+    if (models && !strcmp(sub, "grow")) { /* Transformer blocks added, the outputs unchanged: a new version, or --as NEW */
+        const char *name, *as;
+        long add;
+        if (grow_args(&argc, argv, st->remote.model, &name, &add, &as)) return 1;
+        if (!has_cap(st, "model-grow", "models grow")) return 1;
+        begin(&r, "models.grow");
+        nmzp_mw_kstr(&r.w, "name", name);
+        nmzp_mw_kint(&r.w, "add", add);
+        if (as) {
+            nmzp_mw_kstr(&r.w, "new_name", as);
+            nmzp_mw_kstr(&r.w, "save", "server"); /* a named model is the server's (save downloads it) */
+        }
+        if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+        if (as) printf("Model %s: %s with %ld block%s added, on %s\n", as, name, add, add == 1 ? "" : "s", cli_remote_where(st));
+        else printf("Model %s: %ld block%s added, version %lld on %s\n", name, add, add == 1 ? "" : "s",
+                    int_or(nmzp_get(rp.v, "model"), "version", 0), cli_remote_where(st));
+        remote_print_summary(rp.v);
+        if (!as && !strcmp(st->remote.model, name)) st->remote.fetched = 0; /* the session's model is the new version */
+        cli_json_str("model", as ? as : name);
+        reply_free(&rp);
+        return 0;
+    }
     if (models && !strcmp(sub, "rename")) { /* a model with its saved versions; a client model becomes the server's */
         const nmzp_val *rn;
         size_t k, nv = 0, len = strlen(argv[argc > 2 ? 2 : 0]);
@@ -1631,11 +1663,37 @@ static int local_models_copy(int argc, char **argv) {
     return 0;
 }
 
+/* models grow [FILE] --add N [--as NEW], locally: the file grown in place, or written as NEW (FILE as it was); the
+ * session's model, when it is FILE, is the grown one after */
+static int local_models_grow(cli_state *st, int argc, char **argv) {
+    const char *src, *as;
+    long add;
+    long long size, mtime;
+    int session;
+    nmz_net *net = NULL;
+    if (grow_args(&argc, argv, st->path, &src, &add, &as)) return 1;
+    if (as && !cli_file_stamp(as, &size, &mtime)) return cli_fail("%s exists", as);
+    session = st->net && st->path && !strcmp(src, st->path);
+    if (session && st->dirty) return cli_fail("the model has changes not saved: `save` first%s", "");
+    if (nmz_net_load(&net, src) != NMZ_OK) return cli_lib_fail(src);
+    if (nmz_net_grow(net, (int)add) != NMZ_OK || nmz_net_save(net, as ? as : src) != NMZ_OK) {
+        nmz_net_free(net);
+        return cli_lib_fail("models grow");
+    }
+    if (as) printf("Model %s: %s with %ld block%s added\n", as, src, add, add == 1 ? "" : "s");
+    else printf("Model %s: %ld block%s added\n", src, add, add == 1 ? "" : "s");
+    cli_print_net_summary(net);
+    cli_json_file(as ? as : src);
+    if (session && !as) cli_replace_net(st, net, src);
+    else nmz_net_free(net);
+    return 0;
+}
+
 int cmd_server_local(cli_state *st, int argc, char **argv, int *handled) {
-    (void)st;
     *handled = is_server_word(argc, argv);
     if (!*handled) return 0;
     if (argc > 1 && !strcmp(argv[0], "models") && !strcmp(argv[1], "copy")) return local_models_copy(argc, argv);
+    if (argc > 1 && !strcmp(argv[0], "models") && !strcmp(argv[1], "grow")) return local_models_grow(st, argc, argv);
     fprintf(stderr,
             "error: `%s%s%s` is a neuromz-server's command; this is local mode\nhint: --profile NAME (a profile with a "
             "host), or --host HOST with --token or --user\n",

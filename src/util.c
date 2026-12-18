@@ -454,10 +454,21 @@ void cli_data_defaults(cli_data_opts *d) {
 
 int cli_data_used(const cli_data_opts *d) { return d->inputs || d->targets || d->windowed; }
 
+int cli_data_check(const cli_data_opts *d) {
+    if (d->window_option && !d->windowed) return cli_fail("%s needs --window N", d->window_option);
+    return 0;
+}
+
 /* 1 consumed, 0 not a data option, -1 a bad value */
 int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
+    static const char *const window_options[] = {"--scale-columns", "--scale-ref", "--series", "--scale-only", "--window-rows",
+                                                 "--val-window-rows", "--stride", "--horizon", "--window-scale",
+                                                 "--scale-targets", NULL};
     const char *a = argv[*i], *v;
     long n;
+    int k;
+    for (k = 0; window_options[k] && !d->window_option; k++)
+        if (!strcmp(a, window_options[k])) d->window_option = window_options[k];
     if (!strcmp(a, "--inputs") || !strcmp(a, "--targets") || !strcmp(a, "--scale-columns") || !strcmp(a, "--scale-ref") ||
         !strcmp(a, "--series") || !strcmp(a, "--scale-only") || !strcmp(a, "--window-rows") || !strcmp(a, "--val-window-rows")) {
         if (!(v = cli_opt_value(argc, argv, i))) return -1;
@@ -578,6 +589,7 @@ int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_d
     nmz_status s;
     int special = st->net && nmz_net_is_sequence(st->net);
     *out = NULL;
+    if (cli_data_check(d)) return 1;
     if (!strcmp(spec, "mnist") || !strncmp(spec, "mnist:", 6) || !strcmp(spec, "cifar10") || !strncmp(spec, "cifar10:", 8) ||
         ends_with(spec, "idx3-ubyte"))
         special = 1;

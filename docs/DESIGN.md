@@ -585,6 +585,12 @@ In local mode they say they need a server.
 - **`models copy SRC DST`:** `models.copy` (capability `model-copy`), a model or `NAME@LABEL` as a
   new writable model; locally `nmz_file_copy` of the file (DST refused when it exists, unless
   `--overwrite`).
+- **`models grow [NAME] --add N [--as NEW]`:** `models.grow` (capability `model-grow`); locally
+  `nmz_net_grow` on the file (default `-m`), written in place or to NEW (refused when it exists; a
+  session's model with unsaved changes refused). The new blocks go after the last: the layers below
+  see what they saw, and the new ones start at the top where the output is read. The summary is
+  `new`'s (`cli_print_net_summary`, `remote_print_summary`).
+- **Window options** need `--window` (`cli_data_check`, from the loader and `selection_caps`).
 - **Versions** (`model-versions`): `train --as LABEL` also keeps read-only `MODEL@LABEL`; `--stages`
   labels each stage (`stageN`, ... or `--label a,b,c`; one `--label` names the last), and an older server gets no labels rather than
   a refusal, so a plan still runs. `NAME@LABEL` serves test, predict, show, save, generate; train,

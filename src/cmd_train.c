@@ -609,10 +609,6 @@ static int train_body(cli_state *st, int argc, char **argv) {
         fail("--val-window-rows is for the validation file: give it with --val-file FILE (it may be the same file)%s", NULL);
         goto out;
     }
-    if (d.val_rows && !d.windowed) {
-        fail("--val-window-rows is for windows: give --window N too%s", NULL);
-        goto out;
-    }
     if (val_file) {
         cli_data_opts dv = d;
         dv.limit = 0;

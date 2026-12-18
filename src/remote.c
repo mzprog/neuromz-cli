@@ -72,6 +72,30 @@ void device_arg(cli_state *st, nmzp_mw *w) {
     gpu_driver_arg(st, w);
 }
 
+/* a model's summary from a server's answer (models.create, models.grow), as `new` prints it locally */
+void remote_print_summary(const nmzp_val *v) {
+    const nmzp_val *m = nmzp_get(v, "model"), *ly = nmzp_get(m, "layers");
+    long long params = 0;
+    size_t k;
+    nmzp_get_int(m, "params", &params);
+    if (nmzp_get_str(v, "line")) { /* a text model: its one line, as locally */
+        cli_print_text_line(nmzp_get_str(v, "line"), params);
+        cli_json_int("params", params);
+        cli_json_str("loss", nmzp_get_str(m, "loss"));
+    } else if (ly && ly->type == NMZP_ARRAY) { /* the same two lines as locally */
+        const char **descs = calloc(ly->n + 1, sizeof *descs), **types = calloc(ly->n + 1, sizeof *types);
+        for (k = 0; descs && types && k < ly->n; k++) {
+            descs[k] = nmzp_get_str(ly->items[k], "description");
+            types[k] = nmzp_get_str(ly->items[k], "type");
+        }
+        if (descs && types)
+            cli_print_new_summary(descs, types, (int)ly->n, params, nmzp_get_str(m, "loss"),
+                                  nmzp_get_str(nmzp_get(m, "config"), "summary"));
+        free(descs);
+        free(types);
+    }
+}
+
 static int r_new(cli_state *st, int argc, char **argv) {
     req r;
     reply rp;
@@ -114,32 +138,12 @@ static int r_new(cli_state *st, int argc, char **argv) {
     if (remote_call(st, &r, &rp) == 0) {
         const nmzp_val *ex = nmzp_get(rp.v, "explanation"), *m = nmzp_get(rp.v, "model");
         size_t k;
-        const nmzp_val *ly = nmzp_get(m, "layers");
         for (k = 0; cli_explain() && ex && k < ex->n; k++) /* the reasons: --explain */
             printf("%s\n", nmzp_str(ex->items[k]) ? nmzp_str(ex->items[k]) : "");
         snprintf(st->remote.model, sizeof st->remote.model, "%s", name);
         st->remote.from_file[0] = '\0';
         st->remote.fetched = 0;
-        if (nmzp_get_str(rp.v, "line")) { /* a text model: its one line, as locally */
-            long long params = 0;
-            nmzp_get_int(m, "params", &params);
-            cli_print_text_line(nmzp_get_str(rp.v, "line"), params);
-            cli_json_int("params", params);
-            cli_json_str("loss", nmzp_get_str(m, "loss"));
-        } else if (ly && ly->type == NMZP_ARRAY) { /* the same two lines as locally */
-            const char **descs = calloc(ly->n + 1, sizeof *descs), **types = calloc(ly->n + 1, sizeof *types);
-            long long params = 0;
-            for (k = 0; descs && types && k < ly->n; k++) {
-                descs[k] = nmzp_get_str(ly->items[k], "description");
-                types[k] = nmzp_get_str(ly->items[k], "type");
-            }
-            nmzp_get_int(m, "params", &params);
-            if (descs && types)
-                cli_print_new_summary(descs, types, (int)ly->n, params, nmzp_get_str(m, "loss"),
-                                      nmzp_get_str(nmzp_get(m, "config"), "summary"));
-            free(descs);
-            free(types);
-        }
+        remote_print_summary(rp.v);
         if (nmzp_get_str(m, "storage") && !strcmp(nmzp_get_str(m, "storage"), "client"))
             printf("(model %s is kept for this client: `save FILE` keeps it)\n", name);
         else if (cli_verbose())
@@ -714,6 +718,7 @@ void put_selection(nmzp_mw *w, const cli_data_opts *d) {
 }
 
 int selection_caps(cli_state *st, const cli_data_opts *d) {
+    if (cli_data_check(d)) return 1;
     if ((d->inputs || d->targets) && need_cap(st, "data-columns", "--inputs/--targets")) return 1;
     if (d->windowed && need_cap(st, "data-windows", "--window")) return 1;
     if (d->windowed && (d->win.has_range || d->win.scale_only || d->win.target_modes || d->win.rows) &&
@@ -1155,12 +1160,11 @@ static int r_train(cli_state *st, int argc, char **argv) {
     }
     nmzp_mw_end_arr(&r.w);
     d.header = header;
-    if (d.val_rows && (!val || !d.windowed)) { /* as locally */
+    if (d.val_rows && !val) { /* as locally */
         nmzp_buf_free(&r.b);
         free(specs);
-        return cli_fail(!val ? "--val-window-rows is for the validation file: give it with --val-file FILE (it may be the "
-                               "same file)%s"
-                             : "--val-window-rows is for windows: give --window N too%s",
+        return cli_fail("--val-window-rows is for the validation file: give it with --val-file FILE (it may be the same "
+                        "file)%s",
                         NULL);
     }
     if (!n_specs) {

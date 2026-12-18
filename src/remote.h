@@ -19,6 +19,8 @@ typedef struct reply {
     nmzp_error e;
 } reply;
 
+/* a model's summary from a server's answer (models.create, models.grow), as `new` prints it locally */
+void remote_print_summary(const nmzp_val *v);
 /* the connection (made when first needed; a password login asks for the password then) */
 nmzp_client *remote_client(cli_state *st);
 /* "op" and, for operations in a project, "project" (the selected one) */

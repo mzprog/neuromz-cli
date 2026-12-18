@@ -88,6 +88,29 @@ void cli_print_text_line(const char *line, long long params) {
     cli_json_str("line", line);
 }
 
+/* a model's summary as `new` prints it: a text model in one line, others in two */
+void cli_print_net_summary(nmz_net *net) {
+    int k, n_l = nmz_net_layer_count(net);
+    char **descs = calloc((size_t)n_l + 1, sizeof *descs), buf[256], train[512];
+    const char **types = calloc((size_t)n_l + 1, sizeof *types);
+    for (k = 0; descs && types && k < n_l; k++) {
+        nmz_layer_describe(nmz_net_layer(net, k), buf, sizeof buf);
+        descs[k] = cli_strdup(buf);
+        types[k] = nmz_layer_type(nmz_net_layer(net, k));
+    }
+    nmz_train_describe(nmz_net_train_config(net), train, sizeof train);
+    if (nmz_net_text_line(net, buf, sizeof buf) > 0) { /* a text model: one line */
+        cli_print_text_line(buf, (long long)nmz_net_param_count(net));
+        cli_json_int("params", (long long)nmz_net_param_count(net));
+        cli_json_str("loss", nmz_loss_name(nmz_net_loss_kind(net)));
+    } else if (descs && types)
+        cli_print_new_summary((const char *const *)descs, types, n_l, (long long)nmz_net_param_count(net),
+                              nmz_loss_name(nmz_net_loss_kind(net)), train);
+    for (k = 0; descs && k < n_l; k++) free(descs[k]);
+    free(descs);
+    free(types);
+}
+
 static int device_ready(void *user) {
     new_ctx *c = (new_ctx *)user;
     if (cli_device_apply(c->st)) {
@@ -616,27 +639,7 @@ int cmd_new(cli_state *st, int argc, char **argv) {
         return cli_fail("cannot write %s", why);
     }
     cli_replace_net(st, net, path[0] ? path : NULL);
-    { /* the summary */
-        int k, n_l = nmz_net_layer_count(net);
-        char **descs = calloc((size_t)n_l + 1, sizeof *descs), buf[256], train[512];
-        const char **types = calloc((size_t)n_l + 1, sizeof *types);
-        for (k = 0; descs && types && k < n_l; k++) {
-            nmz_layer_describe(nmz_net_layer(net, k), buf, sizeof buf);
-            descs[k] = cli_strdup(buf);
-            types[k] = nmz_layer_type(nmz_net_layer(net, k));
-        }
-        nmz_train_describe(nmz_net_train_config(net), train, sizeof train);
-        if (nmz_net_text_line(net, buf, sizeof buf) > 0) { /* a text model: one line */
-            cli_print_text_line(buf, (long long)nmz_net_param_count(net));
-            cli_json_int("params", (long long)nmz_net_param_count(net));
-            cli_json_str("loss", nmz_loss_name(nmz_net_loss_kind(net)));
-        } else if (descs && types)
-            cli_print_new_summary((const char *const *)descs, types, n_l, (long long)nmz_net_param_count(net),
-                                  nmz_loss_name(nmz_net_loss_kind(net)), train);
-        for (k = 0; descs && k < n_l; k++) free(descs[k]);
-        free(descs);
-        free(types);
-    }
+    cli_print_net_summary(net);
     if (path[0]) {
         printf("Saved to %s (`save` writes it again)\n", path);
         cli_json_file(path);

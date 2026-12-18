@@ -35,6 +35,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `models grow [NAME] --add N [--as NEW]`: N Transformer blocks after the
+  last, each passing its input through, so the model computes what it did
+  and training goes on from its level (the old weights keep their optimizer
+  state); a new version, or a new model with `--as`. Locally NAME is a file
+  (default `-m`). The summary shows the new blocks and parameters.
 - `train` on a server cuts data larger than the server's limits into parts
   and trains them as a plan of stages (`--no-split`: one job as before);
   `train FOLDER` trains its files; `--stages` has no 64-file limit; the plan
@@ -75,6 +80,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A window option (`--series`, `--window-scale`, `--scale-columns`,
+  `--scale-only`, `--window-rows`, `--stride`, `--horizon`, `--scale-ref`,
+  `--scale-targets`, `--val-window-rows`) without `--window` is an error
+  naming it; it was ignored without a word.
 - `~/` and `@~/` in paths, also quoted and in list files.
 - `status MODEL` shows only the current model's jobs.
 - Ctrl-C during `generate`, here or on a server, stops the generation and

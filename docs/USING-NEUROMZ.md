@@ -165,6 +165,7 @@ neuromz --profile work token create ci --scope read   # an API token for scripts
 | `jobs show ID` / `jobs cancel ID` / `jobs retry ID` | one job; retry runs a failed, cancelled or interrupted job again (`jobs wait\|output\|delete`, `batch ...`: section 7) |
 | `datasets list` / `datasets upload FILE...` / `datasets delete NAME...` | the project's datasets (`upload [--format csv\|nmzd\|text]`: section 7) |
 | `datasets derive NEW --from OLD --columns-file FILE` | a new dataset on the server: OLD (CSV) with FILE's columns replacing those of the same names or added; OLD unchanged |
+| `models grow [NAME] --add N [--as NEW]` | N Transformer blocks added after the last, each passing its input through: the same outputs, and training goes on from there; a new version, or the new model NEW (locally NAME is a file, default `-m`) |
 | `models list` / `models rename OLD NEW` / `models delete [--latest] NAME...` | the project's models; `rename` gives a model and its saved versions a new name (`OLD@stage1` becomes `NEW@stage1`) and keeps them in the server's store; `delete NAME` removes it with its saved versions, `NAME@LABEL` one version, `--latest NAME` goes back to the newest version; `new ... --overwrite` replaces one |
 | `project create\|list\|show\|delete\|use` | projects (`create NAME --owner USER`; `delete --force` with their contents; `use -` forgets the choice) |
 | `grant USER ROLE` / `revoke USER` | members of the current (or `--project`) project |

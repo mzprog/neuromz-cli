@@ -487,6 +487,14 @@ check 1 "give it with --val-file" "$B" -m "$T/w.nmz" train "$T/split.csv" --wind
 check 0 "windows of 6 rows x 2 features" "$B" --verbose -m "$T/w.nmz" train "$T/ser.csv" --window 6 --inputs open,close --targets next \
     --series sym --window-scale minmax:-1,1 --scale-columns close --scale-only open --scale-targets diff --epochs 1
 check 1 "LO < HI" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6 --inputs open,close --targets next --window-scale minmax:1,1
+# 2.2: a window option without --window is an error naming it, in every command that reads data
+for o in "--series sym" "--window-scale last" "--scale-columns close" "--scale-only open" "--window-rows tr" "--stride 2" \
+    "--horizon 1" "--scale-ref close" "--scale-targets same" "--val-window-rows va"; do
+    check 1 "^error: ${o%% *} needs --window N$" "$B" -m "$T/w.nmz" train "$T/ser.csv" --inputs open,close --targets next $o --epochs 1
+done
+for c in "test $T/ser.csv" "predict --data $T/ser.csv" "show sample 1 --data $T/ser.csv"; do
+    check 1 "^error: --series needs --window N$" "$B" -m "$T/w.nmz" $c --inputs open,close --targets next --series sym
+done
 check 1 "both a scale column and a scale-only column" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6 --inputs open,close \
     --targets next --window-scale minmax --scale-only close --epochs 1
 check 0 "groups" sh -c "\"$B\" --json -m '$T/w.nmz' show importance --data '$T/ser.csv' --window 6 --inputs open,close --targets next --series sym --window-scale last --scale-ref close --scale-targets same --groups features --repeats 2"
@@ -554,6 +562,27 @@ check 0 " 5\. " "$B" -m "$T/n.nmz" generate --count 5 --data examples/names_en.t
 "$B" -m "$T/n.nmz" generate --seed 7 --count 3 >"$T/g1" 2>&1
 "$B" -m "$T/n.nmz" generate --seed 7 --count 3 >"$T/g2" 2>&1
 check 0 "" cmp "$T/g1" "$T/g2"                     # same seed, same names
+# 2.2: models grow: Transformer blocks that pass their input through: the same test loss and the same names; a
+# new model with --as, in place without; a model without blocks, --add 0 and a taken --as refused
+check 0 "^text 16 -> embed 16 -> block 16 -> block 16 -> out 53 " "$B" new text 16 16:embed 16 16 53:out --vocab examples/names_en.txt --items --seed 42 -o "$T/gr.nmz"
+check 0 "^Trained" "$B" -m "$T/gr.nmz" train examples/names_en.txt --limit 300 --epochs 2 -o "$T/gr.nmz"
+"$B" -m "$T/gr.nmz" test examples/names_en.txt --limit 300 2>&1 | grep -o "loss [0-9.e-]*" >"$T/gr-t1"
+"$B" -m "$T/gr.nmz" generate --seed 7 --count 3 >"$T/gr-g1" 2>&1
+check 0 "^Model $(abs_pat "$T/gr2.nmz"): $(abs_pat "$T/gr.nmz") with 2 blocks added$" "$B" -m "$T/gr.nmz" models grow --add 2 --as "$T/gr2.nmz"
+cp "$T/out" "$T/gr.out"
+check 0 "^text 16 -> embed 16 -> block 16 x4 -> out 53 " cat "$T/gr.out"
+"$B" -m "$T/gr2.nmz" test examples/names_en.txt --limit 300 2>&1 | grep -o "loss [0-9.e-]*" >"$T/gr-t2"
+"$B" -m "$T/gr2.nmz" generate --seed 7 --count 3 >"$T/gr-g2" 2>&1
+check 0 "" cmp "$T/gr-t1" "$T/gr-t2"
+check 0 "" cmp "$T/gr-g1" "$T/gr-g2"
+check 0 "^  layers  *text 16 -> embed 16 -> block 16 -> block 16 -> out 53$" "$B" -m "$T/gr.nmz" show   # --as: the source as it was
+check 0 "^Model $(abs_pat "$T/gr.nmz"): 1 block added$" "$B" models grow "$T/gr.nmz" --add 1
+cp "$T/out" "$T/gr.out"
+check 0 "block 16 x3 " cat "$T/gr.out"
+check 0 "^Trained" "$B" -m "$T/gr.nmz" train examples/names_en.txt --limit 300 --epochs 1
+check 1 "^error: --add N: the blocks to add, 1 .. 1000, not '0'$" "$B" -m "$T/gr.nmz" models grow --add 0
+check 1 "exists$" "$B" -m "$T/gr.nmz" models grow --add 1 --as "$T/gr2.nmz"
+check 1 "no Transformer blocks" "$B" -m "$T/n.nmz" models grow --add 1
 # 2.2: without --seed a new seed each run (--verbose prints it, and --seed N repeats it)
 "$B" -m "$T/n.nmz" generate --count 4 >"$T/g3" 2>&1
 "$B" -m "$T/n.nmz" generate --count 4 >"$T/g4" 2>&1
@@ -1227,6 +1256,31 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^Copied" "$B" --profile srv models copy sm-xor sm-copy --overwrite
     check 1 "read-only" "$B" --profile srv models copy sm-xor sm-copy@x
     check 0 "Deleted model sm-copy" "$B" --profile srv models delete sm-copy
+    # 2.2: models grow on the server: the same test loss and names, a new version; --as a new model; refusals
+    check 0 "^text 16 -> embed 16 -> block 16 -> block 16 -> out 96 " "$B" --profile srv new text 16 16:embed 16 16 96:out --vocab ascii --items --seed 42 --name sm-gr
+    check 0 "^Trained" "$B" --profile srv -m sm-gr train examples/names_en.txt --limit 300 --epochs 2
+    "$B" --profile srv -m sm-gr test examples/names_en.txt --limit 300 2>&1 | grep -o "loss [0-9.e-]*" >"$T/sgr-t1"
+    "$B" --profile srv -m sm-gr generate --seed 7 --count 3 2>&1 | grep -v "generated on" >"$T/sgr-g1"
+    check 0 "^Model sm-gr: 2 blocks added, version [0-9]* on " "$B" --profile srv models grow sm-gr --add 2
+    cp "$T/out" "$T/sgr.out"
+    check 0 "^text 16 -> embed 16 -> block 16 x4 -> out 96 " cat "$T/sgr.out"
+    "$B" --profile srv -m sm-gr test examples/names_en.txt --limit 300 2>&1 | grep -o "loss [0-9.e-]*" >"$T/sgr-t2"
+    "$B" --profile srv -m sm-gr generate --seed 7 --count 3 2>&1 | grep -v "generated on" >"$T/sgr-g2"
+    check 0 "" cmp "$T/sgr-t1" "$T/sgr-t2"
+    check 0 "" cmp "$T/sgr-g1" "$T/sgr-g2"
+    check 0 "^Model sm-gr2: sm-gr with 1 block added, on " "$B" --profile srv -m sm-gr models grow --add 1 --as sm-gr2
+    cp "$T/out" "$T/sgr.out"
+    check 0 "block 16 x5 " cat "$T/sgr.out"
+    check 1 "already\|exists\|conflict" "$B" --profile srv models grow sm-gr --add 1 --as sm-gr2
+    check 1 "no Transformer blocks" "$B" --profile srv models grow sm-xor --add 1
+    check 1 "^error: --add N: the blocks to add, 1 .. 1000, not '0'$" "$B" --profile srv models grow sm-gr --add 0
+    check 0 "^Trained" "$B" --profile srv -m sm-gr2 train examples/names_en.txt --limit 300 --epochs 1
+    check 0 "Deleted model sm-gr2" "$B" --profile srv models delete sm-gr2
+    check 0 "Deleted model sm-gr" "$B" --profile srv models delete sm-gr
+    # 2.2: a window option without --window, on the server
+    for c in "train examples/xor.csv --epochs 1" "test examples/xor.csv" "predict --data examples/xor.csv" "show sample 1 --data examples/xor.csv"; do
+        check 1 "^error: --series needs --window N$" "$B" --profile srv -m sm-xor $c --inputs 0-1 --targets 2 --series 0
+    done
     check 0 "^Copied $T/xor.nmz to the new model $T/xc.nmz$" "$B" --profile local models copy "$T/xor.nmz" "$T/xc.nmz"
     check 1 "exists (--overwrite replaces it)" "$B" --profile local models copy "$T/xor.nmz" "$T/xc.nmz"
     check 0 "^Network " "$B" --profile local -m "$T/xc.nmz" show

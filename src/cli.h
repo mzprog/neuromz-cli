@@ -140,6 +140,7 @@ typedef struct cli_data_opts {
     int inputs_only; /* prediction: target columns are not needed */
     int want_names;  /* through a table, for the input names (importance groups) */
     int learn_classes; /* training data: a new model takes its class labels (nmz_dataset_match_classes) */
+    const char *window_option; /* the first window option given (--series, --stride, ...): each needs --window */
 } cli_data_opts;
 void cli_print_train_head(int cancelled, int converged, int early, long epochs, long best, double loss, double target);
 int cli_groups_arg(const char *spec, char **out);
@@ -165,6 +166,7 @@ void cli_stderr_line(const char *line);
 void cli_data_defaults(cli_data_opts *d);
 int cli_data_used(const cli_data_opts *d);
 int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d); /* 1 consumed, 0 not, -1 bad */
+int cli_data_check(const cli_data_opts *d); /* the options together: 1 = refused (said) */
 int cli_is_nmzd(const char *path);
 char *cli_read_file(const char *path, size_t *n); /* the whole file, NUL-terminated; NULL on failure */
 void cli_gen_session_drop(cli_state *st);       /* before the net changes or another command uses it */
@@ -417,6 +419,7 @@ extern volatile sig_atomic_t cli_ctrl_c;
 void cli_catch_ctrl_c(int on);
 void cli_print_new_summary(const char *const *descs, const char *const *types, int n, long long params, const char *loss,
                            const char *train); /* two lines */
+void cli_print_net_summary(nmz_net *net); /* as `new` prints it */
 
 /* commands.c */
 /* Run one command (argv[0] is the command name). Returns 0 on success. */

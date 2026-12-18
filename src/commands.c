@@ -1508,7 +1508,7 @@ static const struct {
      "  (also test, predict --data, show importance) puts a job into it; `list` and `show progress-status` show each batch's jobs and mini-batches; `show B`\n"
      "  lists its jobs; `cancel B` stops its queued and running jobs; `delete B` forgets a finished batch and\n"
      "  its jobs. (--batch N is something else: the mini-batch size of training.)"},
-    {"models", "models list | models copy SRC DST [--overwrite] | models rename OLD NEW | models delete [--latest] NAME...",
+    {"models", "models list | models copy SRC DST [--overwrite] | models grow [NAME] --add N [--as NEW] | models rename OLD NEW | models delete [--latest] NAME...",
      "The models on the server (remote mode), in the current project: `list` shows each one's version,\n"
      "  size, owner and storage (server, or client: kept until downloaded, then by retention). `delete NAME`\n"
      "  removes the model and its saved versions (NAME@stage1, NAME@checkpoint ...); `delete NAME@LABEL` one\n"
@@ -1518,9 +1518,11 @@ static const struct {
      "  versions the new name (OLD@stage1 becomes NEW@stage1) and keeps them in the server's store (a client\n"
      "  model becomes a named server model); refused while a job uses them or when NEW is taken. `copy SRC DST`\n"
      "  makes DST a new, trainable model from SRC, a model or a version (NAME@stage15); locally SRC and DST\n"
-     "  are files. Use one with\n"
-     "  -m NAME or `load NAME`; `save FILE` downloads it (the only command that does: `show` describes it\n"
-     "  without the weights)."},
+     "  are files. `grow NAME --add N` adds N Transformer blocks after the last, made as it is, each passing\n"
+     "  its input through: the outputs stay the same and training goes on from where it was (the old weights\n"
+     "  keep their optimizer state); a new version, or with --as NEW a new model. Locally NAME is a file (-m).\n"
+     "  Use one with -m NAME or `load NAME`; `save FILE` downloads it (the only command that does: `show`\n"
+     "  describes it without the weights)."},
     {"project", "project create NAME [--owner USER] | project list | project show [NAME] | project delete NAME [--force] | project use NAME|-",
      "Projects group a server's models and datasets (users mode). `create` makes one (you, or --owner USER, own\n"
      "  it); `list` and `show` give its members and their roles; `delete` removes an empty one (--force: with\n"
@@ -1675,7 +1677,7 @@ static const struct {
     {"Server", "plans", "training in stages: --stages, data cut to the server's limits, one schedule"},
     {"Server", "jobs", "the server's jobs: list, show, wait, output, cancel, retry, delete"},
     {"Server", "datasets", "datasets on the server: list, upload, delete"},
-    {"Server", "models", "models on the server: list, copy, rename, delete"},
+    {"Server", "models", "models on the server: list, copy, grow, rename, delete"},
     {"Server", "batch", "groups of jobs: create, list, show, cancel, delete"},
     {"Server", "project", "projects: create, list, show, delete, use"},
     {"Server", "grant", "give a user a role in a project (revoke takes it back)"},
