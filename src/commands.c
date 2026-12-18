@@ -1583,11 +1583,15 @@ static const struct {
      "A network on images: CxHxW (channels x height x width, 3x32x32) or HxW (one channel, 28x28).\n"
      "    new 28x28 8:conv:k=3 8:pool:k=2 10\n"
      "    new 3x32x32 16:conv:k=3:pad=same:relu 16:bn 16:pool:k=2 10:softmax\n"
+     "    new 3x32x32 256:patch:k=16 256 256 10:softmax   squares, Transformer blocks\n"
      "  Every layer is one argument, NUMBER:type:option=value (only options have defaults):\n"
      "    F:conv:k=K[:stride=S][:pad=P|same][:ACT][:INIT]   F filters, K = 3 or 3x5, e.g. 8:conv:k=3:relu\n"
      "    C:pool:k=K[:stride=S][:avg|:max]   pooling (max by default), K = 2 or 2x1; C = the channels in\n"
      "    W:bn, W:dropout:rate=R, 'W:res(LAYER,...)'   as for numbers (`help new numbers`), W the channels\n"
      "    N[:ACT][:INIT]             dense layers last, the last one the output; a flatten comes before them\n"
+     "    D:patch:k=K[:pos=...][:ACT]   first: KxK squares (H, W multiples of K), each to D numbers with a\n"
+     "                 learned position; then blocks of D as in series (`help new series`). Before the\n"
+     "                 output, the mean over the squares (or write D:mean|D:last, then dense layers)\n"
      "  activations: linear sigmoid tanh relu leaky_relu[=ALPHA] softmax gelu gelu_tanh; inits: auto xavier he\n"
      "  Presets: mnist-cnn cifar10-cnn (new --preset NAME; `help preset`)"},
     {"series", "new STEPSxFEATURES [W:proj] LAYER... W:last|W:mean HEAD... [options]",

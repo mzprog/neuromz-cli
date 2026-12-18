@@ -428,6 +428,7 @@ taken is refused unless `--overwrite`.
 | pooling | `C:pool:k=K[xL][:stride=S[xT]][:avg\|:max]` — C, the channels it receives (max by default; the stride is the window unless given) |
 | `W:bn`, `W:dropout:rate=R` | batch normalisation (`W:bn[:momentum=M][:eps=E]`) and dropout; W is the width (channels) they receive. A flatten is inserted automatically before a dense layer after maps |
 | residual | `'W:res(LAYER,LAYER,...)'`: y = x + f(x), f the layers in order, W the width it keeps (quote it in a shell) |
+| image squares | `D:patch:k=K[:pos=learned\|sin\|none][:ACT]`, first: the image's K×K squares (H and W multiples of K), each to D numbers with a learned position, then blocks of D, as in time series; the mean over the squares before the output unless `D:mean` or `D:last` is written (then dense layers may follow). `new 3x32x32 256:patch:k=16 256 256 10:softmax` |
 | time series | input `STEPSxFEATURES` (`32x4`): `D:proj[:pos=learned\|sin\|none][:ACT]` (first, optional: each step's features to the width D, with positions), `W` blocks, `W:rnn`/`W:lstm`/`W:gru`, then `W:last` or `W:mean` ([T, W] → [W]) and the dense head |
 | text models | `new text LENGTH WIDTH:embed[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`, e.g. `new text 320 64:embed 64 64 96:out --length 120 --end "_agent_done_"`: the length (the context), embed (the width, with positions), a plain number a Transformer block of that width (`:heads=H`, `:ff=F`, `:head_dim=K`, `:gelu\|gelu_tanh\|relu`, `:dropout=R`), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `W:dropout:rate=R`, and the output, whose number is the vocabulary's size; `--vocab ascii\|FILE`, `--bpe N` (learn a tokenizer from `--vocab FILE`) or `--tokenizer DIR\|FILE.nmz`; `--length`, `--temperature`, `--end` stored for `generate` |
 | Transformer blocks (time series) | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|gelu_tanh\|relu][:dropout=R]`, as in text models: one head per 64 of width by default, `:heads=H` alone H heads of width/H, `:head_dim=K` alone width/K heads of K (K must divide the width), both as written, after `D:proj` (e.g. `new 64x4 32:proj 32:heads=4 32:last 1`) |
@@ -580,6 +581,7 @@ command that computes (a server with the capability `gpu-driver`), and
 
 ```sh
 neuromz -m iris.nmz test iris.csv                 # loss, accuracy, confusion matrix
+neuromz -m big.nmz test notes.txt --batch 4       # 4 sequences a pass (without it: as many as fit the memory)
 neuromz -m iris.nmz predict 5.1 3.5 1.4 0.2       # one sample, raw values (the model normalises)
 neuromz -m m.nmz predict --sample 3 --data mnist:test
 neuromz -m story.nmz generate --length 200 --temperature 0.8 --top-k 40 --seed 1

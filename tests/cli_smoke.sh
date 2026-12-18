@@ -511,6 +511,16 @@ check 0 "predicted class" "$B" -m "$T/img.nmz" predict --sample 4 --data "$T/img
 check 0 "^Training: optimizer sgd, schedule step, step-size 2, gamma 0.5 " "$B" -m "$T/img.nmz" set optimizer sgd schedule step step-size 2 gamma 0.5
 check 0 "Saved" "$B" -m "$T/img.nmz" save "$T/img2.nmz" --no-optimizer
 check 0 "accuracy" "$B" -m "$T/img.nmz" test "$T/img.csv" --limit 10
+# an image's squares: patches, Transformer blocks, the mean over the squares
+check 0 "patches 1x4x4->4x4 .* the image cut into 4 squares of 2x2" "$B" new --explain 1x4x4 8:patch:k=2 8 2:softmax --seed 5 -o "$T/pt.nmz"
+check 0 "^  \[layer 4\]  time_mean 4x8->8" "$B" -m "$T/pt.nmz" show
+check 0 "accuracy" "$B" -m "$T/pt.nmz" train "$T/img.csv" --epochs 20 -o "$T/pt.nmz"
+check 0 "Adam state stored" "$B" -m "$T/pt.nmz" show
+check 0 "PASS" "$B" -m "$T/pt.nmz" gradcheck --sample 3 --data "$T/img.csv"
+check 0 "predicted class" "$B" -m "$T/pt.nmz" predict --sample 4 --data "$T/img.csv"
+check 0 "accuracy" "$B" -m "$T/pt.nmz" test "$T/img.csv"
+check 1 "'8:patch:k=3': the image is 4x4, not a multiple of k=3" "$B" new 1x4x4 8:patch:k=3 8 2
+check 1 "'8:patch:k=2:frob': patch takes k=K, pos=" "$B" new 1x4x4 8:patch:k=2:frob 8 2
 check 0 "max epochs  *3  *\[yours\]" "$B" new --preset mnist-cnn --explain
 check 0 "^Network: " "$B" new --preset mnist-mlp
 check 1 "no preset named 'imagenet'" "$B" new --preset imagenet
@@ -1156,7 +1166,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^Network: " "$B" --profile srv new 2 4 1 --seed 1 --name sm-pw
     "$B" --profile srv -m sm-pw train examples/xor.csv "$T/m1.csv" examples/xor.csv --inputs 0-1 --targets 2 --epochs 2 \
         --stages --detach >"$T/pw.out" 2>&1
-    check 0 "after j[0-9]*); detached" cat "$T/pw.out"   # a waiting stage: the job it runs after
+    check 0 "after j[0-9]*); detached\|has succeeded on .*; detached" cat "$T/pw.out"   # a waiting stage: the job it runs after (or done already)
     check 0 "^  stage 3/3  j[0-9]*  *@stage3  *succeeded  loss [0-9.e-]*  [0-9.]*s$" "$B" --profile srv jobs wait sm-pw
     cp "$T/out" "$T/pwait.out"
     check 0 "^Plan of model sm-pw on .*: 3 stages (batch b[0-9]*), [0-3] done" cat "$T/pwait.out"
@@ -1482,6 +1492,17 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "Saved model sm-conv" "$B" --profile srv -m sm-conv save "$T/conv-shown.nmz"
     check 0 "" sh -c "'$B' --profile srv -m sm-conv show filters | $NOHEAD >'$T/v-remote' &&
         '$B' --profile local -m '$T/conv-shown.nmz' show filters | $NOHEAD >'$T/v-local' && cmp '$T/v-remote' '$T/v-local'"
+    # a patch model trains on the server as it does here, and comes back as the same model
+    check 0 "^Network: " "$B" --profile srv new 1x4x4 8:patch:k=2 8 2:softmax --seed 5 --name sm-patch
+    "$B" new 1x4x4 8:patch:k=2 8 2:softmax --seed 5 -o "$T/pt-l.nmz" >/dev/null 2>&1
+    check 0 "" sh -c "'$B' --json --profile srv -m sm-patch train '$T/img.csv' --epochs 3 | grep -o '\"loss\": [-0-9.e]*' >'$T/pt-remote' &&
+        '$B' --json -m '$T/pt-l.nmz' train '$T/img.csv' --epochs 3 | grep -o '\"loss\": [-0-9.e]*' >'$T/pt-local' &&
+        test -s '$T/pt-local' && cmp '$T/pt-remote' '$T/pt-local'"
+    check 0 "Saved model sm-patch" "$B" --profile srv -m sm-patch save "$T/pt-r.nmz"
+    check 0 "" sh -c "'$B' --profile srv -m sm-patch predict --sample 4 --data '$T/img.csv' | grep '^predicted' >'$T/pt-remote' &&
+        '$B' -m '$T/pt-r.nmz' predict --sample 4 --data '$T/img.csv' | grep '^predicted' >'$T/pt-local' &&
+        test -s '$T/pt-local' && cmp '$T/pt-remote' '$T/pt-local'"
+    check 0 "accuracy" "$B" --profile srv -m sm-patch test "$T/img.csv"
     check 1 "show gates needs a text model with LSTM or GRU layers" "$B" --profile srv -m sm-xor show gates --text "ab"
     check 1 "show attention needs a Transformer text model" "$B" --profile srv -m sm-xor show attention --text "ab"
     check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" --profile srv new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --seed 42 --name sm-names

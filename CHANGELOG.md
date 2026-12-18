@@ -37,7 +37,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   effective batch.
 - `train --sample TEXT [--sample-length N]`: a continuation after each
   epoch, here and on a server; `jobs show` and `status` show it.
-- `test --batch N`: evaluation in passes of N rows, here and on a server.
+- `test --batch N`: evaluation in passes of N rows, here and on a server;
+  without it, passes that fit the memory (a large model's test was killed).
+- `D:patch:k=K` in image models: the squares of an image as a sequence for
+  Transformer blocks (`help new image`).
 - `jobs wait MODEL`: the model's plan in one live line (the stage, its
   progress and loss, the time left for the stage and the plan) and a line a
   stage as it ends.
