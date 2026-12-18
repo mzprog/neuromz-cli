@@ -528,11 +528,11 @@ Job j4 (train) is queued on server 127.0.0.1:6769; detached: `jobs wait j4` foll
 $ neuromz jobs list
 => server 127.0.0.1:6769 (test)
 Jobs on server 127.0.0.1:6769 (4 in all, newest first):
-  job      type        state       progress                       model              dataset            created
-  j4       train       queued      0/? mini-batches               iris               iris-train-csv-c62f436bfe 2026-12-12 13:16
-  j3       train       running     5/292 mini-batches (2%)        names              names-en-txt-ee168df922 2026-12-12 13:16
-  j2       train       succeeded   4/20 mini-batches (20%)        iris               iris-train-csv-c62f436bfe 2026-12-12 13:16
-  j1       train       succeeded   2372/20000 mini-batches (12%)  iris               iris-train-csv-c62f436bfe 2026-12-12 13:16
+  job     type       state       progress               model              dataset                  created
+  j4      train      queued      next                   iris               iris-train-csv-c62f436bf 12-12 13:16
+  j3      train      running     2%, 1m 52s left        names              names-en-txt-ee168df922  12-12 13:16
+  j2      train      succeeded   done in 0.4s           iris               iris-train-csv-c62f436bf 12-12 13:16
+  j1      train      succeeded   done in 3.1s           iris               iris-train-csv-c62f436bf 12-12 13:16
 
 $ neuromz jobs wait j3 j4
 => server 127.0.0.1:6769 (test)
@@ -556,14 +556,30 @@ $ neuromz -m iris train wide.csv --inputs 0-3 --targets 4 --detach
 error: job j5 (train) failed on server 127.0.0.1:6769: wide.csv has 4 input(s) and 1 target value(s) per sample, but the model has 4 input(s) and 3 output(s)
 ```
 
-Progress counts mini-batches of the job's maximum (a run that converges
-early, as j1, ends below 100%). `jobs show ID` prints one job with its
-setup time and result; `jobs wait ID…` follows each job to its end and
+The list has one line a job: a running job's part done and time left, a
+finished one's time, a waiting one's reason (`after j7`: the earlier job
+on its model). `jobs show ID` prints one job with what it waits for, its
+error, batch, tags, setup time and result; `jobs wait ID…` follows each job to its end and
 exits with 0 only when all succeeded. On a terminal it shows the job's
 progress line while it waits, updated in place, as an attached `train`
 does: a training job's epoch (and how far into it), loss, validation loss
 and time; a predict job's rows; an importance job's passes; while the job
 is queued, why. `jobs show ID --follow` does the same for one job.
+
+`jobs wait MODEL` follows a model's plan (`train ... --stages`, or data
+the server cut into parts) in one live line, and prints a line a stage as
+it ends:
+
+```
+$ neuromz jobs wait pw
+Plan of model pw on server 127.0.0.1:6769: 6 stages (batch b4), 0 done
+  stage 1/6  j25     @stage1    succeeded  loss 0.205504  val 0.197076  2.2s
+  stage 2/6  j26     @stage2    succeeded  loss 0.195751  val 0.197076  2.3s
+  stage 3/6  42%  epoch 3/6  training 53%  1.1s left, plan 9.9s  loss 0.21959
+```
+
+The plan's time left is the stage's and the stages after it at the pace
+of those done.
 
 ### Batches
 
@@ -588,10 +604,10 @@ $ neuromz show progress-status
 Progress on server 127.0.0.1:6769:
   batch b2     running     jobs 0/3 finished, 627/1200+ mini-batches  three seeds
 Jobs on server 127.0.0.1:6769 (7 in all, newest first):
-  job      type        state       progress                       model              dataset            created
-  j10      train       queued      0/? mini-batches               iris-s3            iris-train-csv-c62f436bfe 2026-12-01 06:14  in batch b2
-  j9       train       queued      0/? mini-batches               iris-s2            iris-train-csv-c62f436bfe 2026-12-01 06:14  in batch b2
-  j8       train       running     627/1200 mini-batches (52%)    iris-s1            iris-train-csv-c62f436bfe 2026-12-01 06:14  in batch b2
+  job     type       state       progress               model              dataset                  created
+  j10     train      queued      waiting                iris-s3            iris-train-csv-c62f436bf 12-01 06:14
+  j9      train      queued      waiting                iris-s2            iris-train-csv-c62f436bf 12-01 06:14
+  j8      train      running     52%, 41s left          iris-s1            iris-train-csv-c62f436bf 12-01 06:14
   …
 
 $ neuromz jobs wait j8 j9 j10
@@ -662,18 +678,16 @@ reason:
 $ neuromz jobs cancel j15
 => server 127.0.0.1:6769 (test)
 Cancelling job j15:
-  j15      train       cancelling  320/384 mini-batches (83%)     names              names-en-txt-ee168df922 2026-12-12 13:16
+  j15     train      cancelling  83%, 4.1s left         names              names-en-txt-ee168df922  12-12 13:16
            attempt 1, project default, owner admin
 
 $ neuromz jobs list --limit 3
 => server 127.0.0.1:6769 (test)
 Jobs on server 127.0.0.1:6769 (7 in all, newest first):
-  job      type        state       progress                       model              dataset            created
-  j17      train       cancelled   0/? mini-batches               names              names-en-txt-ee168df922 2026-12-01 06:14  in batch b1
-           cancelled: job j16, ahead of it on model names, was cancelled
-  j16      train       cancelled   0/? mini-batches               names              names-en-txt-ee168df922 2026-12-01 06:14
-           cancelled: job j15, ahead of it on model names, was cancelled
-  j15      train       cancelled   320/384 mini-batches (83%)     names              names-en-txt-ee168df922 2026-12-01 06:14
+  job     type       state       progress               model              dataset                  created
+  j17     train      cancelled   -                      names              names-en-txt-ee168df922  12-01 06:14
+  j16     train      cancelled   -                      names              names-en-txt-ee168df922  12-01 06:14
+  j15     train      cancelled   stopped at 83%         names              names-en-txt-ee168df922  12-01 06:14
   ... more: --limit N shows more
 ```
 

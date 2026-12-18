@@ -466,7 +466,7 @@ static int on_event(void *user, const char *event, long long seq, const nmzp_val
             long long e = 0;
             double su = 0;
             char setup[48] = "";
-            if (nmzp_get_num(j, "setup_s", &su)) snprintf(setup, sizeof setup, " (after %.2fs of setup)", su);
+            if (nmzp_get_num(j, "setup_s", &su)) snprintf(setup, sizeof setup, " (after %s of setup)", CLI_DUR(su));
             if (cli_verbose())
                 printf("  running on device %s%s%s%s\n", nmzp_get_str(j, "device") ? nmzp_get_str(j, "device") : "?", setup,
                        cfg ? ": " : "", cfg ? cfg : "");
@@ -484,9 +484,7 @@ static int on_event(void *user, const char *event, long long seq, const nmzp_val
         }
     } else if (!strcmp(event, "batch") && !s->quiet) { /* live, a few a second: the epoch running, and its phase */
         long long ep = 0;
-        const char *phase = nmzp_get_str(j, "phase");
         nmzp_get_int(j, "epoch", &ep);
-        if (phase && !strcmp(phase, "saving") && ep > 1) ep--; /* (the run's epochs are done) */
         s->line.loss = num_or_nan(j, "loss");
         prog_train(&s->line, (long)ep, j);
     } else if (!strcmp(event, "epoch") && !s->quiet) {
@@ -583,7 +581,7 @@ static const char *const k_known_caps[] = {
     "upload-resume",  "importance-outputs", "data-windows-2", "train-curriculum", "model-queue",   "build-id",
     "gpu-driver",     "nmzd-f64",       "upload-zstd",    "generate-2",      "generate-stream",   "model-cache",
     "train-updates",  "job-phases",     "checkpoint-minutes", "train-plans", "train-accumulate", "train-resume",
-    "train-sample",   "test-batch",
+    "train-sample",   "test-batch",       "model-copy",
     NULL};
 
 int cli_server_lacks(cli_state *st, char *out, size_t n) {
@@ -798,7 +796,8 @@ static void draw_status(cli_prog *p, const nmzp_val *v) {
     long long done = 0, total = 0;
     if (!state) return;
     if (!strcmp(state, "queued") || !strcmp(state, "held")) {
-        snprintf(text, sizeof text, "%s%s%s", state, waiting ? ": " : "", waiting ? waiting : "");
+        if (nmzp_get_str(v, "after")) snprintf(text, sizeof text, "%s, after %s", state, nmzp_get_str(v, "after"));
+        else snprintf(text, sizeof text, "%s%s%s", state, waiting ? ": " : "", waiting ? waiting : "");
         cli_prog_text(p, text, 0);
         return;
     }
@@ -817,9 +816,10 @@ static void draw_status(cli_prog *p, const nmzp_val *v) {
         p->max_epochs = (int)eps;
         p->loss = num_or_nan(pr, "loss");
         p->val = num_or_nan(pr, "val_loss");
-        if (nmzp_get_str(pr, "phase")) /* the epoch running (saving: the last one done) */
-            prog_train(p, (long)ep + (strcmp(nmzp_get_str(pr, "phase"), "saving") ? 1 : 0), pr);
-        else if (b > 0 && b < bs) cli_prog_batch(p, (long)ep + 1, (long)b, (long)bs); /* within the next epoch */
+        /* "epoch" is the epochs done: the one running is the next (the line keeps it within the run, and never
+         * moves back when the status catches an epoch's end before its phase) */
+        if (nmzp_get_str(pr, "phase")) prog_train(p, (long)ep + 1, pr);
+        else if ((b > 0 && b < bs) || ep == 0) cli_prog_batch(p, (long)ep + 1, (long)b, (long)bs); /* within the next */
         else cli_prog_phase(p, (long)ep, "", 0, 0); /* at the end of one (an older server does not say more) */
         return;
     }
@@ -873,7 +873,8 @@ static int print_detached(cli_state *st, const char *jid, const char *what, int 
         waiting = nmzp_get_str(rp.v, "waiting");
         snprintf(state, sizeof state, "%s", s ? s : "queued");
         why[0] = '\0';
-        if (waiting) snprintf(why, sizeof why, " (%s)", waiting);
+        if (nmzp_get_str(rp.v, "after")) snprintf(why, sizeof why, " (after %s)", nmzp_get_str(rp.v, "after"));
+        else if (waiting) snprintf(why, sizeof why, " (%s)", waiting);
         if (job_ended(state)) {
             const nmzp_val *e = nmzp_get(rp.v, "error");
             const char *msg = nmzp_get_str(e, "message"), *name = nmzp_get_str(e, "name");
@@ -1869,7 +1870,7 @@ static int r_step(cli_state *st, int argc, char **argv) {
         nmz_explain_trace(rec, st->net, &po, 1, NULL, cli_print_line, NULL); /* the events of the file, shown here */
         printf("Weights updated (step %lld). Loss before: %.6g\n", step, L);
     } else {
-        printf("step %lld done in %.2f s, loss %.4g -> %.4g\n", step, cli_now() - t0, L, L_after); /* one line */
+        printf("step %lld done in %s, loss %.4g -> %.4g\n", step, CLI_DUR(cli_now() - t0), L, L_after); /* one line */
         (void)weights;
     }
     cli_json_num("loss", L);
@@ -2413,7 +2414,7 @@ static int show_device_remote(cli_state *st) {
                 nmzp_get_int(h, "idle_release_minutes", &mins);
                 nmzp_get_num(h, "released_mb_total", &total);
                 char when[48] = "";
-                if (nmzp_get_num(h, "released_s", &ago) && ago >= 0) snprintf(when, sizeof when, ", %.0f s ago", ago);
+                if (nmzp_get_num(h, "released_s", &ago) && ago >= 0) snprintf(when, sizeof when, ", %s ago", CLI_DUR(ago));
                 if (rel && why && !strcmp(why, "request")) /* the reason the server gives */
                     printf("         holding: nothing (released by `release`%s; the next GPU job starts it again)\n", when);
                 else if (rel && why)
@@ -2427,10 +2428,10 @@ static int show_device_remote(cli_state *st) {
                     if (sessions) printf(" %lld chat session(s)", sessions);
                     printf("\n");
                 } else if (nmzp_get_num(h, "idle_s", &idle)) {
-                    printf("         holding: idle %.0f s", idle);
-                    if (nmzp_get_num(h, "release_in_s", &left)) printf(", released in %.0f s", left);
+                    printf("         holding: idle %s", CLI_DUR(idle));
+                    if (nmzp_get_num(h, "release_in_s", &left)) printf(", released in %s", CLI_DUR(left));
                     else printf(" (never released: gpu_idle_release_minutes = 0)");
-                    if (nmzp_get_num(h, "keep_alive_s", &keep)) printf(" (kept alive %.0f s more)", keep);
+                    if (nmzp_get_num(h, "keep_alive_s", &keep)) printf(" (kept alive %s more)", CLI_DUR(keep));
                     printf("\n");
                 } else
                     printf("         holding: nothing yet (no GPU job since the start)\n");
@@ -2619,6 +2620,194 @@ out:
     return rc;
 }
 
+/* -------------------------------------------------------------- jobs wait MODEL */
+
+/* a job's id, not a model's name: jN */
+static int is_job_id(const char *s) {
+    size_t k = 1;
+    if (s[0] != 'j' || !s[1]) return 0;
+    while (s[k] >= '0' && s[k] <= '9') k++;
+    return !s[k];
+}
+
+typedef struct stage_job {
+    char id[32];
+    long long k;    /* its place in the plan, 1-based */
+    double secs;    /* a finished one's time */
+    int finished;
+} stage_job;
+
+static int cmp_stage(const void *a, const void *b) {
+    long long x = ((const stage_job *)a)->k, y = ((const stage_job *)b)->k;
+    return x < y ? -1 : x > y;
+}
+
+/* a finished stage in one line: its version, its losses, its time (*secs, when it succeeded) */
+static int stage_end_line(cli_state *st, const stage_job *sj, long long n, double *secs) {
+    reply rp;
+    const char *state, *saved, *at;
+    const nmzp_val *res;
+    double loss = NAN, val = NAN, el = 0;
+    int ok;
+    if (job_status(st, sj->id, &rp)) return 1;
+    state = nmzp_get_str(rp.v, "state") ? nmzp_get_str(rp.v, "state") : "?";
+    saved = nmzp_get_str(rp.v, "version_saved");
+    at = saved ? strchr(saved, '@') : NULL;
+    res = nmzp_get(rp.v, "result");
+    nmzp_get_num(res, "loss", &loss);
+    nmzp_get_num(res, "val_loss", &val);
+    nmzp_get_num(nmzp_get(rp.v, "progress"), "elapsed_s", &el);
+    ok = !strcmp(state, "succeeded");
+    printf("  stage %lld/%lld  %-7s %-10s %s", sj->k, n, sj->id, at ? at : "-", state);
+    if (!isnan(loss)) printf("  loss %.6g", loss);
+    if (!isnan(val)) printf("  val %.6g", val);
+    if (ok) {
+        printf("  %s", CLI_DUR(el));
+        *secs = el;
+    }
+    else if (nmzp_get_str(nmzp_get(rp.v, "error"), "message")) printf(": %s", nmzp_get_str(nmzp_get(rp.v, "error"), "message"));
+    printf("\n");
+    fflush(stdout);
+    cli_json_begin_obj(NULL);
+    cli_json_str("job", sj->id);
+    cli_json_int("stage", sj->k);
+    cli_json_str("state", state);
+    if (!isnan(loss)) cli_json_num("loss", loss);
+    if (!isnan(val)) cli_json_num("val_loss", val);
+    cli_json_num("elapsed_s", el);
+    cli_json_end_obj();
+    reply_free(&rp);
+    return ok ? 0 : 1;
+}
+
+/* jobs wait MODEL: the model's plan (the stages of the batch of its oldest unfinished job, or else its waiting
+ * jobs in turn), followed in one live line (the stage, the job's own progress line, the time left for the stage
+ * and for the plan), and a line for each stage as it ends */
+static int wait_model(cli_state *st, const char *model) {
+    req r;
+    reply rp;
+    const nmzp_val *it, *first = NULL;
+    stage_job *sj = NULL;
+    long long n = 0, total;
+    int m = 0, i, bad = 0;
+    double sum = 0;
+    int nsum = 0;
+    char batch[64] = "";
+    begin(&r, "jobs.list");
+    nmzp_mw_kint(&r.w, "limit", 1000);
+    if (remote_call(st, &r, &rp)) {
+        int rc = server_error(st, &rp);
+        reply_free(&rp);
+        return rc;
+    }
+    it = nmzp_get(rp.v, "items");
+    for (i = it ? (int)it->n - 1 : -1; i >= 0; i--) { /* oldest first: the model's oldest unfinished job */
+        const nmzp_val *j = it->items[i];
+        int gone = 0;
+        nmzp_get_bool(j, "model_gone", &gone);
+        if (!gone && nmzp_get_str(j, "model") && !strcmp(nmzp_get_str(j, "model"), model) && nmzp_get_str(j, "state") &&
+            !job_ended(nmzp_get_str(j, "state"))) {
+            first = j;
+            break;
+        }
+    }
+    for (i = 0; !first && it && i < (int)it->n; i++) { /* none: its newest plan, ended (its stages' lines) */
+        const nmzp_val *j = it->items[i];
+        int gone = 0;
+        nmzp_get_bool(j, "model_gone", &gone);
+        if (!gone && nmzp_get_str(j, "model") && !strcmp(nmzp_get_str(j, "model"), model) &&
+            nmzp_get(nmzp_get(j, "stage"), "k"))
+            first = j;
+    }
+    if (!first) {
+        reply_free(&rp);
+        printf("Model %s on %s: no job running or waiting\n", model, cli_remote_where(st));
+        return 0;
+    }
+    if (nmzp_get(nmzp_get(first, "stage"), "k") && nmzp_get_str(first, "batch")) /* a plan: its batch */
+        snprintf(batch, sizeof batch, "%s", nmzp_get_str(first, "batch"));
+    sj = calloc(it->n, sizeof *sj);
+    if (!sj) {
+        reply_free(&rp);
+        return cli_fail("out of memory%s", NULL);
+    }
+    for (i = (int)it->n - 1; i >= 0; i--) {
+        const nmzp_val *j = it->items[i], *sg = nmzp_get(j, "stage");
+        const char *state = nmzp_get_str(j, "state") ? nmzp_get_str(j, "state") : "?";
+        int gone = 0;
+        nmzp_get_bool(j, "model_gone", &gone);
+        if (gone || !nmzp_get_str(j, "model") || strcmp(nmzp_get_str(j, "model"), model)) continue;
+        if (batch[0] ? !nmzp_get_str(j, "batch") || strcmp(nmzp_get_str(j, "batch"), batch) || !nmzp_get(sg, "k")
+                  : job_ended(state))
+            continue;
+        snprintf(sj[m].id, sizeof sj[m].id, "%s", nmzp_get_str(j, "id") ? nmzp_get_str(j, "id") : "?");
+        sj[m].finished = job_ended(state);
+        if (batch[0]) {
+            nmzp_get_int(sg, "k", &sj[m].k);
+            nmzp_get_int(sg, "n", &n);
+        } else {
+            sj[m].k = m + 1;
+        }
+        if (!strcmp(state, "succeeded") && nmzp_get_num(nmzp_get(j, "progress"), "elapsed_s", &sj[m].secs)) {
+            sum += sj[m].secs; /* the pace of the stages done */
+            nsum++;
+        }
+        m++;
+    }
+    reply_free(&rp);
+    qsort(sj, (size_t)m, sizeof *sj, cmp_stage);
+    total = batch[0] && n > 0 ? n : m;
+    {
+        int done = 0;
+        for (i = 0; i < m; i++) done += sj[i].finished;
+        if (batch[0]) printf("Plan of model %s on %s: %lld stages (batch %s), %d done\n", model, cli_remote_where(st), total,
+                          batch, done);
+        else printf("Model %s on %s: %d job%s to wait for\n", model, cli_remote_where(st), m, m == 1 ? "" : "s");
+    }
+    cli_json_str("model", model);
+    cli_json_begin_arr("stages");
+    for (i = 0; i < m; i++) {
+        cli_prog line;
+        if (sj[i].finished) { /* ended before: its line */
+            double el = -1;
+            bad |= stage_end_line(st, &sj[i], total, &el);
+            continue;
+        }
+        cli_prog_init(&line, 0, 1, 0, 0, 0);
+        snprintf(line.lead, sizeof line.lead, "stage %lld/%lld  ", sj[i].k, total);
+        detach_begin(st, sj[i].id);
+        for (;;) { /* the stage's status every second: on a terminal its line, the plan's time left after it */
+            reply sr;
+            const char *state;
+            int ended;
+            if (job_status(st, sj[i].id, &sr)) break;
+            state = nmzp_get_str(sr.v, "state");
+            ended = !state || job_ended(state);
+            if (!ended && line.tty) {
+                double per = nsum ? sum / nsum : line.frac >= 0.01 ? (cli_now() - line.t0) / line.frac : -1;
+                line.after = per >= 0 ? per * (double)(total - sj[i].k) : -1;
+                draw_status(&line, sr.v);
+            }
+            reply_free(&sr);
+            if (ended) break;
+            cli_sleep_ms(1000);
+        }
+        detach_end();
+        cli_prog_end(&line);
+        {
+            double el = -1;
+            bad |= stage_end_line(st, &sj[i], total, &el);
+            if (el >= 0) { /* the plan's pace, with this stage */
+                sum += el;
+                nsum++;
+            }
+        }
+    }
+    cli_json_end_arr();
+    free(sj);
+    return bad;
+}
+
 /* jobs wait ID...: each job followed to its end, its outcome printed as
  * the command that made it would; 0 when every one succeeded */
 /* jobs show ID --follow: the job's progress line, live, then its end as `jobs wait` says it */
@@ -2635,6 +2824,10 @@ int remote_jobs_wait(cli_state *st, int n, char **ids) {
     for (k = 0; k < n; k++) {
         follow s;
         nmzp_val *res;
+        if (!is_job_id(ids[k])) { /* a model: its plan */
+            ok += !wait_model(st, ids[k]);
+            continue;
+        }
         memset(&s, 0, sizeof s);
         s.quiet = 1; /* the line is watch_job's */
         s.every = 1;

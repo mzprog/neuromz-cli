@@ -536,7 +536,7 @@ static void step_summary(nmz_net *net, const float *before, double L, double L_a
         if (d > mx) mx = d;
     }
     free(after);
-    printf("step %ld done in %.2f s, loss %.4g -> %.4g\n", nmz_net_step(net), secs, L, L_after);
+    printf("step %ld done in %s, loss %.4g -> %.4g\n", nmz_net_step(net), CLI_DUR(secs), L, L_after);
     cli_json_int("step", nmz_net_step(net));
     cli_json_num("loss_after", L_after);
     cli_json_num("update_norm", sqrt(sq));
@@ -1334,7 +1334,7 @@ static const cmd k_cmds[] = {
      "  marked and --new-only skips them (the model stores its training file's path and a hash of each\n"
      "  item; --data FILE checks another list).\n"
      "  --temperature < 1 is safer/more repetitive, > 1 wilder; --top-k K samples among the K most\n"
-     "  likely characters only; the same --seed gives the same text.\n"
+     "  likely characters only. Each run differs; --seed N gives the same text again (--verbose prints the seed).\n"
      "  Transformers use a KV cache (one new position per step); past the context window (said at the start)\n"
      "  the newest half is kept and re-encoded. Ctrl-C stops the generation and comes back to the shell.\n"
      "  --context N uses a smaller window; --no-cache recomputes the whole window\n"
@@ -1459,20 +1459,23 @@ static const struct {
      "  (a second plan goes on at stage61 after stage60); `--label a,b,c` names them, one --label the last one.\n"
      "  A job running when the server stops goes on from its checkpoint (`--checkpoint-every`) when it\n"
      "  starts again, and the rest of the plan follows; `jobs show` says where it went on."},
-    {"jobs", "jobs list [--state S] [--queue-batch B] [--tag T] [--all-projects] [--limit N] | jobs show ID [--follow] | jobs wait|cancel|retry|delete ID... | jobs output ID [--out FILE] | jobs queue | jobs pause|resume ID | jobs move ID --first|--before ID2",
+    {"jobs", "jobs list [--state S] [--queue-batch B] [--tag T] [--all-projects] [--limit N] | jobs show ID [--follow] | jobs wait ID|MODEL... | jobs cancel|retry|delete ID... | jobs output ID [--out FILE] | jobs queue | jobs pause|resume ID | jobs move ID --first|--before ID2",
      "The jobs on the server (remote mode): training, predict (`predict --data`, `test --out`) and importance\n"
      "  jobs. A job command takes --tag T (repeatable, up to 4) and `jobs list --tag T` lists those; `jobs show\n"
      "  ID --follow` is `jobs wait ID`.\n"
      "  The queue: `jobs queue` lists the waiting jobs in the order they start; `jobs pause ID` holds a\n"
      "  waiting job back (it keeps its place, and its model's later jobs wait for it) until `jobs resume ID`;\n"
      "  `jobs move ID --first` or `--before ID2` changes its place. A running job is stopped with `jobs cancel`.\n"
-     "  jobs. `list` shows the newest first with their type, state and progress (mini-batches, rows or passes);\n"
+     "  jobs. `list` shows the newest first, one line each: type, state, progress (45%, 1m 20s left; after j7:\n"
+     "  the earlier job on its model; done in 2m 0s), model, dataset.\n"
      "  the count is of the jobs --state/--queue-batch let through. A job is queued, then preparing (reading\n"
      "  the model and the data, with the time so far), then running, then succeeded, failed or cancelled.\n"
      "  `show ID`: its record, the setup time and the result. `wait ID...`: follows each job to its end (on a\n"
      "  terminal with its progress line, updated in place: a training job's epoch, loss and time, a predict\n"
      "  job's rows, an importance job's passes; while it waits, why) and prints its outcome as the command that\n"
-     "  made it would (a training summary, a predict job's rows, an importance ranking); the exit status is 0\n"
+     "  made it would (a training summary, a predict job's rows, an importance ranking). `wait MODEL`: the model's\n"
+     "  plan in one live line (stage 6/87, its progress and loss, the time left for it and the plan), a line a\n"
+     "  stage as it ends. The exit status is 0\n"
      "  only when every job succeeded. `output ID [--out FILE]`: a predict job's rows (CSV, %.9g). `cancel`\n"
      "  stops a queued or running job, `retry` runs a failed, cancelled or interrupted one again, `delete`\n"
      "  forgets finished jobs (a running one is refused: cancel it first). A project's trainers act on their own jobs, its owners on every job; readers only look.\n"
@@ -1498,7 +1501,7 @@ static const struct {
      "  (also test, predict --data, show importance) puts a job into it; `list` and `show progress-status` show each batch's jobs and mini-batches; `show B`\n"
      "  lists its jobs; `cancel B` stops its queued and running jobs; `delete B` forgets a finished batch and\n"
      "  its jobs. (--batch N is something else: the mini-batch size of training.)"},
-    {"models", "models list | models rename OLD NEW | models delete [--latest] NAME...",
+    {"models", "models list | models copy SRC DST [--overwrite] | models rename OLD NEW | models delete [--latest] NAME...",
      "The models on the server (remote mode), in the current project: `list` shows each one's version,\n"
      "  size, owner and storage (server, or client: kept until downloaded, then by retention). `delete NAME`\n"
      "  removes the model and its saved versions (NAME@stage1, NAME@checkpoint ...); `delete NAME@LABEL` one\n"
@@ -1506,7 +1509,9 @@ static const struct {
      "  (that version's weights, trainable again; the version stays; with no version left the model goes).\n"
      "  Each is refused while a job uses what it would delete. `rename OLD NEW` gives a model and its saved\n"
      "  versions the new name (OLD@stage1 becomes NEW@stage1) and keeps them in the server's store (a client\n"
-     "  model becomes a named server model); refused while a job uses them or when NEW is taken. Use one with\n"
+     "  model becomes a named server model); refused while a job uses them or when NEW is taken. `copy SRC DST`\n"
+     "  makes DST a new, trainable model from SRC, a model or a version (NAME@stage15); locally SRC and DST\n"
+     "  are files. Use one with\n"
      "  -m NAME or `load NAME`; `save FILE` downloads it (the only command that does: `show` describes it\n"
      "  without the weights)."},
     {"project", "project create NAME [--owner USER] | project list | project show [NAME] | project delete NAME [--force] | project use NAME|-",
@@ -1659,7 +1664,7 @@ static const struct {
     {"Server", "plans", "training in stages: --stages, data cut to the server's limits, one schedule"},
     {"Server", "jobs", "the server's jobs: list, show, wait, output, cancel, retry, delete"},
     {"Server", "datasets", "datasets on the server: list, upload, delete"},
-    {"Server", "models", "models on the server: list, rename, delete"},
+    {"Server", "models", "models on the server: list, copy, rename, delete"},
     {"Server", "batch", "groups of jobs: create, list, show, cancel, delete"},
     {"Server", "project", "projects: create, list, show, delete, use"},
     {"Server", "grant", "give a user a role in a project (revoke takes it back)"},

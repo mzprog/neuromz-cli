@@ -542,7 +542,16 @@ In local mode they say they need a server.
   reason; the job's own elapsed time, so the line is right however late the program comes): the
   subscription pushes only a training job's epochs. Then the subscription for the end. `jobs show ID
   --follow` is `jobs wait ID`. Ctrl-C detaches (`(detached: job j7 goes on on server
-  ...; jobs wait j7 follows it again, ...)`, status 130).
+  ...; jobs wait j7 follows it again, ...)`, status 130). `jobs wait MODEL` (not `jN`) follows the
+  model's plan: the stages of the batch of its oldest unfinished job, else its waiting jobs in turn,
+  each polled every second into one line (`stage 6/87`, the job's line, its time left and the
+  plan's: the stage's plus the stages after it at the mean time of those done, or the stage's own
+  projected time), and a permanent line a stage as it ends (version, loss, val, time).
+- **Durations** have one format (`duration.c`): `3.2s` below 10 s, `42s`, `1m 40s` ... `99m 59s`,
+  `1h 40m 0s` ... `49h 59m 59s`, `2d 2h 0m 0s`; seconds rounded before the range is chosen.
+- **The progress line** keeps the run's part done and the epoch as maxima, so a late status or a
+  replayed event never moves it back; the phase keeps its own percentage (`training 45%`,
+  `validating 30%`, `saving`), and the time left is the pace so far once 2% is done.
 - **Held jobs:** a batch job beyond the queue's limits is `held`, with its `waiting` reason in `jobs
   list|show`; batch lines (`batch list|show`, `show progress-status`) add ", N held for room in the
   queue"; `--detach` says "is held on SERVER ... (for room in the queue ...)" (JSON `state`); a
@@ -561,9 +570,15 @@ In local mode they say they need a server.
   `--detach`. The stages share one schedule (one warmup, one decay). An older server gets the old
   loop: a job per file, each queued behind the previous on the same model, followed in turn.
   `jobs cancel` cancels a waiting stage. `status [MODEL]` lists the model's
-  jobs oldest first (stage, job, type, dataset, state, "saved as MODEL@LABEL", the running one as
-  `300/1000 mini-batches (30%), about 70 s left`, what others wait for) from `jobs.list` (newest
-  1000).
+  jobs oldest first (stage `k/n` of its plan, job, type, version `@stageK`, dataset, state, progress:
+  `30%, 1m 10s left`, `done in 2m 0s`, `after j377` for the earlier job on its model the server
+  names as `after`) from `jobs.list` (newest 1000). `jobs list` is one line a job; `jobs show` adds
+  what it waits for, its error, batch and tags.
+- **`generate`'s seed:** a new one each run (1..999999999, sent to a server too, whose own default
+  is fixed); `--verbose` prints it, `--seed N` repeats the text. Training samples keep seed 1.
+- **`models copy SRC DST`:** `models.copy` (capability `model-copy`), a model or `NAME@LABEL` as a
+  new writable model; locally `nmz_file_copy` of the file (DST refused when it exists, unless
+  `--overwrite`).
 - **Versions** (`model-versions`): `train --as LABEL` also keeps read-only `MODEL@LABEL`; `--stages`
   labels each stage (`stageN`, ... or `--label a,b,c`; one `--label` names the last), and an older server gets no labels rather than
   a refusal, so a plan still runs. `NAME@LABEL` serves test, predict, show, save, generate; train,

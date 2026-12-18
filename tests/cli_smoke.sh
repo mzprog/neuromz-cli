@@ -190,7 +190,7 @@ if command -v script >/dev/null 2>&1 && script -qec true /dev/null >/dev/null 2>
 else
     echo "     (no script(1) with -e: the prompt's colours are not checked)"
 fi
-check 0 "^step [0-9]* done in [0-9.]* s, loss [0-9.e-]* -> [0-9.e-]*$" "$B" -m "$T/xor.nmz" step 1 1 -t 0 --lr 0.1 --momentum 0   # one line
+check 0 "^step [0-9]* done in [0-9.]*s, loss [0-9.e-]* -> [0-9.e-]*$" "$B" -m "$T/xor.nmz" step 1 1 -t 0 --lr 0.1 --momentum 0   # one line
 check 0 '"update_norm": ' "$B" --json -m "$T/xor.nmz" step 1 1 -t 0 --lr 0.1 --momentum 0
 check 0 "^1$" sh -c "\"$B\" -m \"$T/xor.nmz\" step 1 1 -t 0 | wc -l | tr -d ' '"
 check 0 "Weights updated" "$B" --verbose -m "$T/xor.nmz" step 1 1 -t 0 --lr 0.1 --momentum 0       # the trace: --verbose
@@ -540,6 +540,14 @@ check 0 " 5\. " "$B" -m "$T/n.nmz" generate --count 5 --data examples/names_en.t
 "$B" -m "$T/n.nmz" generate --seed 7 --count 3 >"$T/g1" 2>&1
 "$B" -m "$T/n.nmz" generate --seed 7 --count 3 >"$T/g2" 2>&1
 check 0 "" cmp "$T/g1" "$T/g2"                     # same seed, same names
+# 2.2: without --seed a new seed each run (--verbose prints it, and --seed N repeats it)
+"$B" -m "$T/n.nmz" generate --count 4 >"$T/g3" 2>&1
+"$B" -m "$T/n.nmz" generate --count 4 >"$T/g4" 2>&1
+check 1 "" cmp -s "$T/g3" "$T/g4"
+"$B" --verbose -m "$T/n.nmz" generate --count 4 >"$T/g5" 2>&1
+SEED=$(sed -n 's/^(seed \([0-9]*\))$/\1/p' "$T/g5")
+"$B" -m "$T/n.nmz" generate --count 4 --seed "$SEED" >"$T/g6" 2>&1
+check 0 "" sh -c "grep '^ *[0-9]\. ' '$T/g5' | cmp - '$T/g6'"
 check 0 "Mar" "$B" -m "$T/n.nmz" generate Mar --count 2 --temperature 0.5 --top-k 3
 # 2.2: train --sample TEXT: the model's continuation after each epoch; test --batch N; --accumulate N
 check 0 "^  sample after epoch 2: Ma" "$B" -m "$T/n.nmz" train examples/names_en.txt --limit 300 --epochs 2 --sample Ma --sample-length 8
@@ -1143,12 +1151,35 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 '"validation": "xor-csv' "$B" --json --profile srv jobs show "$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')"
     check_not 0 "sm-xor\.j[0-9]" "$B" --profile srv models list
     check 0 "^  sm-xor  *server " "$B" --profile srv models list
-    check 0 "^  2 *j[0-9]* *train .*succeeded *done in" "$B" --profile srv status sm-xor
+    # 2.2: jobs wait MODEL follows the model's plan: a line a stage as it ends (its version, losses, time)
+    # (an ended plan: its stages' lines)
+    check 0 "^Network: " "$B" --profile srv new 2 4 1 --seed 1 --name sm-pw
+    "$B" --profile srv -m sm-pw train examples/xor.csv "$T/m1.csv" examples/xor.csv --inputs 0-1 --targets 2 --epochs 2 \
+        --stages --detach >"$T/pw.out" 2>&1
+    check 0 "after j[0-9]*); detached" cat "$T/pw.out"   # a waiting stage: the job it runs after
+    check 0 "^  stage 3/3  j[0-9]*  *@stage3  *succeeded  loss [0-9.e-]*  [0-9.]*s$" "$B" --profile srv jobs wait sm-pw
+    cp "$T/out" "$T/pwait.out"
+    check 0 "^Plan of model sm-pw on .*: 3 stages (batch b[0-9]*), [0-3] done" cat "$T/pwait.out"
+    check 0 "^  stage 1/3  j[0-9]*  *@stage1  *succeeded" cat "$T/pwait.out"
+    check 0 "^Plan of model sm-pw on .*: 3 stages (batch b[0-9]*), 3 done" "$B" --profile srv jobs wait sm-pw
+    check 0 "^Model sm-none on .*: no job running or waiting" "$B" --profile srv jobs wait sm-none
+    check 0 "Deleted model sm-pw" "$B" --profile srv models delete sm-pw
+    # 2.2: models copy: a version as a new, trainable model; locally a file
+    check 0 "^Copied sm-xor@stage2 to the new model sm-copy on " "$B" --profile srv models copy sm-xor@stage2 sm-copy
+    check 0 "^Trained" "$B" --profile srv -m sm-copy train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1
+    check 1 "exists.*overwrite" "$B" --profile srv models copy sm-xor sm-copy
+    check 0 "^Copied" "$B" --profile srv models copy sm-xor sm-copy --overwrite
+    check 1 "read-only" "$B" --profile srv models copy sm-xor sm-copy@x
+    check 0 "Deleted model sm-copy" "$B" --profile srv models delete sm-copy
+    check 0 "^Copied $T/xor.nmz to the new model $T/xc.nmz$" "$B" --profile local models copy "$T/xor.nmz" "$T/xc.nmz"
+    check 1 "exists (--overwrite replaces it)" "$B" --profile local models copy "$T/xor.nmz" "$T/xc.nmz"
+    check 0 "^Network " "$B" --profile local -m "$T/xc.nmz" show
+    check 0 "^  2/2 *j[0-9]* *train *@stage2 .*succeeded *done in [0-9.]*s$" "$B" --profile srv status sm-xor
     check 0 '"stages": \[{"job": ' "$B" --json --profile srv status sm-xor
     check 1 "is a neuromz-server's command" "$B" --profile local status x
     # saved versions: each stage's, --as, read-only, usable while the model trains
     check 0 "sm-xor@stage2 .*made by j[0-9]" "$B" --profile srv models list
-    check 0 "saved as sm-xor@stage1" "$B" --profile srv status sm-xor
+    check_not 0 "saved as" "$B" --profile srv status sm-xor   # the version column says it
     check 0 "^Trained" "$B" --profile srv -m sm-xor train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --label best
     check 0 "^Tested on" "$B" --profile srv -m sm-xor@best test examples/xor.csv --inputs 0-1 --targets 2
     # show: the model's name on the server, its version and its saved versions
@@ -1218,7 +1249,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     QB=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
     QA=$("$B" --profile srv jobs list --limit 2 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {n++; if (n == 2) {print $1; exit}}')
     check 0 "^Paused job $QB" "$B" --profile srv jobs pause "$QB"
-    check 0 "paused: .jobs resume $QB" "$B" --profile srv jobs queue
+    check 0 "$QB  *train  *queued  *paused " "$B" --profile srv jobs queue
+    check 0 "paused: .jobs resume $QB" "$B" --profile srv jobs show "$QB"
     check 0 "^Moved job $QB first" "$B" --profile srv jobs move "$QB" --first
     check 1 "jobs move ID --first" "$B" --profile srv jobs move "$QB"
     check 0 "^Resumed job $QB" "$B" --profile srv jobs resume "$QB"
@@ -1293,10 +1325,10 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^Presets (" "$B" --profile srv preset list
     # tags, jobs list --tag, jobs show --follow
     check 0 "detached" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag exp-1 --tag night --detach
-    check 0 "\[exp-1,night\]" "$B" --profile srv jobs list --tag night
     check 0 "tagged night" "$B" --profile srv jobs list --tag night
-    check_not 0 "exp-1" "$B" --profile srv jobs list --tag nothing-such
+    check_not 0 "sm-xor" "$B" --profile srv jobs list --tag nothing-such
     JF=$("$B" --profile srv jobs list --tag exp-1 2>/dev/null | awk '/^  j[0-9]/ {print $1; exit}')
+    check 0 "tags: exp-1,night$" "$B" --profile srv jobs show "$JF"   # (the list: one line a job)
     check 0 "^Job $JF (train of sm-xor" "$B" --profile srv jobs show "$JF" --follow
     check 1 "a tag is a name" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag 'bad tag'
     check 1 "are for the commands that run as jobs" "$B" --profile srv models list --tag x
@@ -1310,7 +1342,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^out0,target0" "$B" --profile srv jobs output "$JT"
     check 0 "^jobs output -> $T/jo.csv (" "$B" --profile srv jobs output "$JT" --out "$T/jo.csv"   # one line
     check 0 "1 with state succeeded in batch $BD" "$B" --profile srv jobs list --state succeeded --queue-batch "$BD"
-    check 0 "rows (100%)" "$B" --profile srv jobs list
+    check 0 "^  $JT  *[a-z]*  *succeeded  *done in " "$B" --profile srv jobs list
     check 0 "mini-batches" "$B" --profile srv show progress-status
     check 0 "Deleted batch $BD and its 1 job" "$B" --profile srv batch delete "$BD"
     check 0 "Deleted job $JD" "$B" --profile srv jobs delete "$JD"
@@ -1401,7 +1433,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 '"samples": [1-9][0-9]*, ' "$B" --json --profile srv -m sm-w train "$T/ser.csv" --window 6 --stride 2 --inputs open,close \
         --targets next --series sym --epochs 1
     check 0 '"train_samples": [1-9]' "$B" --json --profile srv -m sm-w train "$T/ser.csv" --window 6 --inputs open,close --targets next --epochs 1
-    check 0 "/[0-9]* mini-batches (100%)" "$B" --profile srv jobs list --state succeeded   # real progress
+    check 0 "succeeded  *done in [0-9.]*s " "$B" --profile srv jobs list --state succeeded   # one line a job
     # one bar file, both splits, on the server too: the same validation loss as here
     check 0 "Saved" "$B" new 6x2 6:lstm 6:last 1 --seed 5 -o "$T/vw.nmz"
     check 0 "Uploaded" "$B" --verbose --profile srv load "$T/vw.nmz"
@@ -1458,6 +1490,13 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^           sample after epoch 1: Ma" "$B" --profile srv jobs show "$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')"
     check 0 "^         sample after epoch 1: Ma" "$B" --profile srv status sm-names
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4
+    "$B" --profile srv -m sm-names generate --count 4 >"$T/rg1" 2>&1
+    "$B" --profile srv -m sm-names generate --count 4 >"$T/rg2" 2>&1
+    check 1 "" cmp -s "$T/rg1" "$T/rg2"               # a new seed each run, as locally
+    "$B" --profile srv --verbose -m sm-names generate --count 4 >"$T/rg3" 2>&1
+    SEED=$(sed -n 's/^(generated on .*, seed \([0-9]*\))$/\1/p' "$T/rg3")
+    "$B" --profile srv -m sm-names generate --count 4 --seed "$SEED" >"$T/rg4" 2>&1
+    check 0 "" sh -c "grep '^ *[0-9]\. ' '$T/rg3' >'$T/rg3.n'; grep '^ *[0-9]\. ' '$T/rg4' | cmp - '$T/rg3.n'"
     # a Transformer's schedule on a server: the job follows the run's rate, as locally
     check 0 "^text 16 -> embed 16 -> block 16 -> out 53 " "$B" --profile srv new text 16 16:embed 16 53:out --vocab examples/names_en.txt --items --seed 3 --name sm-tf
     check 0 "running on device .*warm-up [0-9]* batches then cosine to 0.0003 (per batch)" "$B" --profile srv --verbose -m sm-tf train examples/names_en.txt --epochs 1 --lr 0.003
@@ -1534,7 +1573,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "TRACE of one sequence" "$B" --profile srv -m sm-names trace --text "Anna"
     # step, gradcheck, compare, reinit and set run on the server; step changes the current version in place
     SMV=$("$B" --profile srv models list 2>/dev/null | awk '$1 == "sm-xor" {print $3; exit}')
-    check 0 "^step [0-9]* done in [0-9.]* s, loss [0-9.e-]* -> [0-9.e-]*$" "$B" --profile srv -m sm-xor step 1 1 --target 0
+    check 0 "^step [0-9]* done in [0-9.]*s, loss [0-9.e-]* -> [0-9.e-]*$" "$B" --profile srv -m sm-xor step 1 1 --target 0
     check 0 "^  sm-xor  *server  *$SMV " "$B" --profile srv models list       # no new version
     check 0 '"update_max": ' "$B" --json --profile srv -m sm-xor step 1 1 --target 0 --lr 0.5
     check 0 "Weights updated (step [0-9]*)" "$B" --verbose --profile srv -m sm-xor step 1 1 --target 0

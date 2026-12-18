@@ -14,6 +14,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Training a server's model always updates it; `train --as NAME` now trains
   a copy, the new model NAME; the read-only version label is `--label`.
 - With validation the best epoch's weights are kept; the summary says which.
+- One format for every duration: `42s`, `1m 40s`, `1h 40m 0s`, `2d 2h 0m 0s`
+  (tenths below 10 seconds).
+- The progress line never goes back: the run's percentage, the epoch, its
+  phase with its own percentage (`training 45%`, `validating`, `saving`),
+  the losses, the time and the time left.
+- `jobs` lists one line a job (its progress, or what it waits for); `jobs
+  show` has the rest. `status` has a version column (`@stage6`) and short
+  progress (`45%, 1m 20s left`, `done in 2m 0s`, `after j377`).
+- `generate` without `--seed` uses a new seed each run (`--verbose` prints
+  it); `--seed N` repeats a text. Training samples keep their fixed seed.
 
 ### Added
 
@@ -28,6 +38,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `train --sample TEXT [--sample-length N]`: a continuation after each
   epoch, here and on a server; `jobs show` and `status` show it.
 - `test --batch N`: evaluation in passes of N rows, here and on a server.
+- `jobs wait MODEL`: the model's plan in one live line (the stage, its
+  progress and loss, the time left for the stage and the plan) and a line a
+  stage as it ends.
+- `models copy SRC DST`: a model or a version (`NAME@stage15`) as a new,
+  trainable model; locally SRC and DST are files.
 - `jobs show` and `status` say when a job resumed after a server restart,
   and a job's stage in its plan.
 - `--stages` prints the plan when it is queued, and a `--val-file` is every

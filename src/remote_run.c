@@ -267,7 +267,7 @@ int r_predict(cli_state *st, int argc, char **argv) {
                 double dt = cli_now() - t0;
                 nmzp_get_int(res, "rows", &rows);
                 if (out_path && cli_verbose()) {
-                    printf("Predicted %lld row%s of %s into %s (%.2fs, %.0f rows/s)%s\n", rows, CLI_S(rows), data, out_path, dt,
+                    printf("Predicted %lld row%s of %s into %s (%s, %.0f rows/s)%s\n", rows, CLI_S(rows), data, out_path, CLI_DUR(dt),
                            dt > 0 ? (double)rows / dt : 0.0, cli_remote_on(st, NULL));
                     cli_json_file(out_path);
                 } else if (out_path) {
@@ -384,7 +384,7 @@ static void model_source(const nmzp_val *v, char *out, size_t n) {
     if (!mc) return;
     nmzp_get_num(v, "load_s", &s);
     if (!strcmp(mc, "hit")) snprintf(out, n, "; the model was in the server's memory");
-    else snprintf(out, n, "; the model was read from its file in %.1f s", s);
+    else snprintf(out, n, "; the model was read from its file in %s", CLI_DUR(s));
     cli_timing("model: %s (%.3f s)", !strcmp(mc, "hit") ? "from the server's model cache" : "read from its file", s);
 }
 
@@ -399,7 +399,8 @@ int r_generate(cli_state *st, int argc, char **argv) {
     req r;
     reply rp;
     int i, k, continuation = 0, n_stops = 0, count = 0, newer = 0, stream;
-    uint64_t seed = 1; /* the server's passages: one per seed, seed + 1, ... (its default and the program's: 1) */
+    uint64_t seed = cli_gen_seed(); /* the passages: one per seed, seed + 1, ...; --seed N: the same text again */
+    int seed_given = 0;
     char *stops[16], *prime_buf = NULL, how[96] = "";
     const char *prime = NULL;
     cli_gen_dest dest; /* --out and --run: this machine's, never sent */
@@ -410,7 +411,7 @@ int r_generate(cli_state *st, int argc, char **argv) {
         if (!strcmp(argv[i], "--top-p") || !strcmp(argv[i], "--repetition-penalty") || !strcmp(argv[i], "--stop"))
             newer = 1;
         if (!strcmp(argv[i], "--count") && i + 1 < argc) count = atoi(argv[i + 1]);
-        if (!strcmp(argv[i], "--seed") && i + 1 < argc) cli_parse_u64(argv[i + 1], &seed);
+        if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed_given = cli_parse_u64(argv[i + 1], &seed);
         if (i + 1 < argc && cli_gen_dest_option(&dest, argv[i], argv[i + 1])) i++;
     }
     if (cli_gen_dest_check(&dest, count) ||
@@ -497,6 +498,8 @@ again:
             else nmzp_mw_kfloat(&r.w, map[k].key, d);
         }
     }
+    if (!seed_given) nmzp_mw_kint(&r.w, "seed", (long long)seed); /* (the server's own default is fixed) */
+    cli_json_int("seed", (long long)seed);
     if (n_stops) {
         nmzp_mw_key(&r.w, "stop");
         nmzp_mw_arr(&r.w);
@@ -539,7 +542,7 @@ again:
             k = server_error(st, &rp);
             goto done_rc;
         }
-        if (cli_verbose()) printf("(generated on %s%s)\n", cli_remote_where(st), how);
+        if (cli_verbose()) printf("(generated on %s%s, seed %llu)\n", cli_remote_where(st), how, (unsigned long long)seed);
         k = cli_gen_dest_put(&dest, 1, NULL, NULL); /* --run (no --out: the text was the screen's) */
         goto done_rc;
     }
@@ -593,7 +596,7 @@ again:
             }
         }
         model_source(rp.v, how, sizeof how);
-        if (cli_verbose()) printf("(generated on %s%s)\n", cli_remote_where(st), how);
+        if (cli_verbose()) printf("(generated on %s%s, seed %llu)\n", cli_remote_where(st), how, (unsigned long long)seed);
     }
     reply_free(&rp);
     k = 0;

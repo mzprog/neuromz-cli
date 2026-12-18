@@ -361,9 +361,9 @@ static int imp_pass(int done, int total, void *user) {
         double one = cli_now() - w->t0, all = one * total;
         w->said = 1;
         if (all >= 2.0)
-            fprintf(stderr, "importance: about %.0f s (%d passes over %d samples: %d group(s) x %d repeat(s) and the "
+            fprintf(stderr, "importance: about %s (%d passes over %d samples: %d group(s) x %d repeat(s) and the "
                             "base); Ctrl-C keeps the repeats finished by then\n",
-                    all, total, w->samples, w->groups, w->repeats);
+                    CLI_DUR(all), total, w->samples, w->groups, w->repeats);
     }
     return g_imp_stop != 0;
 }
@@ -523,8 +523,8 @@ int cmd_pack(cli_state *st, int argc, char **argv) {
         cli_wrote_file("pack", out);
         goto json;
     }
-    printf("Packed %s into %s: %d rows x %d columns, %lld -> %lld bytes (%.0f%%), %.1fs\n", in, out, nmz_table_rows(t),
-           nmz_table_cols(t), a, b, a > 0 ? 100.0 * (double)b / (double)a : 0.0, cli_now() - t0);
+    printf("Packed %s into %s: %d rows x %d columns, %lld -> %lld bytes (%.0f%%), %s\n", in, out, nmz_table_rows(t),
+           nmz_table_cols(t), a, b, a > 0 ? 100.0 * (double)b / (double)a : 0.0, CLI_DUR(cli_now() - t0));
     printf("  columns:");
     for (c = 0; c < nmz_table_cols(t) && c < 12; c++)
         printf(" %s%s%s", nmz_table_col_name(t, c), nmz_table_col_classes(t, c) ? " (labels)" : "",

@@ -513,9 +513,9 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
     }
     if (zstd && cli_verbose()) { /* what went over the wire; --verbose */
         double kib = (double)(len - sent_from) / 1024.0;
-        printf("(uploaded %s, %.1f KiB, to %s as dataset %s: %.1f KiB%s sent zstd-compressed, %.0f%%, %.1fs)\n", file,
+        printf("(uploaded %s, %.1f KiB, to %s as dataset %s: %.1f KiB%s sent zstd-compressed, %.0f%%, %s)\n", file,
                (double)len / 1024.0, cli_remote_where(st), out, (double)wire / 1024.0, sent_from ? " of the rest" : "",
-               kib > 0 ? 100.0 * ((double)wire / 1024.0) / kib : 0.0, cli_now() - t0);
+               kib > 0 ? 100.0 * ((double)wire / 1024.0) / kib : 0.0, CLI_DUR(cli_now() - t0));
     } else if (!zstd) {
         if (cli_verbose()) printf("(uploaded %s, %.1f KiB, to %s as dataset %s)\n", file, (double)len / 1024.0, cli_remote_where(st), out);
     }

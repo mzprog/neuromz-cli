@@ -32,7 +32,7 @@ void cli_print_epoch(const nmz_epoch_info *info, int ce, int has_val, double t0)
     printf("  %s ", has_val ? "val" : "train");
     cli_print_acc(has_val ? info->val_accuracy : info->accuracy);
     if (info->clipped_batches) printf("  clipped %d", info->clipped_batches);
-    printf("   lr %-8.3g %6.1fs\n", (double)info->learning_rate, cli_now() - t0);
+    printf("   lr %-8.3g %8s\n", (double)info->learning_rate, CLI_DUR(cli_now() - t0));
     fflush(stdout);
 }
 
@@ -56,10 +56,14 @@ void cli_prog_init(cli_prog *p, int max_epochs, int every, int has_val, int ce, 
     p->width = p->tty ? cli_term_width() : 80;
     p->t0 = cli_now();
     p->loss = p->val = NAN;
+    p->after = -1;
 }
 
 static void prog_clear(cli_prog *p) {
-    if (p->tty && p->drawn > 0) printf("\r%*s\r", p->drawn, "");
+    if (p->tty && p->drawn > 0) {
+        printf("\r%*s\r", p->drawn, "");
+        fflush(stdout); /* before a warning on stderr */
+    }
     p->drawn = 0;
 }
 
@@ -74,49 +78,81 @@ static void prog_put(cli_prog *p, char *line) {
     fflush(stdout);
 }
 
-/* the line: the epoch, what it is at (its phase), the losses, the time; at most 10 a second, but every change of
- * phase (done: the epoch's end) */
-static void prog_draw(cli_prog *p, int done) {
-    char line[256];
-    int n;
-    double now = cli_now();
+/* the time left at the pace so far: once a little of the run is done (none before: a guess) */
+double cli_prog_left(const cli_prog *p) {
+    double el = cli_now() - p->t0;
+    return p->frac >= 0.02 && p->frac < 1 && el >= 0.5 ? el * (1 - p->frac) / p->frac : -1;
+}
+
+/* the line: how much of the run is done (it never goes back), the epoch, what it is at (its phase, with its own
+ * percentage), the losses, the time and the time left; at most 10 a second, but every change of phase at once */
+static void prog_draw(cli_prog *p, int now_) {
+    char line[320];
+    int n = 0;
+    double now = cli_now(), left = cli_prog_left(p);
     if (p->quiet || !p->tty) return;
-    if (!done && now - p->last_draw < 0.1) return;
+    if (!now_ && now - p->last_draw < 0.1) return;
     p->last_draw = now;
-    n = snprintf(line, sizeof line, "  epoch %ld/%d", p->epoch, p->max_epochs);
+    n += snprintf(line + n, sizeof line - (size_t)n, "  %s", p->lead);
+    if (p->max_epochs > 0) n += snprintf(line + n, sizeof line - (size_t)n, "%d%%  epoch %ld/%d", (int)(100 * p->frac),
+                                         p->epoch, p->max_epochs);
+    else n += snprintf(line + n, sizeof line - (size_t)n, "epoch %ld", p->epoch);
     if (p->phase[0]) n += snprintf(line + n, sizeof line - (size_t)n, "  %s", p->phase);
-    if (!isnan(p->loss)) n += snprintf(line + n, sizeof line - (size_t)n, "  loss %.5g", p->loss);
-    if (!isnan(p->val)) n += snprintf(line + n, sizeof line - (size_t)n, "  val %.5g", p->val);
-    if (n < (int)sizeof line) snprintf(line + n, sizeof line - (size_t)n, "  %.1fs", now - p->t0);
+    if (p->lead[0] && left >= 0) { /* a plan's stage: its time left, then the plan's (before the losses, which its
+                                    * stage's own line gives too, so a narrow terminal cuts those) */
+        n += snprintf(line + n, sizeof line - (size_t)n, "  %s left", CLI_DUR(left));
+        if (p->after >= 0) n += snprintf(line + n, sizeof line - (size_t)n, ", plan %s", CLI_DUR(left + p->after));
+    }
+    if (!isnan(p->loss) && n < (int)sizeof line) n += snprintf(line + n, sizeof line - (size_t)n, "  loss %.5g", p->loss);
+    if (!isnan(p->val) && n < (int)sizeof line) n += snprintf(line + n, sizeof line - (size_t)n, "  val %.5g", p->val);
+    if (!p->lead[0] && n < (int)sizeof line) { /* the run's time so far and left */
+        n += snprintf(line + n, sizeof line - (size_t)n, "  %s", CLI_DUR(now - p->t0));
+        if (left >= 0 && n < (int)sizeof line) snprintf(line + n, sizeof line - (size_t)n, ", %s left", CLI_DUR(left));
+    }
     prog_put(p, line);
 }
 
 void cli_prog_text(cli_prog *p, const char *text, int timed) {
-    char line[256];
+    char line[320];
     if (p->quiet || !p->tty) return;
-    if (timed) snprintf(line, sizeof line, "  %s  %.1fs", text, cli_now() - p->t0);
-    else snprintf(line, sizeof line, "  %s", text);
+    if (timed) snprintf(line, sizeof line, "  %s%s  %s", p->lead, text, CLI_DUR(cli_now() - p->t0));
+    else snprintf(line, sizeof line, "  %s%s", p->lead, text);
     prog_put(p, line);
 }
 
+/* where the run is: EPOCH (the one running, 1-based) and the part F of it done; neither goes back (a status or an
+ * event late, or a replayed one, never moves the line backwards) */
+static void prog_at(cli_prog *p, long epoch, double f) {
+    double frac;
+    if (p->max_epochs > 0 && epoch > p->max_epochs) epoch = p->max_epochs;
+    if (epoch > p->epoch) p->epoch = epoch;
+    if (p->max_epochs > 0) {
+        frac = ((double)(epoch - 1) + (f < 0 ? 0 : f > 1 ? 1 : f)) / p->max_epochs;
+        if (frac > p->frac) p->frac = frac;
+    }
+}
+
 void cli_prog_batch(cli_prog *p, long epoch, long batch, long n_batches) {
-    p->epoch = epoch;
-    if (n_batches > 0) snprintf(p->phase, sizeof p->phase, "training %ld/%ld", batch, n_batches);
-    else snprintf(p->phase, sizeof p->phase, "training %ld", batch);
+    if (epoch < p->epoch) return; /* (an epoch done already) */
+    prog_at(p, epoch, n_batches > 0 ? (double)batch / (double)n_batches : 0);
+    if (n_batches > 0) snprintf(p->phase, sizeof p->phase, "training %d%%", (int)(100 * batch / n_batches));
+    else snprintf(p->phase, sizeof p->phase, "training");
     prog_draw(p, 0);
 }
 
 void cli_prog_phase(cli_prog *p, long epoch, const char *what, long long done, long long total) {
     char was[sizeof p->phase];
+    if (epoch < p->epoch) return;
     snprintf(was, sizeof was, "%s", p->phase);
-    p->epoch = epoch;
+    prog_at(p, epoch, 1); /* the epoch's mini-batches are done */
     if (total > 0) snprintf(p->phase, sizeof p->phase, "%s %d%%", what, (int)(100 * done / total));
     else snprintf(p->phase, sizeof p->phase, "%s", what);
     prog_draw(p, strncmp(was, p->phase, strlen(what)) != 0); /* a new phase: drawn at once */
 }
 
 void cli_prog_epoch(cli_prog *p, const nmz_epoch_info *info) {
-    p->epoch = info->epoch;
+    if (info->epoch < p->epoch) return; /* (replayed) */
+    prog_at(p, info->epoch, 1);
     p->loss = info->loss;
     p->val = p->has_val ? info->val_loss : NAN;
     if (p->quiet) return;
@@ -148,7 +184,7 @@ void cli_print_train_summary(const cli_train_end *e) {
         print_acc(e->acc);
         printf(" on the training set%s", e->best > 0 && e->best < e->epochs ? " (as at that epoch)" : "");
         print_update(e);
-        printf(", %.1fs%s\n", e->secs, e->where);
+        printf(", %s%s\n", CLI_DUR(e->secs), e->where);
         if (!isnan(e->vloss)) {
             printf("  validation%s: loss %.6g", e->val_what, e->vloss);
             if (e->ce) printf(", perplexity %.3f", exp(e->vloss));
@@ -169,7 +205,7 @@ void cli_print_train_summary(const cli_train_end *e) {
         if (!isnan(e->vloss) && !isnan(e->vacc)) printf(", val accuracy %.1f%%", 100.0 * e->vacc);
         else if (!isnan(e->acc)) printf(", accuracy %.1f%%", 100.0 * e->acc);
         print_update(e);
-        printf(", %.1fs\n", e->secs);
+        printf(", %s\n", CLI_DUR(e->secs));
     }
     if (cli_explain() && !e->converged && !e->cancelled && e->target > 0)
         printf("  Not at the target loss: more epochs (--epochs), another learning rate (--lr), more hidden units, or "
@@ -871,7 +907,8 @@ int cmd_test(cli_state *st, int argc, char **argv) {
         nmz_dataset_free(ds);
         return lib_fail("test");
     }
-    printf("Tested on %s: %d sample%s (%.1fs)\n  loss %.6g   ", spec, ds->n_samples, CLI_S(ds->n_samples), cli_now() - t0, loss);
+    printf("Tested on %s: %d sample%s (%s)\n  loss %.6g   ", spec, ds->n_samples, CLI_S(ds->n_samples), CLI_DUR(cli_now() - t0),
+           loss);
     if (nmz_net_loss_kind(st->net) == NMZ_LOSS_CROSS_ENTROPY && ds->time_steps)
         printf("perplexity %.3f (per character)   ", exp(loss));
     print_acc(acc);
@@ -1000,7 +1037,7 @@ int predict_file(cli_state *st, int argc, char **argv) {
     if (cli_write_predictions(st, out_path ? out_path : "-", ds, y, header, 0)) goto out; /* targets: test --out */
     if (out_path && cli_verbose()) {
         double dt = cli_now() - t0;
-        printf("Predicted %d row%s of %s into %s (%.2fs, %.0f rows/s)\n", ds->n_samples, CLI_S(ds->n_samples), data, out_path, dt,
+        printf("Predicted %d row%s of %s into %s (%s, %.0f rows/s)\n", ds->n_samples, CLI_S(ds->n_samples), data, out_path, CLI_DUR(dt),
                dt > 0 ? ds->n_samples / dt : 0.0);
         cli_json_file(out_path);
     } else if (out_path) {

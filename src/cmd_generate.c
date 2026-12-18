@@ -303,6 +303,8 @@ int cli_generate_text(int argc, char **argv, const char **text, char **owned) {
     return 0;
 }
 
+uint64_t cli_gen_seed(void) { return 1 + nmz_random_seed() % 999999999u; }
+
 int cmd_generate(cli_state *st, int argc, char **argv) {
     nmz_gen_opts g;
     const nmz_vocab *v;
@@ -311,7 +313,7 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     long count = 0, n;
     int i, new_only = 0, made = 0, attempts = 0, continuation = 0, rc = 0;
     double d;
-    uint64_t seed = 1;
+    uint64_t seed = cli_gen_seed(); /* --seed N: the same text again */
     char **seen = NULL, *stops[NMZ_GEN_MAX_STOPS], *prime_buf = NULL;
     const char *prime_pending = NULL; /* printed with the first generated piece */
     int n_stops = 0;
@@ -445,6 +447,8 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     }
     if (nmz_gen_window(st->net, &g)) cli_gen_window_note(nmz_gen_window(st->net, &g)); /* said before the text */
     g.on_step = gen_stop;
+    if (cli_verbose() && !cli_json_enabled()) printf("(seed %llu)\n", (unsigned long long)seed); /* --seed N repeats it */
+    cli_json_int("seed", (long long)seed);
     cli_catch_ctrl_c(1); /* Ctrl-C stops the generation, not the program */
     if ((!v || !v->items) && count <= 1) { /* one running text: streamed as it comes, the model's cache kept */
         char *out = NULL;

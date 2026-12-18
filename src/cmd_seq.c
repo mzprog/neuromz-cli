@@ -209,8 +209,8 @@ int show_gates(cli_state *st, int argc, char **argv) {
         }
     }
     source = ts.data ? ts.data : dataset[0] ? dataset : NULL;
-    printf("Gate activity over %d %s%s%s (evaluation mode, state carried through the text, %.1fs)\n", n,
-           nmz_net_unit_name(st->net, 1), source ? " of " : "", source ? source : "", cli_now() - t0);
+    printf("Gate activity over %d %s%s%s (evaluation mode, state carried through the text, %s)\n", n,
+           nmz_net_unit_name(st->net, 1), source ? " of " : "", source ? source : "", CLI_DUR(cli_now() - t0));
     printf("A gate value is a fraction: 0 = closed (blocks), 1 = open (passes everything).\n");
     {
         nmz_explain_opts eo = cli_explain_opts();
@@ -660,9 +660,9 @@ int show_attention(cli_state *st, int argc, char **argv) {
     }
     W = as.window;
     source = ts.data ? ts.data : dataset[0] ? dataset : NULL;
-    printf("Attention over %d %s%s%s (%d window%s of up to %d positions, evaluation mode, %.1fs)\n", n,
+    printf("Attention over %d %s%s%s (%d window%s of up to %d positions, evaluation mode, %s)\n", n,
            nmz_net_unit_name(st->net, 1), source ? " of " : "", source ? source : "", (n + W - 1) / W, (n + W - 1) / W == 1 ? "" : "s", W,
-           cli_now() - t0);
+           CLI_DUR(cli_now() - t0));
     cli_json_int(nmz_net_unit_name(st->net, 1), n); /* "characters" or "tokens" */
     cli_json_int("window", W);
     cli_json_int("layer", layer_n);

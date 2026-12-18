@@ -140,7 +140,7 @@ endforeach()
 string(APPEND _presets_c "    {NULL, NULL}};\n")
 file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shipped_presets.c CONTENT "${_presets_c}" @ONLY)
 add_executable(neuromz_cli
-    src/main.c src/options.c src/commands.c src/cmd_show.c src/cmd_generate.c src/cmd_train.c src/cmd_new.c src/cmd_seq.c src/cmd_chat.c src/device.c src/remote.c src/remote_config.c src/remote_data.c src/remote_run.c src/cmd_server.c src/util.c src/line.c src/edit.c src/platform.c src/json.c
+    src/main.c src/options.c src/commands.c src/cmd_show.c src/cmd_generate.c src/cmd_train.c src/cmd_new.c src/cmd_seq.c src/cmd_chat.c src/device.c src/remote.c src/remote_config.c src/remote_data.c src/remote_run.c src/cmd_server.c src/util.c src/duration.c src/line.c src/edit.c src/platform.c src/json.c
     src/print.c src/build.c ${CMAKE_CURRENT_BINARY_DIR}/shipped_presets.c)
 set_target_properties(neuromz_cli PROPERTIES OUTPUT_NAME neuromz C_STANDARD 11 C_STANDARD_REQUIRED ON
                                              C_EXTENSIONS OFF)
@@ -174,6 +174,9 @@ find_program(NMZ_SH NAMES sh bash)
 add_test(NAME build COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} "$<$<BOOL:$<CONFIG>>:--config;$<CONFIG>>"
          COMMAND_EXPAND_LISTS)
 set_tests_properties(build PROPERTIES FIXTURES_SETUP built)
+add_executable(duration_test tests/duration_test.c src/duration.c)
+target_link_libraries(duration_test PRIVATE cli_flags $<$<NOT:$<C_COMPILER_ID:MSVC>>:m>)
+add_test(NAME duration COMMAND duration_test)
 add_test(NAME version COMMAND neuromz_cli --version)
 set_tests_properties(version PROPERTIES FIXTURES_REQUIRED built PASS_REGULAR_EXPRESSION "^neuromz 2\\.[0-9]+\\.[0-9]+[^ \n]*\n$")
 add_test(NAME version_full COMMAND neuromz_cli --version --full)

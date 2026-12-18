@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 #include "neuromz.h"
+#include "duration.h"
 
 /* Any 2.x library will do, if it has what the program uses: with an
  * installed library (NMZ_USE_INSTALLED) these say clearly what is missing
@@ -110,6 +111,8 @@ int cli_fail_file(const char *what, const char *path); /* "WHAT: no file /abs/pa
 int cli_need_net(cli_state *st);
 int cli_parse_int(const char *s, long lo, long hi, long *out);
 int cli_parse_u64(const char *s, uint64_t *out);
+/* generate's seed without --seed: a new one each run, 1..999999999 (cmd_generate.c) */
+uint64_t cli_gen_seed(void);
 int cli_parse_double(const char *s, double *out);
 int cli_is_option(const char *s);
 const char *cli_opt_value(int argc, char **argv, int *i);
@@ -348,9 +351,12 @@ typedef struct cli_prog {
     int every, quiet, tty, max_epochs, ce, has_val;
     int drawn; /* characters of the live line now on screen (0 = none) */
     int width; /* terminal columns */
-    long epoch;
+    long epoch;     /* the epoch running, 1-based: never less than before */
+    double frac;    /* the part of the run done, 0..1: never less than before */
     double t0, last_draw, loss, val;
-    char phase[48]; /* what the epoch is at: "training 450/1000", "validating 45%", "saving"; "" between epochs */
+    double after;   /* a plan's stages after this run, in seconds (jobs wait MODEL); -1: none */
+    char lead[48];  /* before the line: a plan's "stage 6/87  " */
+    char phase[48]; /* what the epoch is at: "training 45%", "validating 45%", "saving"; "" between epochs */
 } cli_prog;
 void cli_prog_init(cli_prog *p, int max_epochs, int every, int has_val, int ce, int quiet);
 void cli_prog_batch(cli_prog *p, long epoch, long batch, long n_batches);
@@ -361,6 +367,8 @@ void cli_prog_epoch(cli_prog *p, const nmz_epoch_info *info);
  * timed */
 void cli_prog_text(cli_prog *p, const char *text, int timed);
 void cli_prog_end(cli_prog *p);
+/* the run's time left at its pace so far, in seconds; -1 before there is enough to tell */
+double cli_prog_left(const cli_prog *p);
 /* how a training run ended, for its summary line */
 typedef struct cli_train_end {
     int cancelled, converged, early, ce;
