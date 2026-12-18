@@ -99,9 +99,11 @@ How remote work is organised:
 * `save=client` (profile or server default): `new` and `train` keep the
   result only for this client to download (`save FILE`), until its
   retention deletes it (by default 24 hours unused; it survives a restart
-  of the server; `retention show`); training a stored model with
-  `save=client` gives the result a new name, `NAME.jID`, and leaves the
-  stored one unchanged. `save=server` keeps models in the server's store.
+  of the server; `retention show`). `save=server` keeps models in the
+  server's store. Training always updates the model it trains, as a new
+  version, wherever it is kept (a stored model stays stored); `train --as
+  NAME` trains a copy instead, the new model NAME (kept as `save` says),
+  and leaves the model as it was.
 * `save FILE` downloads the current model, written to `FILE.part` as it
   arrives and named `FILE` once whole (a broken download goes on from there,
   also in a later `save`): the same `.nmz` works locally on

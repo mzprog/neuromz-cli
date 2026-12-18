@@ -346,9 +346,25 @@ int r_predict(cli_state *st, int argc, char **argv) {
     return 0;
 }
 
-/* a streamed generation's text: printed as it comes */
+/* a streamed generation's text: printed as it comes; first the head's note (its "window") and the prime (so a prime
+ * the model refuses is not printed before the error). Ctrl-C: nothing more (the client sends ABORT) */
+typedef struct {
+    nmzp_val **head; /* the RESPONSE's map: set before the first piece */
+    const char *prime;
+} r_stream;
+
+static void r_stream_begin(r_stream *s) {
+    long long window = 0;
+    if (nmzp_get_int(*s->head, "window", &window) && window > 0) cli_gen_window_note((int)window);
+    if (s->prime) cli_put_text(s->prime, strlen(s->prime));
+    s->prime = NULL;
+}
+
 static int r_piece(void *user, const void *p, size_t n) {
-    (void)user;
+    r_stream *s = (r_stream *)user;
+    if (cli_ctrl_c) return 1;
+    if (s->head) r_stream_begin(s);
+    s->head = NULL;
     cli_put_text((const char *)p, n);
     fflush(stdout);
     return 0;
@@ -482,19 +498,23 @@ again:
         nmzp_mw_end_arr(&r.w);
     }
     device_arg(st, &r.w);
+    cli_catch_ctrl_c(1); /* Ctrl-C stops the generation (the client sends ABORT), not the program */
+    if (remote_client(st)) remote_client(st)->interrupt = &cli_ctrl_c;
     if (stream) { /* the text as the server produces it, as a download's DATA frames */
         nmzp_client *c = remote_client(st);
         nmzp_val *head = NULL;
         nmzp_error e;
+        r_stream rs;
         int rc2;
         nmzp_mw_end_map(&r.w);
-        if (!continuation && prime) cli_put_text(prime, strlen(prime));
-        fflush(stdout);
+        rs.head = &head;
+        rs.prime = continuation ? NULL : prime;
         memset(&rp, 0, sizeof rp);
         memset(&e, 0, sizeof e); /* no client: e is what rp.e reports below (as remote_call) */
         if (!c) snprintf(e.message, sizeof e.message, "%s", st->remote.no_login ? "" : "out of memory");
-        rc2 = c ? nmzp_call_download(c, &r.b, &head, r_piece, NULL, &e) : -1;
+        rc2 = c ? nmzp_call_download(c, &r.b, &head, r_piece, &rs, &e) : -1;
         nmzp_buf_free(&r.b);
+        if (rc2 == 0 && rs.head) r_stream_begin(&rs); /* nothing generated: the note and the prime still */
         model_source(head, how, sizeof how);
         nmzp_val_free(head);
         if (rc2 == 1 && strstr(e.message, "not a model of items")) { /* an items model: the answer whole */
@@ -502,7 +522,11 @@ again:
             for (k = 0; k < n_stops; k++) free(stops[k]);
             goto again;
         }
-        printf("\n");
+        if (!rs.head || rc2 == 0) printf("\n"); /* after the text */
+        if (rc2 != 0 && cli_ctrl_c) { /* stopped: said below */
+            k = 0;
+            goto done_rc;
+        }
         if (rc2 != 0) {
             rp.status = rc2;
             rp.e = e;
@@ -514,14 +538,16 @@ again:
         goto done_rc;
     }
     if (remote_call(st, &r, &rp) != 0) {
-        int rc = server_error(st, &rp);
+        int rc = cli_ctrl_c ? 0 : server_error(st, &rp); /* Ctrl-C: stopped, said below */
         reply_free(&rp);
         k = rc;
         goto done_rc;
     }
     {
         const char *kind = nmzp_get_str(rp.v, "kind");
+        long long window = 0;
         size_t n;
+        if (nmzp_get_int(rp.v, "window", &window) && window > 0) cli_gen_window_note((int)window);
         if (kind && !strcmp(kind, "items")) {
             const nmzp_val *it = nmzp_get(rp.v, "items");
             for (n = 0; it && n < it->n; n++) {
@@ -566,11 +592,16 @@ again:
     reply_free(&rp);
     k = 0;
 done_rc:
+    if (cli_ctrl_c) cli_gen_stopped();
+    cli_catch_ctrl_c(0);
+    if (st->remote.client) ((nmzp_client *)st->remote.client)->interrupt = NULL;
     if (cli_gen_dest_end(&dest)) k = 1;
     for (i = 0; i < n_stops; i++) free(stops[i]);
     free(prime_buf);
     return k;
 fail:
+    cli_catch_ctrl_c(0);
+    if (st->remote.client) ((nmzp_client *)st->remote.client)->interrupt = NULL;
     cli_gen_dest_end(&dest);
     for (i = 0; i < n_stops; i++) free(stops[i]);
     free(prime_buf);

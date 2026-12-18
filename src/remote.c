@@ -393,6 +393,22 @@ static double num_or_nan(const nmzp_val *j, const char *k) {
     return nmzp_get_num(j, k, &d) ? d : NAN;
 }
 
+/* a running training job's progress on the line: EPOCH (the one running), what it is at (a server with job-phases
+ * says: training, evaluating, validating, saving; an older one, the mini-batches) */
+static void prog_train(cli_prog *p, long epoch, const nmzp_val *m) {
+    const char *phase = nmzp_get_str(m, "phase");
+    long long b = 0, bs = 0, d = 0, t = 0;
+    nmzp_get_int(m, "batch", &b);
+    nmzp_get_int(m, "batches", &bs);
+    if (phase && strcmp(phase, "training")) {
+        nmzp_get_int(m, "phase_done", &d);
+        nmzp_get_int(m, "phase_total", &t);
+        cli_prog_phase(p, epoch, phase, d, t);
+    } else {
+        cli_prog_batch(p, epoch, (long)b, (long)bs);
+    }
+}
+
 static int on_event(void *user, const char *event, long long seq, const nmzp_val *j) {
     follow *s = (follow *)user;
     (void)seq;
@@ -464,6 +480,13 @@ static int on_event(void *user, const char *event, long long seq, const nmzp_val
             printf("  queued: it has its place in the queue now\n");
             s->held = 0;
         }
+    } else if (!strcmp(event, "batch") && !s->quiet) { /* live, a few a second: the epoch running, and its phase */
+        long long ep = 0;
+        const char *phase = nmzp_get_str(j, "phase");
+        nmzp_get_int(j, "epoch", &ep);
+        if (phase && !strcmp(phase, "saving") && ep > 1) ep--; /* (the run's epochs are done) */
+        s->line.loss = num_or_nan(j, "loss");
+        prog_train(&s->line, (long)ep, j);
     } else if (!strcmp(event, "epoch") && !s->quiet) {
         nmz_epoch_info info;
         long long v;
@@ -551,6 +574,7 @@ static const char *const k_known_caps[] = {
     "train-datasets", "predict-jobs",     "importance-jobs", "gpu-release",  "jobs-delete",       "job-preparing",
     "upload-resume",  "importance-outputs", "data-windows-2", "train-curriculum", "model-queue",   "build-id",
     "gpu-driver",     "nmzd-f64",       "upload-zstd",    "generate-2",      "generate-stream",   "model-cache",
+    "train-updates",  "job-phases",     "checkpoint-minutes",
     NULL};
 
 int cli_server_lacks(cli_state *st, char *out, size_t n) {
@@ -784,8 +808,10 @@ static void draw_status(cli_prog *p, const nmzp_val *v) {
         p->max_epochs = (int)eps;
         p->loss = num_or_nan(pr, "loss");
         p->val = num_or_nan(pr, "val_loss");
-        if (b > 0 && b < bs) cli_prog_batch(p, (long)ep + 1, (long)b, (long)bs); /* within the next epoch */
-        else cli_prog_batch(p, (long)ep, 1, 1);                                  /* at the end of one */
+        if (nmzp_get_str(pr, "phase")) /* the epoch running (saving: the last one done) */
+            prog_train(p, (long)ep + (strcmp(nmzp_get_str(pr, "phase"), "saving") ? 1 : 0), pr);
+        else if (b > 0 && b < bs) cli_prog_batch(p, (long)ep + 1, (long)b, (long)bs); /* within the next epoch */
+        else cli_prog_phase(p, (long)ep, "", 0, 0); /* at the end of one (an older server does not say more) */
         return;
     }
     nmzp_get_int(v, "done", &done);
@@ -965,6 +991,24 @@ int predict_job(cli_state *st, const char *ds, const cli_data_opts *d, int with_
     return 0;
 }
 
+/* a --stages plan, when it is submitted: how many stages, the epochs of each, the validation (no question asked) */
+static void stages_summary(cli_state *st, int n, char **files, const char *epochs, long long def_epochs, int n_vals,
+                           const char *const *vals, const char *as) {
+    char ep[120], model[160];
+    if (cli_json_enabled()) return;
+    if (epochs) snprintf(ep, sizeof ep, "%s epoch%s each", epochs, strcmp(epochs, "1") ? "s" : "");
+    else if (def_epochs > 0)
+        snprintf(ep, sizeof ep, "%lld epoch%s each (the model's setting; --epochs N sets it)", def_epochs,
+                 def_epochs == 1 ? "" : "s");
+    else snprintf(ep, sizeof ep, "the model's epochs each (--epochs N sets them)");
+    if (as) snprintf(model, sizeof model, "%s (a copy of %s)", as, st->remote.model);
+    else snprintf(model, sizeof model, "%s", st->remote.model);
+    printf("Plan: %d stages on model %s, %s, each from the one before (%s ... %s)\n", n, model, ep, files[0],
+           files[n - 1]);
+    if (n_vals == 1) printf("  validation: %s, the same for every stage\n", vals[0]);
+    else if (n_vals > 1) printf("  validation: %d files (%s ...), the same for every stage\n", n_vals, vals[0]);
+}
+
 static int r_train(cli_state *st, int argc, char **argv) {
     const char *val = NULL, *device = st->device_set ? st->device : NULL, *norm_from = NULL, *groups = NULL;
     const char *vals[16]; /* every --val-file, joined by the server */
@@ -973,8 +1017,11 @@ static int r_train(cli_state *st, int argc, char **argv) {
     long limit = 0, every = 0;
     long long seed = -1;
     int i, k, header = -1, quiet = 0, rc = 1, seq, ce, n_specs = 0, n_files = 0, shuffle_files = 0, stages = 0;
-    const char *as = NULL; /* --as LABEL (--stages: LABEL,LABEL,...) */
-    const char *ckpt = NULL; /* --checkpoint-every N */
+    const char *as = NULL;     /* --as NAME: a copy of the model, named NAME, is trained (and current from then on) */
+    const char *label = NULL;  /* --label LABEL: the result also as the read-only version MODEL@LABEL */
+    const char *ckpt = NULL;   /* --checkpoint-every N (epochs) or 30m, 2h */
+    const char *epochs = NULL; /* --epochs N, for the --stages plan's summary */
+    long long def_epochs = 0;  /* the model's own epochs (its training settings) */
     long shuffle_from = 0;
     req r;
     reply info, rp;
@@ -985,6 +1032,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
     if (!need_model(st) || model_info(st, &info)) return 1;
     seq = is_sequence(&info);
     ce = cross_entropy(&info);
+    nmzp_get_int(nmzp_get(info.v, "config"), "epochs", &def_epochs);
     reply_free(&info);
     if (!(specs = calloc((size_t)argc + 1, sizeof *specs))) return cli_fail("out of memory%s", NULL);
     begin(&r, "jobs.train");
@@ -1001,7 +1049,8 @@ static int r_train(cli_state *st, int argc, char **argv) {
         if (dr) continue;
         if (!strcmp(a, "--shuffle-files")) shuffle_files = 1;
         else if (!strcmp(a, "--stages")) stages = 1; /* one job per file, in order */
-        else if (!strcmp(a, "--as") && i + 1 < argc) as = argv[++i]; /* a saved version, MODEL@LABEL */
+        else if (!strcmp(a, "--as") && i + 1 < argc) as = argv[++i]; /* a new model: the trained copy */
+        else if (!strcmp(a, "--label") && i + 1 < argc) label = argv[++i]; /* a saved version, MODEL@LABEL */
         else if (!strcmp(a, "--checkpoint-every") && i + 1 < argc) ckpt = argv[++i];
         else if (!strcmp(a, "--shuffle-files-from") && i + 1 < argc) shuffle_from = atol(argv[++i]);
         else if (!strcmp(a, "--seed") && i + 1 < argc) seed = atoll(argv[++i]);
@@ -1021,6 +1070,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
         else if (!strcmp(a, "--every") && i + 1 < argc) every = atol(argv[++i]);
         else if ((!strcmp(a, "--device") && i + 1 < argc) || !strncmp(a, "--device=", 9)) device = a[8] == '=' ? a + 9 : argv[++i];
         else if (cli_is_option(a)) {
+            if (!strcmp(a, "--epochs") && i + 1 < argc) epochs = argv[i + 1];
             nmzp_mw_str(&r.w, a);
             if (takes_value(a) && i + 1 < argc) nmzp_mw_str(&r.w, argv[++i]); /* its value */
         } else {
@@ -1051,45 +1101,51 @@ static int r_train(cli_state *st, int argc, char **argv) {
             cli_fail("--stages takes 2 to 64 files: one training job each, in order%s", NULL);
             goto fail;
         }
-        if (as) { /* one label per stage */
+        if (label) { /* one label per stage */
             int commas = 0;
-            for (i = 0; as[i]; i++) commas += as[i] == ',';
+            for (i = 0; label[i]; i++) commas += label[i] == ',';
             if (commas + 1 != n_files) {
                 char m[160];
                 snprintf(m, sizeof m, "%d file(s), so %d label(s)", n_files, n_files);
-                cli_fail("--as with --stages names each stage's version, comma-separated: %s (without --as they are "
-                         "stage1, stage2, ...)", m);
+                cli_fail("--label with --stages names each stage's version, comma-separated: %s (without --label they "
+                         "are stage1, stage2, ...)", m);
                 goto fail;
             }
         }
-        if (!(av = calloc((size_t)argc + 4, sizeof *av))) goto fail;
+        if (as && ((remote_client(st) && fetch_caps(st)) || need_cap(st, "train-updates", "--as")))
+            goto fail; /* refused before any stage is queued */
+        stages_summary(st, n_files, files, epochs, def_epochs, n_vals, vals, as);
+        if (!(av = calloc((size_t)argc + 6, sizeof *av))) goto fail;
         st->remote.detach = 1;
         for (k = 0; k < n_files && ok; k++) {
-            char label[64];
+            char stage[64];
             na = 0;
             av[na++] = argv[0];
             av[na++] = files[k];
             for (i = 1; i < argc; i++) {
                 int spec = 0;
                 for (j = 0; j < n_specs; j++) spec |= argv[i] == specs[j];
-                if (!strcmp(argv[i], "--as") && i + 1 < argc) {
+                if ((!strcmp(argv[i], "--as") || !strcmp(argv[i], "--label")) && i + 1 < argc) {
                     i++;
                     continue;
                 }
                 if (!spec && strcmp(argv[i], "--stages")) av[na++] = argv[i];
             }
-            if (as) { /* the k-th label */
-                const char *p = as;
+            if (as && k == 0) { /* the first stage trains the copy; it is the current model then, for the others */
+                av[na++] = "--as";
+                av[na++] = (char *)as;
+            }
+            if (label) { /* the k-th label */
+                const char *p = label;
                 int c = 0;
                 while (c < k && (p = strchr(p, ',')) != NULL) p++, c++;
-                snprintf(label, sizeof label, "%.*s", (int)strcspn(p, ","), p);
+                snprintf(stage, sizeof stage, "%.*s", (int)strcspn(p, ","), p);
             } else {
-                snprintf(label, sizeof label, "stage%d", k + 1);
+                snprintf(stage, sizeof stage, "stage%d", k + 1); /* each stage's result, MODEL@stageK */
             }
-            if (!as && need_cap_quiet(st, "model-versions")) label[0] = '\0'; /* an older server: no versions */
-            if (label[0]) {
-                av[na++] = "--as";
-                av[na++] = label;
+            if (label || !need_cap_quiet(st, "model-versions")) { /* (an older server: no versions) */
+                av[na++] = "--label";
+                av[na++] = stage;
             }
             st->remote.last_job[0] = '\0';
             if (r_train(st, na, av) || !st->remote.last_job[0]) ok = 0;
@@ -1114,27 +1170,30 @@ static int r_train(cli_state *st, int argc, char **argv) {
         }
         goto out;
     }
-    if (ckpt) { /* MODEL@checkpoint every N epochs */
-        char *end;
-        long v = strtol(ckpt, &end, 10);
-        if (*end || v < 0 || v > 100000) {
-            cli_fail("--checkpoint-every N: epochs, 0..100000 (0 = none), not '%s'", ckpt);
+    if (ckpt) { /* MODEL@checkpoint every N epochs, or every N minutes (within an epoch too) */
+        long ep, mins;
+        if (cli_checkpoint_arg(ckpt, &ep, &mins) || (remote_client(st) && fetch_caps(st)) ||
+            need_cap(st, ep >= 0 ? "job-metrics" : "checkpoint-minutes", "--checkpoint-every"))
             goto fail;
-        }
-        if ((remote_client(st) && fetch_caps(st)) || need_cap(st, "job-metrics", "--checkpoint-every")) goto fail;
-        nmzp_mw_kint(&r.w, "checkpoint_every", v);
+        if (ep >= 0) nmzp_mw_kint(&r.w, "checkpoint_every", ep);
+        else nmzp_mw_kint(&r.w, "checkpoint_minutes", mins);
     }
     if (as) {
-        if (strchr(as, ',')) {
-            cli_fail("--as names one version (LABEL); a list is for --stages%s", NULL);
+        if (!nmzp_name_valid(as) || strchr(as, '@') || strlen(as) > 64) {
+            cli_fail("--as NAME: the new model's name (letters, digits, . _ -; up to 64), not '%s'", as);
             goto fail;
         }
-        if (!nmzp_name_valid(as) || strlen(as) > 24) {
-            cli_fail("--as LABEL: the version's label is a name of up to 24 characters (letters, digits, . _ -), not '%s'", as);
+        if ((remote_client(st) && fetch_caps(st)) || need_cap(st, "train-updates", "--as")) goto fail;
+        nmzp_mw_kstr(&r.w, "output_model", as);
+    }
+    if (label) {
+        if (!nmzp_name_valid(label) || strlen(label) > 24) {
+            cli_fail("--label LABEL: the version's label is a name of up to 24 characters (letters, digits, . _ -), not "
+                     "'%s'", label);
             goto fail;
         }
-        if ((remote_client(st) && fetch_caps(st)) || need_cap(st, "model-versions", "--as")) goto fail;
-        nmzp_mw_kstr(&r.w, "as", as);
+        if ((remote_client(st) && fetch_caps(st)) || need_cap(st, "model-versions", "--label")) goto fail;
+        nmzp_mw_kstr(&r.w, "as", label);
     }
     if (cli_expand_files(n_specs, specs, &files, &n_files) || selection_caps(st, &d) ||
         ((n_files > 1 || shuffle_files || norm_from || groups) && need_cap(st, "train-datasets", "several files, "
@@ -1185,6 +1244,11 @@ static int r_train(cli_state *st, int argc, char **argv) {
     }
     snprintf(jid, sizeof jid, "%s", nmzp_get_str(rp.v, "id") ? nmzp_get_str(rp.v, "id") : "");
     reply_free(&rp);
+    if (as) { /* the copy is the current model from now on: it is the one trained */
+        if (!cli_json_enabled()) printf("Model %s: a copy of %s, trained by job %s\n", as, st->remote.model, jid);
+        snprintf(st->remote.model, sizeof st->remote.model, "%s", as);
+        st->remote.fetched = 0;
+    }
     if (n_files == 1 && cli_verbose())
         printf("Training model %s on %s: job %s, dataset %s%s%s\n", st->remote.model, cli_remote_where(st), jid, ds,
                device ? ", device " : "", device ? device : "");
@@ -1263,11 +1327,6 @@ static int r_train(cli_state *st, int argc, char **argv) {
         cli_print_output_auc(s.auc, s.n_auc);
     }
     if (s.peak > 0 && cli_verbose()) printf("  GPU memory: %.*f MiB at most for this job's tensors (on the server)\n", s.peak < 10 ? 1 : 0, s.peak);
-    if (s.out[0] && strcmp(s.out, st->remote.model)) {
-        printf("  (save=client: the trained model is %s; the stored %s is unchanged. `save FILE` keeps it)\n", s.out,
-               st->remote.model);
-        snprintf(st->remote.model, sizeof st->remote.model, "%s", s.out);
-    }
     st->remote.fetched = 0;
     {
         nmz_train_result tr;

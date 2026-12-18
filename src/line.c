@@ -105,33 +105,39 @@ oom:
     return -1;
 }
 
-/* `~/` at the start of an argument: the home folder (HOME; on Windows USERPROFILE), as a shell does.
- * Only `~/` and `~\\`: `~` alone and `~user` stay as they are. On Windows the path's separators become
- * backslashes, so `~/data/x.csv` shows as C:\Users\me\data\x.csv in messages, not half one way. */
-void cli_expand_home(int n, char **tok) {
-    char home[1024];
-    int i, have = -1;
-    for (i = 1; i < n; i++) {
-        const char *t = tok[i];
-        char *x;
-        size_t hl, tl;
-        if (t[0] != '~' || (t[1] != '/' && t[1] != '\\')) continue;
-        if (have < 0) have = cli_home_dir(home, sizeof home) == 0;
-        if (!have) return;
-        hl = strlen(home);
-        while (hl > 1 && (home[hl - 1] == '/' || home[hl - 1] == '\\')) hl--; /* "C:\\Users\\me\\" */
-        tl = strlen(t + 1);
-        if (!(x = malloc(hl + tl + 1))) return;
-        memcpy(x, home, hl);
-        memcpy(x + hl, t + 1, tl + 1);
+/* `~/` at the start of a path: the home folder (HOME; on Windows USERPROFILE), as a shell does; also after the @
+ * of a list (@~/x/list.txt), which a shell leaves alone. Only `~/` and `~\\`: `~` alone and `~user` stay as they
+ * are. On Windows the path's separators become backslashes, so
+ * `~/data/x.csv` shows as C:\Users\me\data\x.csv in messages, not half one way. A new string, or NULL: nothing
+ * to expand (or no home folder known) */
+char *cli_home_path(const char *t) {
+    char home[1024], *x;
+    size_t pre = t[0] == '@' ? 1 : 0, hl, tl;
+    if (t[pre] != '~' || (t[pre + 1] != '/' && t[pre + 1] != '\\') || cli_home_dir(home, sizeof home)) return NULL;
+    hl = strlen(home);
+    while (hl > 1 && (home[hl - 1] == '/' || home[hl - 1] == '\\')) hl--; /* "C:\\Users\\me\\" */
+    tl = strlen(t + pre + 1);
+    if (!(x = malloc(pre + hl + tl + 1))) return NULL;
+    memcpy(x, t, pre);
+    memcpy(x + pre, home, hl);
+    memcpy(x + pre + hl, t + pre + 1, tl + 1);
 #if defined(_WIN32)
-        {
-            char *c;
-            for (c = x; *c; c++)
-                if (*c == '/') *c = '\\';
-        }
+    {
+        char *c;
+        for (c = x + pre; *c; c++)
+            if (*c == '/') *c = '\\';
+    }
 #endif
-        free(tok[i]);
-        tok[i] = x;
+    return x;
+}
+
+void cli_expand_home(int n, char **tok) {
+    int i;
+    for (i = 1; i < n; i++) {
+        char *x = cli_home_path(tok[i]);
+        if (x) {
+            free(tok[i]);
+            tok[i] = x;
+        }
     }
 }

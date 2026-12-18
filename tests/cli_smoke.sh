@@ -1125,21 +1125,43 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "sm-xor .*made by j[0-9]" "$B" --profile srv models list   # the job that made it
     # a training plan, one job per file in order; status per stage
     check 0 "^Job j[0-9]* (train of sm-xor on xor-csv[^)]*): [A-Z]" "$B" --profile srv -m sm-xor train examples/xor.csv "$T/m1.csv" --inputs 0-1 --targets 2 --epochs 2 --stages
+    # 2.2: the plan summed up when queued; a --val-file is every stage's; save=client chains on a stored model
+    check 0 "^Plan: 2 stages on model sm-xor, 2 epochs each, each from the one before" "$B" --profile srvc -m sm-xor train examples/xor.csv "$T/m1.csv" --inputs 0-1 --targets 2 --epochs 2 --stages --val-file examples/xor.csv
+    cp "$T/out" "$T/plan.out"
+    check 0 "^  validation: examples/xor.csv, the same for every stage" cat "$T/plan.out"
+    check 0 '"validation": "xor-csv' "$B" --json --profile srv jobs show "$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')"
+    check_not 0 "sm-xor\.j[0-9]" "$B" --profile srv models list
+    check 0 "^  sm-xor  *server " "$B" --profile srv models list
     check 0 "^  2 *j[0-9]* *train .*succeeded *done in" "$B" --profile srv status sm-xor
     check 0 '"stages": \[{"job": ' "$B" --json --profile srv status sm-xor
     check 1 "is a neuromz-server's command" "$B" --profile local status x
     # saved versions: each stage's, --as, read-only, usable while the model trains
     check 0 "sm-xor@stage2 .*made by j[0-9]" "$B" --profile srv models list
     check 0 "saved as sm-xor@stage1" "$B" --profile srv status sm-xor
-    check 0 "^Trained" "$B" --profile srv -m sm-xor train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --as best
+    check 0 "^Trained" "$B" --profile srv -m sm-xor train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --label best
     check 0 "^Tested on" "$B" --profile srv -m sm-xor@best test examples/xor.csv --inputs 0-1 --targets 2
     # show: the model's name on the server, its version and its saved versions
     check 0 "^Model sm-xor on server [^ ]* in project [^,]*, version [0-9]*$" "$B" --profile srv -m sm-xor show
     check 0 "^  saved versions  .*sm-xor@best (v1)" "$B" --profile srv -m sm-xor show
     check 0 "^Model sm-xor@best (a saved version of sm-xor, read-only) on server " "$B" --profile srv -m sm-xor@best show
     check 1 "is a saved version" "$B" --profile srv -m sm-xor@best train examples/xor.csv --epochs 1
-    check 1 "names each stage's version" "$B" --profile srv -m sm-xor train examples/xor.csv "$T/m1.csv" --stages --as a
-    check 1 "a name of up to 24" "$B" --profile srv -m sm-xor train examples/xor.csv --as 'a b'
+    check 1 "names each stage's version" "$B" --profile srv -m sm-xor train examples/xor.csv "$T/m1.csv" --stages --label a
+    check 1 "a name of up to 24" "$B" --profile srv -m sm-xor train examples/xor.csv --label 'a b'
+    # --as NAME: a copy trained, the model left as it was; NAME taken: conflict
+    check 0 "^Model sm-xas: a copy of sm-xor, trained by job j[0-9]" "$B" --profile srvc -m sm-xor train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --as sm-xas
+    check 0 "^  sm-xas  *client " "$B" --profile srv models list
+    check 1 "conflict: model sm-xas exists" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --as sm-xas
+    check 1 "--as NAME trains a copy of a server.s model" "$B" -m "$T/reg.nmz" train examples/xor.csv --as x
+    check 0 "Deleted model sm-xas" "$B" --profile srv models delete sm-xas
+    # status MODEL: not the jobs of a model of that name deleted since (jobs show says so)
+    check 0 "^17 parameters" "$B" --profile srv new 2 4 1 --name sm-gone
+    check 0 "^Trained" "$B" --profile srv -m sm-gone train examples/xor.csv --epochs 1
+    JG=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
+    check 0 "Deleted model sm-gone" "$B" --profile srv models delete sm-gone
+    check 0 "^17 parameters" "$B" --profile srv new 2 4 1 --name sm-gone
+    check 0 "^Model sm-gone on server .*: 0 jobs" "$B" --profile srv status sm-gone
+    check 0 "model sm-gone: deleted (or replaced) since" "$B" --profile srv jobs show "$JG"
+    check 0 "Deleted model sm-gone" "$B" --profile srv models delete sm-gone
     check 0 "Deleted model sm-xor@best" "$B" --profile srv models delete sm-xor@best
     # --latest goes back to the newest version (which stays); NAME deletes the model with its versions (below)
     check 0 "Model sm-xor now continues from sm-xor@stage2" "$B" --profile srv models delete --latest sm-xor
@@ -1151,7 +1173,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^  sm-named  *server " "$B" --profile srv models list
     CM=$("$B" --json --profile srvc new 2 4 1 2>/dev/null | sed -n 's/.*"name": "\([^"]*\)".*/\1/p')
     check 0 "^  $CM  *client " "$B" --profile srv models list
-    check 0 "^Trained" "$B" --profile srvc -m "$CM" train examples/xor.csv --epochs 1 --as stage1
+    check 0 "^Trained" "$B" --profile srvc -m "$CM" train examples/xor.csv --epochs 1 --label stage1
     check 0 "^Renamed model $CM to sm-renamed on .*, with its 1 saved version (sm-renamed@stage1); stored on the server" \
         "$B" --profile srv models rename "$CM" sm-renamed
     check 0 "^  sm-renamed@stage1  *server " "$B" --profile srv models list
@@ -1182,7 +1204,28 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     awk 'BEGIN { for (i = 0; i < 200; i++) { a = (i * 37 % 100) / 100; b = (i * 61 % 100) / 100; printf "%.2f,%.2f,%d,%d\n", a, b, (a + b > 1), (i % 3 == 0) } }' > "$T/bce.csv"
     "$B" new 2 8 2 --loss bce --seed 1 -o "$T/bce.nmz" >/dev/null 2>&1
     check 0 "^  AUC per output (validation): 1 [01]\.[0-9]* 2 " "$B" -m "$T/bce.nmz" train "$T/bce.csv" --inputs 0-1 --targets 2-3 --epochs 5 --lr 0.05 --val 0.2
-    check 1 "is for training on a server" "$B" -m "$T/bce.nmz" train "$T/bce.csv" --checkpoint-every 2
+    check 0 "^  checkpoint: .*bce\.checkpoint\.nmz, the model at batch [0-9]* of [0-9]* in epoch 2 (written again every 2 epochs" "$B" -m "$T/bce.nmz" train "$T/bce.csv" --inputs 0-1 --targets 2-3 --epochs 2 --checkpoint-every 2
+    check 0 "^Network" "$B" -m "$T/bce.checkpoint.nmz" show
+    check 1 "--checkpoint-every" "$B" -m "$T/bce.nmz" train "$T/bce.csv" --checkpoint-every 2x
+    check 0 "(kept epoch [0-9]*)" "$B" -m "$T/bce.nmz" train "$T/bce.csv" --inputs 0-1 --targets 2-3 --epochs 3 --val 0.2
+    # ~ in paths: ~/x, @~/list (and ~ in the list's lines), also quoted (as the shell does unquoted)
+    printf '~/bce.csv\n' > "$T/home-list.txt"
+    check 0 "^Network" env HOME="$T" "$B" -m '~/bce.nmz' show
+    check 0 "^Trained 1 epoch" env HOME="$T" "$B" -m '~/bce.nmz' train '@~/home-list.txt' --inputs 0-1 --targets 2-3 --epochs 1 --val-file '~/bce.csv'
+    # generation past the window is said first; Ctrl-C stops a generation, here and on a server, not the program
+    "$B" new text 16 8:embed 8:heads=2 96:out --vocab ascii --seed 1 -o "$T/gw16.nmz" >/dev/null 2>&1
+    check 0 "goes past the model's context window (16 positions)" "$B" -m "$T/gw16.nmz" generate ab --length 40 --end ""
+    check_not 0 "context window" "$B" -m "$T/gw16.nmz" generate ab --length 4 --end ""
+    check 0 '"window": 16' "$B" --json -m "$T/gw16.nmz" generate ab --length 40 --end ""
+    if [ "$can_sigint" = 1 ]; then
+        check 0 "^Stopped (Ctrl-C)" sigint_after 2 "$B" -m "$T/gw16.nmz" generate ab --length 1000000 --end ""
+        check 0 "Uploaded" "$B" --verbose --profile srv load "$T/gw16.nmz"
+        check 0 "goes past the model's context window (16 positions)" "$B" --profile srv -m gw16 generate ab --length 40 --end ""
+        check 0 "^Stopped (Ctrl-C)" sigint_after 2 "$B" --profile srv -m gw16 generate ab --length 1000000 --end ""
+        check 0 "^Stopped (Ctrl-C)" sigint_after 2 "$B" --profile srv -m gw16 generate ab --length 1000000 --end "" --count 2
+        check 0 "^ab" "$B" --profile srv -m gw16 generate ab --length 3 --end ""
+        check 0 "Deleted model gw16" "$B" --profile srv models delete gw16
+    fi
     check 0 "^  AUC per output (validation)" "$B" --profile srv -m "$T/bce.nmz" train "$T/bce.csv" --inputs 0-1 --targets 2-3 --epochs 4 --val 0.2 --checkpoint-every 2
     JC=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
     check 0 "checkpoint: bce@checkpoint (epoch 4)" "$B" --profile srv jobs show "$JC"

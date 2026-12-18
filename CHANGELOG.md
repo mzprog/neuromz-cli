@@ -5,6 +5,30 @@ All notable changes to the `neuromz` program. The library
 `neuromz --version` names the program, the library and the wire protocol.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased (2.2.0 in development)
+
+### Changed
+
+- Training a server's model always updates it; `train --as NAME` now trains
+  a copy, the new model NAME; the read-only version label is `--label`.
+- With validation the best epoch's weights are kept; the summary says which.
+
+### Added
+
+- `--stages` prints the plan when it is queued, and a `--val-file` is every
+  stage's.
+- The progress line shows the phase: training, then validating, then saving.
+- `--checkpoint-every` takes minutes (`30m`, `2h`) and works locally; every
+  30 minutes by default, also within an epoch.
+- `generate` says at the start when the text goes past the context window.
+
+### Fixed
+
+- `~/` and `@~/` in paths, also quoted and in list files.
+- `status MODEL` shows only the current model's jobs.
+- Ctrl-C during `generate`, here or on a server, stops the generation and
+  comes back to the shell.
+
 ## 2.1.0 — 2026-12-13
 
 ### Release notes

@@ -149,8 +149,9 @@ The first six rules are the same in every NeuroMZ repository.
   error or note names its build (asked once, `server.capabilities`) and everything it lacks.
 - **A remote `train` is a job with the program's own option arguments,** parsed by the server with
   the library's parser, so an option means the same and a bad one gets the same message; its epoch
-  events print as local epoch lines. With `save = client` the result is a new client model
-  (`NAME.jID`) that becomes the current one.
+  events print as local epoch lines. Training always updates the model it trains, as a new version
+  (2.2.0), whatever `save` says: `save` only places a new model (a copy made by `--as NAME`, which
+  becomes the current one); a `--stages` plan therefore always chains.
 - **One connection per run** carries MessagePack requests, files in DATA frames with their SHA-256
   and job subscriptions; the shell reconnects when the server closed it as idle. The token is proved
   in the handshake, never sent; the server's proof is checked, and a program holding a token refuses

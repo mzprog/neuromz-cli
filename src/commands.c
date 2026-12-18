@@ -1257,10 +1257,11 @@ static const cmd k_cmds[] = {
      "  holds the series, not the windows). --shuffle-files-from N: the listed order for the epochs before N, then\n"
      "  a new order every epoch. Normalisation: --normalize-from FILE, --normalize-groups\n"
      "  feature|channel (a warning when it was fitted on few rows). Remotely: --detach (print the job and\n"
-     "  return; `jobs wait ID`), --queue-batch B (the job joins batch B, `help batch`), --stages (one job per file,\n"
-     "  in order, on the same model: a training plan; `status` follows it; each stage saves MODEL@stageK),\n"
-     "  --as LABEL (the result is also saved as the read-only version MODEL@LABEL; with --stages, LABEL,LABEL,...),\n"
-     "  --checkpoint-every N (MODEL@checkpoint every N epochs, readable while it trains). With bce outputs and validation, the AUC per output is printed after training.\n"
+     "  return; `jobs wait ID`), --queue-batch B (`help batch`), --stages (a plan, `help status`), --as NAME\n"
+     "  (train a copy, the new current model NAME), --label LABEL (also the read-only version MODEL@LABEL).\n"
+     "  --checkpoint-every N (epochs), Nm or Nh (default 30m, within an epoch too; 0m: none): MODEL@checkpoint,\n"
+     "  here MODEL.checkpoint.nmz. With validation the best epoch's weights are kept; with bce outputs, the\n"
+     "  AUC per output is printed.\n"
      "  Options override the stored config for this run only (use `set` to change it):\n"
      "  --limit N (first N samples) --epochs N --batch N --lr X --optimizer sgd|adam|adamw --schedule ...\n"
      "  --header/--no-header. On a terminal one progress line, then a summary line;\n"
@@ -1276,7 +1277,7 @@ static const cmd k_cmds[] = {
      "  A warm-up and an end rate as P% follow the run (--lr X ends at P% of X); --verbose and --explain print\n"
      "  the schedule in batches and as a rate. --device auto|cpu|cuda: where this run computes (`show device`);\n"
      "  out of GPU memory, try a smaller --batch. Ctrl-C (training here) stops after the running batch and keeps\n"
-     "  the model (-o FILE, or the shell's session), saying where it stopped; a second Ctrl-C ends the program."},
+     "  the model (-o FILE, or the session); a second Ctrl-C ends the program."},
     {"test", cmd_test, "test DATA [--limit N] [--out FILE.csv] [--inputs/--targets/--window ...] [--detach] [--queue-batch B]",
      "Loss and accuracy on a dataset (`mnist` = the 10 000 test images), a confusion matrix for a classifier,\n"
      "  each head's loss for a heads model; --out FILE: every row's predictions beside its targets (%.9g).\n"
@@ -1332,8 +1333,9 @@ static const cmd k_cmds[] = {
      "  item; --data FILE checks another list).\n"
      "  --temperature < 1 is safer/more repetitive, > 1 wilder; --top-k K samples among the K most\n"
      "  likely characters only; the same --seed gives the same text.\n"
-     "  Transformers use a KV cache (one new position per step); past the context window the newest half\n"
-     "  is kept and re-encoded. --context N uses a smaller window; --no-cache recomputes the whole window\n"
+     "  Transformers use a KV cache (one new position per step); past the context window (said at the start)\n"
+     "  the newest half is kept and re-encoded. Ctrl-C stops the generation and comes back to the shell.\n"
+     "  --context N uses a smaller window; --no-cache recomputes the whole window\n"
      "  at every step (same text, slower: the reference the cache is tested against).\n"
      "  Models with a BPE tokenizer count --length in tokens (--end \"<|endoftext|>\" ends at that token);\n"
      "  --stop TEXT ends the output where TEXT appears too (\\n for a newline; repeatable: the first of\n"
@@ -1438,8 +1440,10 @@ static const struct {
     {"status", "status [MODEL]",
      "A model's jobs on the server, oldest first: each training stage's dataset and state, the progress of\n"
      "  the one running with the time left at its pace so far, and what the waiting ones wait for. Stages are\n"
-     "  queued with `train A B C --stages` (one job per file, in order) or by several `train ... --detach`.\n"
-     "  Each stage saves a read-only version, MODEL@stage1, MODEL@stage2 ... (or `--as a,b,c`): test, predict,\n"
+     "  queued with `train A B C --stages` (one job per file, in order, each from the one before; the plan is\n"
+     "  summed up when queued; a --val-file is every stage's) or by several `train ... --detach`. Training always\n"
+     "  updates the model it trains, as a new version (save only places a new model: `train --as NAME`).\n"
+     "  Each stage saves a read-only version, MODEL@stage1, MODEL@stage2 ... (or `--label a,b,c`): test, predict,\n"
      "  show and save take NAME@VERSION while the next stage trains; `models delete NAME@VERSION` removes one,\n"
      "  `models delete --latest MODEL` goes back to the newest version."},
     {"jobs", "jobs list [--state S] [--queue-batch B] [--tag T] [--all-projects] [--limit N] | jobs show ID [--follow] | jobs wait|cancel|retry|delete ID... | jobs output ID [--out FILE] | jobs queue | jobs pause|resume ID | jobs move ID --first|--before ID2",

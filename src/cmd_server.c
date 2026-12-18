@@ -727,6 +727,14 @@ static int job_op(cli_state *st, const char *op, const char *id, const char *ver
                    !strcmp(str_or(rp.v, "state", ""), "preparing") ? " so far" : "");
     }
     if (nmzp_get_str(rp.v, "output_model")) printf("           trained model: %s\n", nmzp_get_str(rp.v, "output_model"));
+    if (nmzp_get_str(rp.v, "from_model")) /* train --as NAME: a copy of this one */
+        printf("           copied from: %s\n", nmzp_get_str(rp.v, "from_model"));
+    {
+        int gone = 0;
+        if (nmzp_get_bool(rp.v, "model_gone", &gone) && gone) /* status MODEL no longer lists it */
+            printf("           model %s: deleted (or replaced) since; not the model of that name now\n",
+                   str_or(rp.v, "model", "?"));
+    }
     if (nmzp_get_str(nmzp_get(rp.v, "checkpoint"), "model")) /* the checkpoint's name and epoch */
         printf("           checkpoint: %s (epoch %lld)\n", nmzp_get_str(nmzp_get(rp.v, "checkpoint"), "model"),
                int_or(nmzp_get(rp.v, "checkpoint"), "epoch", 0));
@@ -1411,8 +1419,11 @@ static int c_status(cli_state *st, int argc, char **argv) {
     nmzp_mw_kint(&r.w, "limit", 1000);
     if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
     it = nmzp_get(rp.v, "items");
-    for (i = 0; it && i < (int)it->n && n < 256; i++) /* newest first: kept, then printed oldest first */
-        if (!strcmp(str_or(it->items[i], "model", ""), model)) mine[n++] = it->items[i];
+    for (i = 0; it && i < (int)it->n && n < 256; i++) { /* newest first: kept, then printed oldest first */
+        int gone = 0; /* a job of a model of that name deleted (or replaced) since: not this model's */
+        nmzp_get_bool(it->items[i], "model_gone", &gone);
+        if (!gone && !strcmp(str_or(it->items[i], "model", ""), model)) mine[n++] = it->items[i];
+    }
     printf("Model %s on %s: %d job%s\n", model, cli_remote_where(st), n, n == 1 ? "" : "s");
     if (n) printf("  %-6s %-8s %-9s %-24s %-11s %s\n", "stage", "job", "type", "dataset", "state", "progress");
     cli_json_str("model", model);

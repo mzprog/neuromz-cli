@@ -2,6 +2,7 @@
 #ifndef NMZ_CLI_H
 #define NMZ_CLI_H
 
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -81,7 +82,8 @@ int cli_explain(void);
 char *cli_read_line(FILE *f);            /* malloc'd, no '\n'; NULL at EOF */
 int cli_tokenize(const char *line, char ***out, const char **err); /* count or -1 */
 void cli_free_tokens(char **tok, int n);
-void cli_expand_home(int n, char **tok); /* ~/x -> HOME/x */
+void cli_expand_home(int n, char **tok); /* ~/x -> HOME/x (and @~/x): each token after the command */
+char *cli_home_path(const char *t);      /* the same for one path: a new string, NULL = nothing to expand */
 
 /* util.c */
 /* which training options were given: the library's flags (nmz_train_option) */
@@ -137,6 +139,10 @@ typedef struct cli_data_opts {
 } cli_data_opts;
 void cli_print_train_head(int cancelled, int converged, int early, long epochs, long best, double loss, double target);
 int cli_groups_arg(const char *spec, char **out);
+/* --checkpoint-every N (epochs) or a time: 30m, 2h (minutes; 0m: none); the other one -1. 1 = bad (said) */
+int cli_checkpoint_arg(const char *v, long *epochs, long *minutes);
+void cli_checkpoint_path(const char *model, char *out, size_t n); /* beside the model's file, else here */
+#define CLI_CHECKPOINT_MINUTES 30 /* a local run's checkpoints, as a server's default (checkpoint_minutes) */
 void cli_sleep_ms(int ms);
 const char *cli_build_id(void); /* this program's build: "SHA DATE" */
 /* the server's program and build ("neuromz-server 2.0.0-dev, build 23ef77c 2026-11-29"), and the
@@ -184,6 +190,8 @@ int cli_gen_dest_option(cli_gen_dest *d, const char *opt, const char *val); /* 1
 int cli_gen_dest_check(const cli_gen_dest *d, long count);                    /* 0, or 1 with the error printed */
 int cli_gen_dest_put(cli_gen_dest *d, int n, const char *prime, const char *text); /* 0, or 1: the file failed */
 int cli_gen_dest_end(cli_gen_dest *d); /* --json's "outputs"; 1 when a file or a --run failed */
+void cli_gen_window_note(int window);  /* the text goes past the model's context window (nmz_gen_window): said */
+void cli_gen_stopped(void);            /* after Ctrl-C (cli_ctrl_c): said (--json: "interrupted") */
 /* generation settings stored with a text model: set length N | temperature X | end TEXT */
 typedef struct cli_gen_set {
     int has_length, length, has_temperature, has_end, has_chat_user, has_chat_agent;
@@ -342,9 +350,12 @@ typedef struct cli_prog {
     int width; /* terminal columns */
     long epoch;
     double t0, last_draw, loss, val;
+    char phase[48]; /* what the epoch is at: "training 450/1000", "validating 45%", "saving"; "" between epochs */
 } cli_prog;
 void cli_prog_init(cli_prog *p, int max_epochs, int every, int has_val, int ce, int quiet);
 void cli_prog_batch(cli_prog *p, long epoch, long batch, long n_batches);
+/* the passes after an epoch's mini-batches: WHAT (evaluating, validating) done of total samples, or saving (total 0) */
+void cli_prog_phase(cli_prog *p, long epoch, const char *what, long long done, long long total);
 void cli_prog_epoch(cli_prog *p, const nmz_epoch_info *info);
 /* the line as TEXT (a server's job that waits, prepares, or counts rows or passes), with the time since t0 if
  * timed */
@@ -385,6 +396,11 @@ int cli_mkdir(const char *path);                      /* 0 = made or there alrea
 int cli_is_dir(const char *path);                     /* 1: a folder */
 char *cli_edit_line(const char *prompt); /* the shell's line on a terminal: Tab, arrows, history (edit.c) */
 void cli_on_sigint(void (*fn)(int));                  /* SIGINT's handler, kept; NULL = the default */
+/* Ctrl-C that stops the work running (a generation) and comes back to the shell, not the program: on, the first
+ * Ctrl-C sets cli_ctrl_c, the default handler coming back (a second Ctrl-C ends the program, as when the work does
+ * not answer); off: the default handler. Both clear the flag: read it before turning it off */
+extern volatile sig_atomic_t cli_ctrl_c;
+void cli_catch_ctrl_c(int on);
 void cli_print_new_summary(const char *const *descs, const char *const *types, int n, long long params, const char *loss,
                            const char *train); /* two lines */
 

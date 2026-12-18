@@ -284,21 +284,44 @@ static int check_fit(cli_state *st, const char *spec, int inputs_only, nmz_datas
  *: "Early stop" only when patience ended the run before the epoch
  * limit; a run that reaches the limit says so, with the epoch it kept.
  * target: the loss target (NaN: not known, 0: none). */
+/* best > 0 (a validation set): the epoch whose weights the model has, the best validation loss's */
 void cli_print_train_head(int cancelled, int converged, int early, long epochs, long best, double loss, double target) {
+    char kept[96] = "";
+    if (best > 0) snprintf(kept, sizeof kept, ": kept the weights of epoch %ld (best validation loss)", best);
     if (cancelled)
-        printf("Cancelled after %ld epoch(s): loss %.6g, ", epochs, loss);
+        printf("Cancelled after %ld epoch(s)%s, loss %.6g, ", epochs, kept, loss);
     else if (converged)
-        printf("Converged after %ld epoch(s): loss %.6g <= target %g, ", epochs, loss, target);
+        printf("Converged after %ld epoch(s)%s, loss %.6g <= target %g, ", epochs, kept, loss, target);
     else if (early)
-        printf("Early stop after %ld epoch(s) (no better validation loss since epoch %ld): kept the weights of epoch %ld, "
-               "loss %.6g, ", epochs, best, best, loss);
-    else if (best > 0 && best < epochs)
-        printf("Finished %ld epoch(s) (the epoch limit): kept the weights of epoch %ld (best validation loss), loss %.6g, ",
-               epochs, best, loss);
+        printf("Early stop after %ld epoch(s) (no better validation loss since epoch %ld)%s, loss %.6g, ", epochs, best,
+               kept, loss);
+    else if (best > 0)
+        printf("Finished %ld epoch(s) (the epoch limit)%s, loss %.6g, ", epochs, kept, loss);
     else if (target > 0)
         printf("Stopped at the epoch limit (%ld): loss %.6g > target %g, ", epochs, loss, target);
     else
         printf("Finished %ld epoch(s): loss %.6g, ", epochs, loss);
+}
+
+/* a local run's checkpoint file: beside the model's (dir/m.nmz: dir/m.checkpoint.nmz), else here */
+void cli_checkpoint_path(const char *model, char *out, size_t n) {
+    size_t len = model ? strlen(model) : 0;
+    if (!len) snprintf(out, n, "neuromz-checkpoint.nmz");
+    else if (len > 4 && !strcmp(model + len - 4, ".nmz")) snprintf(out, n, "%.*s.checkpoint.nmz", (int)(len - 4), model);
+    else snprintf(out, n, "%s.checkpoint.nmz", model);
+}
+
+int cli_checkpoint_arg(const char *v, long *epochs, long *minutes) {
+    char *end;
+    long n = strtol(v, &end, 10);
+    *epochs = *minutes = -1;
+    if (end != v && n >= 0 && n <= 100000) {
+        if (!*end) *epochs = n;
+        else if (!strcmp(end, "m") || !strcmp(end, "min")) *minutes = n;
+        else if (!strcmp(end, "h") && n <= 100000 / 60) *minutes = n * 60;
+    }
+    if (*epochs >= 0 || *minutes >= 0) return 0;
+    return cli_fail("--checkpoint-every takes epochs (N, 0 = none) or a time (30m, 2h; 0m = none), not '%s'", v);
 }
 
 /* --groups SPEC or @FILE (one NAME=COLUMNS per line; blank lines and
@@ -587,6 +610,12 @@ static int add_file(char ***v, int *n, int *cap, const char *s) {
 }
 
 static int add_spec(char ***v, int *n, int *cap, const char *a, int depth) {
+    char *home = cli_home_path(a); /* ~/x.csv, @~/list.txt (a list's lines too) */
+    if (home) {
+        int r = add_spec(v, n, cap, home, depth);
+        free(home);
+        return r;
+    }
     if (a[0] == '@' && a[1]) {
         FILE *f = cli_fopen(a + 1, "rb");
         char *line;

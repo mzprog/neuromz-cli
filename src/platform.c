@@ -185,6 +185,18 @@ void cli_on_sigint(void (*fn)(int)) {
 #endif
 }
 
+volatile sig_atomic_t cli_ctrl_c;
+
+static void on_ctrl_c(int sig) {
+    cli_ctrl_c = 1;
+    signal(sig, SIG_DFL); /* async-signal-safe; Windows puts the default back itself */
+}
+
+void cli_catch_ctrl_c(int on) {
+    cli_ctrl_c = 0;
+    cli_on_sigint(on ? on_ctrl_c : NULL);
+}
+
 int cli_is_dir(const char *path) {
 #if defined(_WIN32)
     wchar_t *wp = widen(path);

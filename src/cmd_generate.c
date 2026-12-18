@@ -132,6 +132,27 @@ static int print_piece(void *user, const char *p, size_t n) {
     return 0;
 }
 
+/* the generation stops at its next step after Ctrl-C (cli_catch_ctrl_c) */
+static int gen_stop(void *user) {
+    (void)user;
+    return cli_ctrl_c != 0;
+}
+
+void cli_gen_window_note(int window) {
+    cli_json_int("window", window);
+    if (!cli_json_enabled())
+        fprintf(stderr,
+                "note: the text goes past the model's context window (%d positions): from there on the model sees only "
+                "the newest %d, so it may lose the thread\n",
+                window, window / 2 > 0 ? window / 2 : 1);
+    fflush(stderr);
+}
+
+void cli_gen_stopped(void) {
+    cli_json_bool("interrupted", 1);
+    if (!cli_json_enabled()) printf("Stopped (Ctrl-C)\n");
+}
+
 /* ------------------------------------------------------------ --out, --run */
 
 int cli_gen_dest_option(cli_gen_dest *d, const char *opt, const char *val) {
@@ -422,6 +443,9 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
                   "not trained on a file); give --data FILE%s", NULL);
         goto out;
     }
+    if (nmz_gen_window(st->net, &g)) cli_gen_window_note(nmz_gen_window(st->net, &g)); /* said before the text */
+    g.on_step = gen_stop;
+    cli_catch_ctrl_c(1); /* Ctrl-C stops the generation, not the program */
     if ((!v || !v->items) && count <= 1) { /* one running text: streamed as it comes, the model's cache kept */
         char *out = NULL;
         nmz_status s;
@@ -503,7 +527,7 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
         rc = fail("out of memory%s", NULL);
         goto out;
     }
-    while (made < count && attempts < count * 50) {
+    while (made < count && attempts < count * 50 && !cli_ctrl_c) {
         int need = (int)count - made, rows = need, k, r; /* repeated rounds replace duplicates */
         char **outs;
         if (rows > 1024) rows = 1024;
@@ -516,6 +540,11 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
             rc = outs ? lib_fail("generate") : fail("out of memory%s", NULL);
             free(outs);
             goto out;
+        }
+        if (cli_ctrl_c) { /* stopped: this round's items are cut short */
+            for (r = 0; r < rows; r++) free(outs[r]);
+            free(outs);
+            break;
         }
         for (r = 0; r < rows; r++) {
             char *out = outs[r];
@@ -550,10 +579,12 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
         free(outs);
     }
     if (made > 0) cli_json_end_arr();
-    if (made < count) printf("(only %d distinct item(s) after %d attempts)\n", made, attempts);
+    if (made < count && !cli_ctrl_c) printf("(only %d distinct item(s) after %d attempts)\n", made, attempts);
     for (i = 0; i < made; i++) free(seen[i]);
     free(seen);
 out:
+    if (cli_ctrl_c) cli_gen_stopped();
+    cli_catch_ctrl_c(0);
     if (cli_gen_dest_end(&dest)) rc = 1;
     for (i = 0; i < n_stops; i++) free(stops[i]);
     free(prime_buf);
