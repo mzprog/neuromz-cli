@@ -339,6 +339,30 @@ pixels, labels one-hot with the class names `0`..`9`). Models for images
 take a shape as input: `new 1x28x28 8:conv:k=3:relu 8:pool:k=2 ...`; CIFAR-10 is
 `3x32x32`. Use `--normalize zscore` (or a preset, which does).
 
+### Images with text
+
+A `join( image ... + text ... )` model (§4) trains on a CSV with an
+`image` column and a `text` column (other columns are ignored):
+
+```text
+image,text
+train/000000.png,a large red square in the middle
+train/000001.png,a small blue circle on the left
+```
+
+An image is a PNG file (any colour type and depth), its path relative to
+the CSV's folder (as in an HTML `img src`) or absolute. Its size must be
+the model's (another size is refused, with the row and the file);
+grey and colour are converted into each other (RGB to grey by
+luminance), an alpha channel is dropped; pixels become 0..1. Each text
+starts and ends with the end of a text (a newline, or `<|endoftext|>` with
+a tokenizer), and only the text counts in the loss. `train`, `test` and
+`--val-file` read it; on a server the CSV is uploaded with every image it
+names that the server does not hold yet (by content: a second run sends
+none). `generate --image FILE [TEXT]` writes the text about FILE (from
+TEXT if given) and stops at the end of a text; `trace --image FILE --text
+TEXT` traces it.
+
 ### Text
 
 UTF-8 (a BOM is dropped, CR LF becomes LF; invalid bytes are read as
@@ -439,6 +463,7 @@ taken is refused unless `--overwrite`.
 | time series | input `STEPSxFEATURES` (`32x4`): `D:proj[:pos=learned\|sin\|none][:ACT]` (first, optional: each step's features to the width D, with positions), `W` blocks, `W:rnn`/`W:lstm`/`W:gru`, then `W:last` or `W:mean` ([T, W] → [W]) and the dense head |
 | text models | `new text LENGTH WIDTH:embed[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`, e.g. `new text 320 64:embed 64 64 96:out --length 120 --end "_agent_done_"`: the length (the context), embed (the width, with positions), a plain number a Transformer block of that width (`:heads=H`, `:ff=F`, `:head_dim=K`, `:gelu\|gelu_tanh\|relu`, `:dropout=R`, `:attn=causal\|full\|prefix`: which positions each one sees, below), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `W:dropout:rate=R`, and the output, whose number is the vocabulary's size; `--vocab ascii\|FILE`, `--bpe N` (learn a tokenizer from `--vocab FILE`) or `--tokenizer DIR\|FILE.nmz`; `--length`, `--temperature`, `--end` stored for `generate` |
 | attention modes | a block's `:attn=`: `causal`, the default, each position sees itself and the positions before it (a text model predicts the next character); `full`, every position sees every position (an image's squares; such a model cannot `generate` or `train --sample`); `prefix`, the sequence's prefix (an image's squares) sees all of itself and a later position the prefix and the positions before it; in a text model it is causal, in an image model full. Shown in the model's summary (`block 64 attn=full`) and in `new --explain`; saved with the model |
+| text about an image | `new join( image CxHxW D:patch:k=K LAYER... + text LENGTH D:embed ) LAYER... SIZE:out`: the image's squares, then the text, in one sequence (the squares first: the prefix). The image branch is `CxHxW` (channels x height x width, `1x...` grey), `D:patch` and blocks that read the image alone; the text branch its length and `D:embed`; every branch ends at the same width. The blocks after `)` read both: write `:attn=prefix` so that the text sees every square (they stay causal otherwise). `new join( image 3x64x64 512:patch:k=8 512:attn=full + text 1024 512:embed ) 512:attn=prefix 512:attn=prefix 96:out` (in a shell, quote the join: `neuromz new 'join( image ... )' 512:attn=prefix ...`). Data and `generate --image`: §3, *Images with text* |
 | Transformer blocks (time series) | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|gelu_tanh\|relu][:dropout=R][:attn=MODE]`, as in text models: one head per 64 of width by default, `:heads=H` alone H heads of width/H, `:head_dim=K` alone width/K heads of K (K must divide the width), both as written, after `D:proj` (e.g. `new 64x4 32:proj 32:heads=4 32:last 1`) |
 
 Activations: `linear sigmoid tanh relu leaky_relu[=ALPHA] softmax` (and

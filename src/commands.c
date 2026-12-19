@@ -358,6 +358,8 @@ static int sample_tensors(cli_state *st, const sample_args *a, nmz_tensor *x, nm
 
 typedef struct seq_args {
     int *ids, *tgt, T, unit, layer, pos, head, attn_n;
+    float *image;  /* a join model's (--image FILE, or the --sample's row): npx values, P positions before the text */
+    int npx, P;
     long sample;
     const char *data, *out, *text;
     print_opts po;
@@ -368,7 +370,9 @@ typedef struct seq_args {
 static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
     int i;
     long n;
-    memset(a, 0, sizeof *a); /* first: the callers free a->ids and a->tgt even when this fails */
+    int c, h, w;
+    const char *image = NULL;
+    memset(a, 0, sizeof *a); /* first: the callers free a->ids, a->tgt and a->image even when this fails */
     a->o = *nmz_net_train_config(st->net);
     a->unit = -1;
     a->layer = -1;
@@ -390,9 +394,10 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
             continue;
         }
         if (!strcmp(s, "--text") || !strcmp(s, "--sample") || !strcmp(s, "--data") || !strcmp(s, "--out") ||
-            !strcmp(s, "--unit") || !strcmp(s, "--layer")) {
+            !strcmp(s, "--unit") || !strcmp(s, "--layer") || !strcmp(s, "--image")) {
             if (!(val = cli_opt_value(argc, argv, &i))) return 1;
             if (!strcmp(s, "--text")) a->text = val;
+            else if (!strcmp(s, "--image")) image = val;
             else if (!strcmp(s, "--data")) a->data = val;
             else if (!strcmp(s, "--out")) a->out = val;
             else if (!strcmp(s, "--sample")) {
@@ -417,6 +422,14 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
             if (r) continue;
         }
         return fail("unexpected '%s' (for a text model: trace --text \"some text\" or --sample N --data FILE)", s);
+    }
+    if (nmz_net_image_input(st->net, &c, &h, &w, &a->P)) { /* a join model's image: --image FILE with --text */
+        a->npx = c * h * w;
+        if (a->text && !image) return fail("an image model's text is about an image: --image FILE --text \"TEXT\"%s", "");
+        if (!(a->image = malloc((size_t)a->npx * sizeof *a->image))) return fail("out of memory%s", "");
+        if (image && nmz_image_load(image, c, h, w, a->image) != NMZ_OK) return lib_fail("--image");
+    } else if (image) {
+        return fail("--image: this model reads no image%s", "");
     }
     if (a->text) { /* in the model's units: its characters (normalised as it was trained, e.g. no tashkeel), tokens */
         int *u = NULL, m = 0, k;
@@ -458,16 +471,17 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
             nmz_dataset_free(ds);
             return 1;
         }
-        a->T = ds->time_steps;
+        a->T = ds->time_steps - a->P; /* (a join's row: its image's values, then the text) */
         a->ids = malloc((size_t)a->T * sizeof *a->ids);
         a->tgt = malloc((size_t)a->T * sizeof *a->tgt);
         if (!a->ids || !a->tgt) {
             nmz_dataset_free(ds);
             return fail("out of memory%s", NULL);
         }
+        if (a->npx) memcpy(a->image, ds->x + (size_t)(a->sample - 1) * ds->n_inputs, (size_t)a->npx * sizeof *a->image);
         for (t = 0; t < a->T; t++) {
-            a->ids[t] = (int)ds->x[(size_t)(a->sample - 1) * a->T + t];
-            a->tgt[t] = (int)ds->y[(size_t)(a->sample - 1) * a->T + t];
+            a->ids[t] = (int)ds->x[(size_t)(a->sample - 1) * ds->n_inputs + a->npx + t];
+            a->tgt[t] = (int)ds->y[(size_t)(a->sample - 1) * ds->time_steps + a->P + t];
         }
         nmz_dataset_free(ds);
     } else {
@@ -492,17 +506,20 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
     return 0;
 }
 
-/* the sample's ids [1, T] and (t not NULL) its next ids one-hot [1, T, V] */
+/* the sample's ids [1, T] and (t not NULL) its next ids one-hot [1, T, V]; a join model's: its image's values
+ * first [1, npx + T], and P positions without targets [1, P + T, V] */
 static int seq_tensors(const seq_args *a, int V, int last_only, nmz_tensor *x, nmz_tensor *t) {
     int xs[2], ts[3], k;
     xs[0] = ts[0] = 1;
-    xs[1] = ts[1] = a->T;
+    xs[1] = a->npx + a->T;
+    ts[1] = a->P + a->T;
     ts[2] = V;
     if (nmz_tensor_reshape(x, 2, xs) != NMZ_OK || (t && nmz_tensor_reshape(t, 3, ts) != NMZ_OK)) return 1;
     if (t) nmz_tensor_zero(t);
+    if (a->npx) memcpy(x->data, a->image, (size_t)a->npx * sizeof *x->data);
     for (k = 0; k < a->T; k++) {
-        x->data[k] = (float)a->ids[k];
-        if (t && (!last_only || k == a->T - 1)) t->data[(size_t)k * V + a->tgt[k]] = 1.0f;
+        x->data[a->npx + k] = (float)a->ids[k];
+        if (t && (!last_only || k == a->T - 1)) t->data[(size_t)(a->P + k) * V + a->tgt[k]] = 1.0f;
     }
     return 0;
 }
@@ -555,7 +572,10 @@ static nmz_explain_opts view_opts(const print_opts *po) {
 }
 
 static void seq_header(cli_state *st, int apply, int T) {
-    if (net_has_attention(st->net))
+    if (nmz_net_image_input(st->net, NULL, NULL, NULL, NULL))
+        printf("%s of one image and its text (%d position%s after the image's): every value of the forward and "
+               "backward pass\n", apply ? "STEP" : "TRACE", T, T == 1 ? "" : "s");
+    else if (net_has_attention(st->net))
         printf("%s of one sequence (%d position%s) through a Transformer: attention step by step\n",
                apply ? "STEP" : "TRACE", T, T == 1 ? "" : "s");
     else
@@ -586,7 +606,7 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
     double L = 0, L_after = 0, t0 = cli_now();
     float *before = NULL;
     long step = 0;
-    int rc = 1, V = nmz_net_output_size(st->net), print, remote = on_server(st);
+    int rc = 1, V = nmz_net_output_size(st->net), print, remote = on_server(st), ids;
     memset(&p, 0, sizeof p);
     if (parse_seq_args(st, argc, argv, &a)) goto out;
     if (nmz_net_unit_count(st->net) != V) {
@@ -595,7 +615,8 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
     }
     /* the whole trace on the screen: trace without --out, step with --verbose */
     print = apply ? cli_verbose() || cli_full() : !a.out || cli_verbose();
-    if (seq_tensors(&a, V, 0, &x, remote ? NULL : &t)) goto lib; /* a server takes the targets as ids */
+    ids = remote && !a.npx; /* a server takes the targets as ids (a join's: one-hot, its image's positions have none) */
+    if (seq_tensors(&a, V, 0, &x, ids ? NULL : &t)) goto lib;
     eo = view_opts(&a.po);
     memset(&seq, 0, sizeof seq);
     seq.unit = a.unit;
@@ -606,7 +627,8 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
     if (remote) { /* (remote mode hands over only a printed view: --out and a step's two lines are its own) */
         char *lines = NULL;
         size_t n = 0;
-        if (cli_remote_view(st, apply, &x, NULL, a.tgt, argc, argv, &eo, &seq, &L, &step, &lines, &n)) goto out;
+        if (cli_remote_view(st, apply, &x, ids ? NULL : &t, ids ? a.tgt : NULL, argc, argv, &eo, &seq, &L, &step, &lines, &n))
+            goto out;
         seq_header(st, apply, a.T);
         fwrite(lines ? lines : "", 1, n, stdout);
         free(lines);
@@ -672,6 +694,7 @@ out:
     free(before);
     free(a.ids);
     free(a.tgt);
+    free(a.image);
     return rc;
 }
 
@@ -767,6 +790,7 @@ static int cmd_gradcheck(cli_state *st, int argc, char **argv) {
         int ok = !parse_seq_args(st, argc, argv, &sa) && !seq_tensors(&sa, nmz_net_output_size(st->net), 0, &x, &t);
         free(sa.ids);
         free(sa.tgt);
+        free(sa.image);
         if (!ok) goto out;
     } else {
         if (parse_sample(st, argc, argv, &a, 0, 1)) goto out;
@@ -1217,7 +1241,8 @@ static const cmd k_cmds[] = {
      "    new 28x28 8:conv:k=3 8:pool:k=2 10              image\n"
      "    new 12x5 32:proj 32 32:last 1                   series\n"
      "    new text 320 64:embed 64 96:out                 text\n"
-     "  Types: numbers, image, series, text\n"
+     "    new 'join( image 3x32x32 64:patch:k=4 + text 40 64:embed )' 64:attn=prefix 96:out   text about an image\n"
+     "  Types: numbers, image, series, text, join\n"
      "  More: help new <type>"},
     {"show", cmd_show, "show [weights [--out FILE.csv] | filters | vocab | params | device | storage [--detail] [--user U] | gates [--text T | --data FILE] | attention [--text T | --data FILE] | sample N [--data SPEC] [--inputs SPEC] [--window W ...] | importance --data FILE [--groups SPEC|@FILE] [--repeats N] [--seed N] [--sample N]]",
      "Describe the network; `storage` (on a server) is what you keep there against your quota: models,\n"
@@ -1290,7 +1315,7 @@ static const cmd k_cmds[] = {
      "  printed as single predictions are (remotely in as few requests as the server's frames allow);\n"
      "  with --data FILE (and no --sample): every row of the file, one line each with 9 significant digits,\n"
      "  to --out FILE or standard output (remotely: a job on the server; --detach, --queue-batch B)."},
-    {"trace", cmd_trace_fwd, "trace (X1 ... Xn --target T... | --sample N [--data SPEC] | --text TEXT) [--at F,Y,X] [--unit J] [--layer N] [--head H] [--pos P] [--out FILE.json [--no-weights]]",
+    {"trace", cmd_trace_fwd, "trace (X1 ... Xn --target T... | --sample N [--data SPEC] | [--image FILE] --text TEXT) [--at F,Y,X] [--unit J] [--layer N] [--head H] [--pos P] [--out FILE.json [--no-weights]]",
      "Run ONE sample forward and backward and print every value with its formula; conv layers show\n"
      "  the receptive-field patch, the kernel, the products and the sum at one output position\n"
      "  (--at FILTER,ROW,COL, 1-based; default: filter 1 where it responds most), max-pool shows the window and\n"
@@ -1308,7 +1333,8 @@ static const cmd k_cmds[] = {
      "  weighted sum of the values; then all heads at that position, a heatmap, what each head\n"
      "  attends to, the residual stream, the prediction and the direct gradient path.\n"
      "  --out FILE.json: the whole trace as one JSON object {model, input, target, forward, loss, backward,\n"
-     "  update}, and one line here (the printed trace with --verbose). --full: no row or term is left out."},
+     "  update}, and one line here (the printed trace with --verbose). --full: no row or term is left out.\n"
+     "  An image model: --image FILE --text TEXT (or --sample N --data FILE.csv): every value, layer by layer."},
     {"step", cmd_step_fwd, "step (same arguments as trace) [--lr X] [--optimizer ...] [--out FILE.json [--no-weights]] [--verbose]",
      "One training step: one forward pass in training mode, one backward pass, one weight update. One line:\n"
      "  the step's number, its time, the loss before and after it on the same input (--json: also the update's size);\n"
@@ -1324,7 +1350,7 @@ static const cmd k_cmds[] = {
      "  program ships another version. `preset save NAME ARGS...` writes one (e.g. `preset save tiny 2 8:relu 1\n"
      "  --loss bce`); `preset restore [NAME]` writes the shipped ones (or one) again, replacing yours."},
     {"generate", cmd_generate,
-     "generate [TEXT | --file FILE] [--length N] [--temperature X] [--end TEXT] [--stop TEXT ...] [--top-k K] [--top-p P] [--repetition-penalty R] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--continuation] [--escape] [--out FILE] [--run CMD]",
+     "generate [TEXT | --file FILE] [--image FILE] [--length N] [--temperature X] [--end TEXT] [--stop TEXT ...] [--top-k K] [--top-p P] [--repetition-penalty R] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--continuation] [--escape] [--out FILE] [--run CMD]",
      "Continue TEXT (generate \"hello\"; --file FILE: the text of a file). The model stores its length,\n"
      "  temperature and end (new --length N --temperature X --end TEXT, or `set length N`, `set temperature X`,\n"
      "  `set end TEXT`); --length, --temperature and --end here apply to this run only. There is no default\n"
@@ -1355,7 +1381,9 @@ static const cmd k_cmds[] = {
      "  --count N above 1 needs {n} in FILE, the result's number (--out data/table-{n}.txt). --run CMD runs\n"
      "  CMD after each result through this machine's shell, also for a server's model ({out}: its file, {n},\n"
      "  put in as written: quote it for paths with spaces, --run 'type \"{out}\"'); a failing CMD is reported\n"
-     "  and the next result goes on. Neither is stored in the model or a setting."},
+     "  and the next result goes on. Neither is stored in the model or a setting.\n"
+     "  An image model (`help new join`): --image FILE (a PNG) writes the text about it, from TEXT if given\n"
+     "  (generate --image cat.png \"What color is the cat?\"), and stops at the text's end (not printed)."},
     {"chat", cmd_chat, "chat [--say TEXT ...] [--length N] [--temperature X] [--top-k K] [--seed S]",
      "A conversation with a text model (characters or BPE tokens) in the format it was trained on, stored with\n"
      "  the model: set chat-user \"User said:\\n\" chat-agent \"Agent said:\\n\" (or new ... --chat-user TEXT\n"
@@ -1494,7 +1522,8 @@ static const struct {
      "The datasets on the server (remote mode). `upload` sends files without starting a job: a glob\n"
      "  ('m*.csv') or @LIST works, each dataset is named after its file and its SHA-256 (printed, and in\n"
      "  --json as \"datasets\": [{\"file\", \"name\"}]), and a file the server already has is not sent again\n"
-     "  (the program remembers each file's hash; an upload cut off resumes where the server is). Job\n"
+     "  (the program remembers each file's hash; an upload cut off resumes where the server is); with an\n"
+     "  image model (-m NAME) a CSV of images goes with the images the server lacks. Job\n"
      "  commands take those names where they take a file: `train NAME`, `test NAME`, `predict --data NAME`,\n"
      "  `show importance --data NAME`, `--val-file NAME` (a local file of the same name wins). `list` shows\n"
      "  them, `delete` removes them (refused while a job reads one). `derive NEW --from OLD --columns-file\n"
@@ -1640,6 +1669,19 @@ static const struct {
      "  --items/--no-items, --strip-diacritics (Arabic tashkeel + tatweel), --unify-alef (أ إ آ -> ا)\n"
      "  Transformer defaults: AdamW (weight decay 0.1 on matrices), warm-up 5% then cosine to 10%, clip 1\n"
      "  Presets: names-lstm char-gpt arabic-gpt (new --preset NAME; `help preset`)"},
+    {"join", "new join( image CxHxW D:patch:k=K LAYER... + text LENGTH D:embed ) LAYER... SIZE:out [options]",
+     "Text about an image (a caption, an answer): the image's squares, then the text, in one sequence.\n"
+     "    new 'join( image 3x64x64 512:patch:k=8 512:attn=full + text 1024 512:embed )' 512:attn=prefix 96:out\n"
+     "    image CxHxW  channels x height x width (1x...: grey); then D:patch:k=K and blocks of the image\n"
+     "                 alone (`help new image`); it gets learned positions\n"
+     "    text LEN     the longest text (with its start and end), then D:embed (`help new text`)\n"
+     "    + )          the branches in order: the image's squares come first and are the prefix\n"
+     "    after )      blocks reading both (write :attn=prefix: the text sees every square; the default stays\n"
+     "                 causal), then SIZE:out: the text's next character. Every branch ends at the same width.\n"
+     "  Data: a CSV with columns image (a PNG's path, from the CSV's folder, or absolute) and text; each text\n"
+     "  starts and ends with a newline (<|endoftext|> with --bpe), the loss is on the text alone. An image of\n"
+     "  another size is refused. generate --image FILE [TEXT] writes the text about FILE and stops at its end.\n"
+     "  In a shell, quote the join (its parentheses); in neuromz's own shell, as you like."},
 };
 
 static const char k_new_options_help[] =

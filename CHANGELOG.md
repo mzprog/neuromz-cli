@@ -35,6 +35,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Text about an image: `new join( image 3x32x32 64:patch:k=4 + text 40
+  64:embed ) 64:attn=prefix 96:out` (`help new join`); `train`, `test` and
+  `--val-file` on a CSV of `image` (PNG paths from the CSV's folder) and
+  `text`; `generate --image FILE [TEXT]`; `trace --image FILE --text TEXT`
+  and `trace --sample N --data FILE.csv`. On a server the CSV goes with every
+  image it names that the server lacks (hashed here; a second run sends
+  none), and `generate --image` sends the image; `-m MODEL datasets upload
+  FILE.csv` sends an image model's CSV the same way. In a shell, quote the
+  join (`'join( ... )'`): one argument may hold all its words.
 - A block's attention mode in `new`: `64:attn=causal` (the default),
   `64:attn=full` (every position sees every position, e.g. an image's
   squares after `patch`) and `64:attn=prefix` (an image's squares see one

@@ -551,6 +551,25 @@ check 1 "--sample: the model has attn=full blocks" "$B" -m "$T/tf-full.nmz" trai
 check 0 "^text 16 -> embed 16 -> block 16 attn=prefix -> out 53" "$B" new text 16 16:embed 16:attn=prefix 53:out --vocab examples/names_en.txt --seed 1 -o "$T/tf-pre.nmz"
 check 0 "" sh -c "'$B' new text 16 16:embed 16 53:out --vocab examples/names_en.txt --seed 1 -o '$T/tf-cau.nmz' >/dev/null &&
     '$B' -m '$T/tf-pre.nmz' generate --seed 3 --count 2 --length 12 >'$T/tg-a' && '$B' -m '$T/tf-cau.nmz' generate --seed 3 --count 2 --length 12 >'$T/tg-b' && cmp '$T/tg-a' '$T/tg-b'"
+# text about an image: join( image + text ), a CSV of PNG paths and texts, generate --image
+JN="join( image 3x4x4 16:patch:k=2 + text 12 16:embed ) 16:attn=prefix 96:out"
+check 0 "^join( image 3x4x4 + text 12 ) 16 -> block 16 attn=prefix -> out 96" "$B" new $JN --seed 5 --lr 0.01 -o "$T/jn.nmz"
+check 0 "branch 1  *image  *\[yours\] *image 3x4x4" "$B" new --explain $JN --seed 5
+check 0 "val accuracy 100.0%" "$B" -m "$T/jn.nmz" train tests/data/img/caps.csv --epochs 100 -o "$T/jn.nmz"
+check 0 "accuracy 100.0%" "$B" -m "$T/jn.nmz" test tests/data/img/caps.csv
+check 0 "^blue right$" "$B" -m "$T/jn.nmz" generate --image tests/data/img/blue-right.png --seed 1 --temperature 0.1
+check 0 "^red left$" "$B" -m "$T/jn.nmz" generate --image tests/data/img/red-left.png "red" --seed 1 --temperature 0.1
+check 0 "^TRACE of one image and its text" "$B" -m "$T/jn.nmz" trace --image tests/data/img/red-left.png --text "red"
+check 0 "^TRACE of one image and its text" "$B" -m "$T/jn.nmz" trace --sample 2 --data tests/data/img/caps.csv
+check 0 "Saved" "$B" -m "$T/jn.nmz" save "$T/jn2.nmz"
+check 0 "^red right$" "$B" -m "$T/jn2.nmz" generate --image tests/data/img/red-right.png --seed 1 --temperature 0.1
+check 1 "give one (generate --image FILE)" "$B" -m "$T/jn.nmz" generate "red"
+check 1 "no file .*nope.png" "$B" -m "$T/jn.nmz" generate --image tests/data/img/nope.png
+printf 'image,text\n%s/tests/data/img/red-left.png,red left\nnope.png,red\n' "$PWD" >"$T/jn-bad.csv"
+check 1 "row 2.*, image 'nope.png': no file " "$B" -m "$T/jn.nmz" test "$T/jn-bad.csv"
+printf 'picture,text\nred-left.png,red left\n' >"$T/jn-col.csv"
+check 1 "no column 'image' (its columns: picture, text)" "$B" -m "$T/jn.nmz" test "$T/jn-col.csv"
+check 1 "join: the branches end at different widths (image 16, text 8)" "$B" new "join(" image 3x4x4 16:patch:k=2 + text 12 8:embed ")" 8 96:out
 check 1 "'8:patch:k=3': the image is 4x4, not a multiple of k=3" "$B" new 1x4x4 8:patch:k=3 8 2
 check 1 "'8:patch:k=2:frob': patch takes k=K, pos=" "$B" new 1x4x4 8:patch:k=2:frob 8 2
 check 0 "max epochs  *3  *\[yours\]" "$B" new --preset mnist-cnn --explain
@@ -1177,6 +1196,17 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "accuracy 100.0%" "$B" --profile srv -m sm-xor test examples/xor.csv
     check 0 "computed on server" "$B" --verbose --profile srv -m sm-xor predict 1 0
     check_not 0 "computed on server" "$B" --profile srv -m sm-xor predict 1 0
+    # an image model: the CSV goes with its images (once), generate --image sends the image
+    check 0 "^join( image 3x4x4 + text 12 ) 16 -> block 16 attn=prefix -> out 96" "$B" --profile srv new $JN --seed 5 --lr 0.01 --name sm-jn
+    check 0 "(4 image(s) of tests/data/img/caps.csv sent to .*, 0 there already)" "$B" --profile srv -m sm-jn train tests/data/img/caps.csv --epochs 100
+    check 0 "(0 image(s) of tests/data/img/caps.csv sent to .*, 4 there already)" "$B" --verbose --profile srv -m sm-jn test tests/data/img/caps.csv
+    check 0 "accuracy 100.0%" "$B" --profile srv -m sm-jn test tests/data/img/caps.csv
+    check 0 "^Dataset .*: tests/data/img/caps.csv" "$B" --profile srv -m sm-jn datasets upload tests/data/img/caps.csv
+    check 0 "^blue left$" "$B" --profile srv -m sm-jn generate --image tests/data/img/blue-left.png --seed 1 --temperature 0.1
+    check 0 "^TRACE of one image and its text" "$B" --profile srv -m sm-jn trace --image tests/data/img/red-left.png --text "red"
+    check 1 "row 2.*, image 'nope.png': no file " "$B" --profile srv -m sm-jn test "$T/jn-bad.csv"
+    check 0 "Saved" "$B" --profile srv -m sm-jn save "$T/jn-srv.nmz"
+    check 0 "^blue left$" "$B" -m "$T/jn-srv.nmz" generate --image tests/data/img/blue-left.png --seed 1 --temperature 0.1
     check 0 "Saved model sm-xor" "$B" --profile srv -m sm-xor save "$T/sm.nmz"
     check 0 "accuracy 100.0%" "$B" --profile local -m "$T/sm.nmz" test examples/xor.csv   # the server's file, here
     # save --no-optimizer, the option before or after the file: the server leaves the state out

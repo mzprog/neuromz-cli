@@ -455,6 +455,18 @@ again:
             continuation = 1;
             continue;
         }
+        if (!strcmp(argv[i], "--image") && i + 1 < argc) { /* the file's bytes: the server reads it */
+            size_t len = 0;
+            char *img = NULL;
+            if (need_cap(st, "image-text", "generate --image") || !(img = cli_read_file(argv[++i], &len))) {
+                nmzp_buf_free(&r.b);
+                if (!strcmp(argv[i - 1], "--image")) cli_fail_file("--image", argv[i]); /* (else: said) */
+                goto fail;
+            }
+            nmzp_mw_kbin(&r.w, "image", img, len);
+            free(img);
+            continue;
+        }
         if ((!strcmp(argv[i], "--out") || !strcmp(argv[i], "--run")) && i + 1 < argc) { /* taken above */
             i++;
             continue;

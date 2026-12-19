@@ -164,6 +164,8 @@ static int load_text(cli_state *st, const char *spec, int limit, int seq_len, co
     to.max_len = nmz_net_context_length(st->net) > 0 ? nmz_net_context_length(st->net) : 0;
     to.input_column = in_col;
     to.output_column = out_col;
+    if (nmz_net_image_input(st->net, &to.image[0], &to.image[1], &to.image[2], &to.image_steps) && !csv)
+        return cli_fail("an image model reads a CSV of image,text rows; '%s' is not a .csv", spec);
     if ((csv ? nmz_dataset_load_text_csv(out, spec, &to) : nmz_dataset_load_text(out, spec, &to)) != NMZ_OK)
         return cli_lib_fail("cannot read text");
     if ((*out)->invalid_utf8)
@@ -187,7 +189,8 @@ static int load_data(cli_state *st, const char *spec, int want_test, int limit, 
     if (st->net && nmz_net_is_sequence(st->net)) { /* text: the model's vocabulary (or tokenizer) and item mode */
         nmz_text_opts to = nmz_text_defaults();
         const nmz_vocab *v = nmz_net_vocab(st->net);
-        if (cli_is_csv(spec)) return load_text(st, spec, limit, seq_len, NULL, NULL, out);
+        if (cli_is_csv(spec) || nmz_net_image_input(st->net, NULL, NULL, NULL, NULL))
+            return load_text(st, spec, limit, seq_len, NULL, NULL, out);
         to.bpe = nmz_net_tokenizer(st->net);
         if (!v && !to.bpe) return cli_fail("this sequence model has no vocabulary or tokenizer%s", NULL);
         to.vocab = v;

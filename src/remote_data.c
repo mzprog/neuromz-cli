@@ -399,14 +399,16 @@ int remote_file_sha256(const char *file, char hex[65]) {
     return 0;
 }
 
-static int put_dataset(cli_state *st, const char *file, const char *format, const char *labels, char *out, size_t n) {
+/* file as a dataset, named after `as` (NULL: the file) */
+static int put_dataset(cli_state *st, const char *file, const char *as, const char *format, const char *labels,
+                       char *out, size_t n) {
     char hex[65], base[48];
     size_t i, w = 0;
     int zstd = 0;
     long long sent_from = 0, len = 0, mtime = 0;
     uint64_t wire = 0;
     double t0 = 0;
-    const char *b = file;
+    const char *b = as ? as : file;
     req r;
     reply rp;
     /* float64 columns (.nmzd version 2): a server before them cannot read the file; say so before sending it */
@@ -416,8 +418,8 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
     /* its size, then its SHA-256 read in pieces (client.hashes: an unchanged file is not read for it); the upload
      * reads it again in pieces as it sends: the file is never whole in memory */
     if (cli_file_stamp(file, &len, &mtime) != 0 || remote_file_sha256(file, hex) != 0) return cli_fail_file(NULL, file);
-    for (i = 0; file[i]; i++)
-        if (file[i] == '/' || file[i] == '\\') b = file + i + 1;
+    for (i = 0; b[i]; i++)
+        if (b[i] == '/' || b[i] == '\\') b += i + 1, i = (size_t)-1;
     for (i = 0; b[i] && w < 32; i++) {
         char c = b[i];
         base[w++] = (char)((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ? c : '-');
@@ -426,7 +428,7 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
     snprintf(out, n, "%s-%.10s", w && base[0] != '-' ? base : "data", hex);
     begin(&r, "datasets.describe");
     nmzp_mw_kstr(&r.w, "name", out);
-    remember_name(out, file);
+    remember_name(out, as ? as : file);
     if (remote_call(st, &r, &rp) == 0 && nmzp_get_str(rp.v, "sha256") && !strcmp(nmzp_get_str(rp.v, "sha256"), hex)) {
         reply_free(&rp);
         return 0; /* the server has it already */
@@ -450,7 +452,7 @@ static int put_dataset(cli_state *st, const char *file, const char *format, cons
                 if (nm && fm && format && !strcmp(fm, format) && !(labels && *labels) == !(lb && *lb) &&
                     (!labels || !*labels || !strcmp(labels, lb))) {
                     snprintf(out, n, "%s", nm);
-                    remember_name(out, file);
+                    remember_name(out, as ? as : file);
                     found = 1;
                 }
             }
@@ -530,6 +532,202 @@ static int ends_with(const char *s, const char *suffix) {
     return a >= b && !strcmp(s + a - b, suffix);
 }
 
+/* ------------------------------------------------- an image model's CSV */
+
+/* the server's model reads images (models.describe "image") */
+static int image_model(cli_state *st) {
+    reply rp;
+    int yes;
+    if (model_info(st, &rp)) return 0;
+    yes = nmzp_get(rp.v, "image") != NULL && !nmzp_is_nil(nmzp_get(rp.v, "image"));
+    reply_free(&rp);
+    return yes;
+}
+
+typedef struct image_ref {
+    char hex[65];
+    const char *path;
+    long long size;
+} image_ref;
+
+static int ref_cmp(const void *a, const void *b) { return strcmp(((const image_ref *)a)->hex, ((const image_ref *)b)->hex); }
+
+typedef struct mem_rd {
+    const char *p;
+    size_t left;
+} mem_rd;
+
+static long mem_read(void *user, void *buf, size_t max) {
+    mem_rd *m = user;
+    if (max > m->left) max = m->left;
+    memcpy(buf, m->p, max);
+    m->p += max;
+    m->left -= max;
+    return (long)max;
+}
+
+#define IMAGES_A_CALL 1000          /* hashes in one images.missing or images.upload */
+#define IMAGE_BYTES_A_CALL (32 << 20) /* the files in one images.upload */
+
+/* images.upload of refs[0..k): their files one after another */
+static int upload_images(cli_state *st, const image_ref *refs, size_t k) {
+    long long total = 0;
+    nmzp_buf data;
+    size_t i;
+    req r;
+    reply rp;
+    mem_rd m;
+    nmzp_buf_init(&data);
+    begin(&r, "images.upload");
+    nmzp_mw_key(&r.w, "hashes");
+    nmzp_mw_arr(&r.w);
+    for (i = 0; i < k; i++) nmzp_mw_str(&r.w, refs[i].hex);
+    nmzp_mw_end_arr(&r.w);
+    nmzp_mw_key(&r.w, "sizes");
+    nmzp_mw_arr(&r.w);
+    for (i = 0; i < k; i++) nmzp_mw_int(&r.w, refs[i].size);
+    nmzp_mw_end_arr(&r.w);
+    for (i = 0; i < k; i++) total += refs[i].size;
+    nmzp_mw_kint(&r.w, "size", total);
+    nmzp_mw_end_map(&r.w);
+    for (i = 0; i < k; i++) {
+        size_t len = 0;
+        char *b = cli_read_file(refs[i].path, &len);
+        if (!b || len == (size_t)-1 || (long long)len != refs[i].size) {
+            free(b);
+            nmzp_buf_free(&data);
+            nmzp_buf_free(&r.b);
+            return cli_fail("%s changed while it was sent", refs[i].path);
+        }
+        if (nmzp_buf_add(&data, b, len)) len = (size_t)-1;
+        free(b);
+    }
+    memset(&rp, 0, sizeof rp);
+    m.p = data.data;
+    m.left = data.len;
+    rp.status = remote_client(st) ? nmzp_call_upload(remote_client(st), &r.b, data.len, mem_read, &m, &rp.v, &rp.e) : -1;
+    nmzp_buf_free(&r.b);
+    nmzp_buf_free(&data);
+    if (rp.status != 0) {
+        int rc = server_error(st, &rp);
+        reply_free(&rp);
+        return rc;
+    }
+    reply_free(&rp);
+    return 0;
+}
+
+/* an image model's CSV: the images it names that the server lacks go first, then the CSV, each image named by its
+ * SHA-256 (sha256:HEX), as a dataset named after it */
+static int put_image_csv(cli_state *st, const char *csv, char *out, size_t n) {
+    char **vals = NULL, **names = NULL, path[1100], tmp[700] = "";
+    image_ref *refs = NULL, *u = NULL;
+    size_t nv = 0, k, nu = 0, sent = 0;
+    int rc = 1;
+    if (need_cap(st, "image-text", "an image model's CSV (its images)")) return 1;
+    if (nmz_csv_column(csv, "image", &vals, &nv) != NMZ_OK) return cli_lib_fail("the image column");
+    if (!(refs = calloc(nv ? nv : 1, sizeof *refs)) || !(u = calloc(nv ? nv : 1, sizeof *u)) ||
+        !(names = calloc(nv ? nv : 1, sizeof *names))) {
+        cli_fail("out of memory%s", "");
+        goto done;
+    }
+    for (k = 0; k < nv; k++) { /* each row's file and its hash (small files: not in client.hashes) */
+        size_t len = 0;
+        char *b;
+        if (nmz_image_path(csv, vals[k], path, sizeof path) != NMZ_OK) {
+            fprintf(stderr, "error: %s, row %zu: %s\n", csv, k + 1, nmz_last_error());
+            goto done;
+        }
+        if (!(refs[k].path = names[k] = cli_strdup(path)) || !(b = cli_read_file(path, &len))) {
+            char what[1200];
+            snprintf(what, sizeof what, "%s, row %zu, image '%s'", csv, k + 1, vals[k]);
+            cli_fail_file(what, path);
+            goto done;
+        }
+        nmzp_sha256_hex(b, len, refs[k].hex);
+        refs[k].size = (long long)len;
+        free(b);
+        u[k] = refs[k];
+    }
+    qsort(u, nv, sizeof *u, ref_cmp); /* each image once */
+    for (k = 0; k < nv; k++)
+        if (!nu || strcmp(u[nu - 1].hex, u[k].hex)) u[nu++] = u[k];
+    for (k = 0; k < nu; k += IMAGES_A_CALL) { /* the ones the server lacks, sent in calls of a few MiB */
+        size_t i, m = nu - k < IMAGES_A_CALL ? nu - k : IMAGES_A_CALL, nm = 0;
+        image_ref *miss = u + k; /* (compacted in place) */
+        const nmzp_val *it;
+        req r;
+        reply rp;
+        begin(&r, "images.missing");
+        nmzp_mw_key(&r.w, "hashes");
+        nmzp_mw_arr(&r.w);
+        for (i = 0; i < m; i++) nmzp_mw_str(&r.w, u[k + i].hex);
+        nmzp_mw_end_arr(&r.w);
+        if (remote_call(st, &r, &rp) != 0) {
+            server_error(st, &rp);
+            reply_free(&rp);
+            goto done;
+        }
+        it = nmzp_get(rp.v, "missing");
+        for (i = 0; i < m; i++) {
+            size_t j;
+            int lacks = 0;
+            for (j = 0; it && j < it->n && !lacks; j++) lacks = nmzp_str(it->items[j]) && !strcmp(nmzp_str(it->items[j]), u[k + i].hex);
+            if (lacks) miss[nm++] = u[k + i];
+        }
+        reply_free(&rp);
+        for (i = 0; i < nm;) {
+            size_t c = 0;
+            long long bytes = 0;
+            while (i + c < nm && (!c || bytes + miss[i + c].size <= IMAGE_BYTES_A_CALL)) bytes += miss[i + c++].size;
+            if (upload_images(st, miss + i, c)) goto done;
+            i += c;
+            sent += c;
+        }
+    }
+    if (cli_verbose() || sent) printf("(%zu image(s) of %s sent to %s, %zu there already)\n", sent, csv, cli_remote_where(st), nu - sent);
+    { /* the CSV naming the images by their hashes */
+        char t[600], rb_hex[9], *text = NULL;
+        unsigned char rb[4];
+        size_t len = 0;
+        FILE *f;
+        for (k = 0; k < nv; k++) { /* (names: now the values) */
+            free(names[k]);
+            if (!(names[k] = malloc(72))) {
+                cli_fail("out of memory%s", "");
+                goto done;
+            }
+            snprintf(names[k], 72, "sha256:%s", refs[k].hex);
+        }
+        if (nmz_csv_replace_column(csv, "image", (const char *const *)names, &text, &len) != NMZ_OK) {
+            cli_lib_fail("the CSV");
+            goto done;
+        }
+        if (cli_env_utf8("TEMP", t, sizeof t) && cli_env_utf8("TMPDIR", t, sizeof t)) snprintf(t, sizeof t, ".");
+        nmzp_random(rb, sizeof rb);
+        nmzp_hex(rb, sizeof rb, rb_hex);
+        snprintf(tmp, sizeof tmp, "%s/neuromz-images-%s.csv", t, rb_hex);
+        f = cli_fopen_private(tmp, "wb");
+        if (!f || fwrite(text, 1, len, f) != len) {
+            if (f) fclose(f);
+            free(text);
+            cli_fail("cannot write a temporary file for the CSV%s", "");
+            goto done;
+        }
+        fclose(f);
+        free(text);
+        rc = put_dataset(st, tmp, csv, "csv", NULL, out, n);
+    }
+done:
+    if (tmp[0]) cli_remove_file(tmp);
+    for (k = 0; names && k < nv; k++) free(names[k]);
+    free(names);
+    free(refs);
+    free(u);
+    nmz_strings_free(vals, nv);
+    return rc;
+}
+
 /* the server's dataset for a local data spec (the same specs as local mode) */
 int remote_data(cli_state *st, const char *spec, int want_test, int sequence, char *out, size_t n) {
     if (!strcmp(spec, "mnist") || !strcmp(spec, "mnist:train") || !strcmp(spec, "mnist:test") || ends_with(spec, "idx3-ubyte")) {
@@ -554,8 +752,8 @@ int remote_data(cli_state *st, const char *spec, int want_test, int sequence, ch
             fprintf(stderr, "hint: " CLI_DATA_HINT("get_mnist", "data") " (~11 MB)\n");
             return 1;
         }
-        if (put_dataset(st, lab, "idx-labels", NULL, labname, sizeof labname)) return 1;
-        return put_dataset(st, img, "idx-images", labname, out, n);
+        if (put_dataset(st, lab, NULL, "idx-labels", NULL, labname, sizeof labname)) return 1;
+        return put_dataset(st, img, NULL, "idx-images", labname, out, n);
     }
     if (!cli_file_exists(spec)) { /* a dataset already on the server, by its name (`datasets upload`) */
         req r;
@@ -575,14 +773,18 @@ int remote_data(cli_state *st, const char *spec, int want_test, int sequence, ch
         snprintf(out, n, "%s", spec);
         return 0;
     }
+    if (sequence && cli_is_csv(spec) && image_model(st)) return put_image_csv(st, spec, out, n);
     /* a text model's CSV is rows of input,output: a csv dataset */
-    return put_dataset(st, spec, sequence && !cli_is_csv(spec) ? "text" : cli_is_nmzd(spec) ? "nmzd" : "csv", NULL, out, n);
+    return put_dataset(st, spec, NULL, sequence && !cli_is_csv(spec) ? "text" : cli_is_nmzd(spec) ? "nmzd" : "csv", NULL, out, n);
 }
 
-/* datasets upload: one file as a dataset, no job; format NULL = from the file */
+/* datasets upload: one file as a dataset, no job; format NULL = from the file; with an image model (-m NAME) a
+ * CSV goes with its images, as its train would send it */
 int remote_put_data(cli_state *st, const char *file, const char *format, char *out, size_t n) {
     if (!cli_file_exists(file)) return cli_fail("no such file: %s", file);
-    return put_dataset(st, file, format ? format : cli_is_nmzd(file) ? "nmzd" : "csv", NULL, out, n);
+    if ((!format || !strcmp(format, "csv")) && cli_is_csv(file) && st->remote.model[0] && image_model(st))
+        return put_image_csv(st, file, out, n);
+    return put_dataset(st, file, NULL, format ? format : cli_is_nmzd(file) ? "nmzd" : "csv", NULL, out, n);
 }
 
 /* the server's description of the current model */

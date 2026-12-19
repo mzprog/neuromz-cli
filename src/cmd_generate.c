@@ -315,6 +315,7 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     double d;
     uint64_t seed = cli_gen_seed(); /* --seed N: the same text again */
     char **seen = NULL, *stops[NMZ_GEN_MAX_STOPS], *prime_buf = NULL;
+    float *image = NULL; /* --image FILE: a join model's */
     const char *prime_pending = NULL; /* printed with the first generated piece */
     int n_stops = 0;
     cli_gen_dest dest;
@@ -400,6 +401,22 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
             }
         } else if (!strcmp(a, "--data")) {
             data = val;
+        } else if (!strcmp(a, "--image")) { /* the text written about it */
+            int c, h, w;
+            if (!nmz_net_image_input(st->net, &c, &h, &w, NULL)) {
+                rc = fail("--image: this model reads no image (new join( image ... + text ... ) makes one)%s", "");
+                goto out;
+            }
+            free(image);
+            if (!(image = malloc((size_t)c * h * w * sizeof *image))) {
+                rc = fail("out of memory%s", "");
+                goto out;
+            }
+            if (nmz_image_load(val, c, h, w, image) != NMZ_OK) {
+                rc = lib_fail("--image");
+                goto out;
+            }
+            g.image = image;
         } else if (!strcmp(a, "--stop")) { /* repeatable: the output ends before the first of them (\\n escapes) */
             if (n_stops == NMZ_GEN_MAX_STOPS) {
                 rc = fail("at most 16 --stop texts (NMZ_GEN_MAX_STOPS)%s", "");
@@ -593,5 +610,6 @@ out:
     if (cli_gen_dest_end(&dest)) rc = 1;
     for (i = 0; i < n_stops; i++) free(stops[i]);
     free(prime_buf);
+    free(image);
     return rc;
 }
