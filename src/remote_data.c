@@ -729,7 +729,7 @@ done:
 }
 
 /* the server's dataset for a local data spec (the same specs as local mode) */
-int remote_data(cli_state *st, const char *spec, int want_test, int sequence, char *out, size_t n) {
+int remote_data(cli_state *st, const char *spec, int want_test, int kind, char *out, size_t n) {
     if (!strcmp(spec, "mnist") || !strcmp(spec, "mnist:train") || !strcmp(spec, "mnist:test") || ends_with(spec, "idx3-ubyte")) {
         char img[1024], lab[1024], labname[96];
         if (ends_with(spec, "idx3-ubyte")) {
@@ -773,9 +773,9 @@ int remote_data(cli_state *st, const char *spec, int want_test, int sequence, ch
         snprintf(out, n, "%s", spec);
         return 0;
     }
-    if (sequence && cli_is_csv(spec) && image_model(st)) return put_image_csv(st, spec, out, n);
+    if ((kind & DATA_IMAGES) && cli_is_csv(spec)) return put_image_csv(st, spec, out, n);
     /* a text model's CSV is rows of input,output: a csv dataset */
-    return put_dataset(st, spec, NULL, sequence && !cli_is_csv(spec) ? "text" : cli_is_nmzd(spec) ? "nmzd" : "csv", NULL, out, n);
+    return put_dataset(st, spec, NULL, (kind & DATA_SEQUENCE) && !cli_is_csv(spec) ? "text" : cli_is_nmzd(spec) ? "nmzd" : "csv", NULL, out, n);
 }
 
 /* datasets upload: one file as a dataset, no job; format NULL = from the file; with an image model (-m NAME) a
@@ -810,6 +810,13 @@ int is_sequence(const reply *info) {
     nmzp_get_bool(info->v, "sequence", &b);
     return b;
 }
+
+int data_kind(const reply *info) {
+    const nmzp_val *im = nmzp_get(info->v, "image");
+    return (is_sequence(info) ? DATA_SEQUENCE : 0) | (im && !nmzp_is_nil(im) ? DATA_IMAGES : 0);
+}
+
+int image_output(const reply *info) { return nmzp_get(info->v, "image_output") != NULL; }
 
 int cross_entropy(const reply *info) {
     const char *loss = nmzp_get_str(info->v, "loss");

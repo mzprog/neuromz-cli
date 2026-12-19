@@ -1286,6 +1286,7 @@ static const cmd k_cmds[] = {
      "  return), --queue-batch B, --stages or data too large: a plan (`help plans`), --as NAME (train a\n"
      "  copy), --label LABEL (also MODEL@LABEL). DATA: also a folder. --accumulate N: N batches an update.\n"
      "  --sample TEXT [--sample-length N]: a continuation each epoch.\n"
+     "  --noise N: noise sigma 0..255 (C:out models).\n"
      "  --checkpoint-every N (epochs), Nm or Nh (default 30m, within an epoch too; 0m: none): MODEL@checkpoint,\n"
      "  here MODEL.checkpoint.nmz. With validation the best epoch's weights are kept; with bce outputs, the\n"
      "  AUC per output is printed.\n"
@@ -1305,9 +1306,11 @@ static const cmd k_cmds[] = {
      "  the schedule in batches and as a rate. --device auto|cpu|cuda: where this run computes (`show device`);\n"
      "  out of GPU memory, try a smaller --batch. Ctrl-C (training here) stops after the running batch and keeps\n"
      "  the model (-o FILE, or the session); a second Ctrl-C ends the program."},
-    {"test", cmd_test, "test DATA [--limit N] [--batch N] [--out FILE.csv] [--inputs/--targets/--window ...] [--detach] [--queue-batch B]",
+    {"test", cmd_test, "test DATA [--limit N] [--batch N] [--out FILE.csv] [--inputs/--targets/--window ...] [--noise N [--seed N]] [--detach] [--queue-batch B]",
      "Loss and accuracy on a dataset (`mnist` = the 10 000 test images), a confusion matrix for a classifier,\n"
      "  each head's loss for a heads model; --out FILE: every row's predictions beside its targets (%.9g).\n"
+     "  An image output (C:out): --noise N, the images with noise of sigma N in: L1, the model's PSNR and the\n"
+     "  noisy input's PSNR (dB).\n"
      "  --batch N: N rows (text: sequences) a pass, the memory of a pass grows with it (the same loss).\n"
      "  Remotely --detach makes it a job and returns (`jobs wait ID` prints the loss)."},
     {"predict", cmd_predict, "predict X1 ... Xn  |  predict --rows FILE|-  |  predict --sample N [--data SPEC]  |  predict --data FILE [--out FILE.csv] [--limit N]",
@@ -1384,7 +1387,8 @@ static const cmd k_cmds[] = {
      "  and the next result goes on. Neither is stored in the model or a setting.\n"
      "  An image model (`help new join`): --image FILE (a PNG) writes the text about it, from TEXT if given\n"
      "  (generate --image cat.png \"What color is the cat?\"), and stops at the text's end (not printed);\n"
-     "  --resize: an image of another size is fitted (`help new join`)."},
+     "  --resize: an image of another size is fitted (`help new join`).\n"
+     "  An image output (C:out): generate --image IN.png --out OUT.png [--resize] writes the image it gives."},
     {"chat", cmd_chat, "chat [--say TEXT ...] [--length N] [--temperature X] [--top-k K] [--seed S]",
      "A conversation with a text model (characters or BPE tokens) in the format it was trained on, stored with\n"
      "  the model: set chat-user \"User said:\\n\" chat-agent \"Agent said:\\n\" (or new ... --chat-user TEXT\n"
@@ -1621,24 +1625,31 @@ static const struct {
      "    N[:ACT][:INIT]             a dense layer of N units, e.g. 64:relu, 10:softmax, 4:tanh:xavier\n"
      "    W:bn[:momentum=M][:eps=E]  batch normalisation of the width W it receives\n"
      "    W:dropout:rate=R           zeroes the fraction R during training, e.g. 64:dropout:rate=0.25\n"
-     "    'W:res(LAYER,...)'         y = x + f(x), f the layers in order; W = the width it keeps\n"
+     "    res( LAYER ... )           y = x + f(x), f the layers in order (the last one linear by default;\n"
+     "                               in a shell, quote it: 'res( ... )')\n"
      "  bn, dropout and res keep the width they receive (checked).\n"
      "  activations: linear sigmoid tanh relu leaky_relu[=ALPHA] softmax gelu gelu_tanh; inits: auto xavier he\n"
      "  Preset: mnist-mlp (new --preset NAME; `help preset`)"},
     {"image", "new CxHxW|HxW LAYER... [options]",
      "A network on images: CxHxW (channels x height x width, 3x32x32) or HxW (one channel, 28x28).\n"
      "    new 28x28 8:conv:k=3 8:pool:k=2 10\n"
-     "    new 3x32x32 16:conv:k=3:pad=same:relu 16:bn 16:pool:k=2 10:softmax\n"
+     "    new 3x32x32 16:conv:k=3:relu 16:bn 16:pool:k=2 10:softmax\n"
+     "    new 3x64x64 'res( 64:conv:k=3 64:conv:k=3 64:conv:k=3 3:conv:k=3 )' 3:out   an image out (denoising)\n"
      "    new 3x32x32 256:patch:k=16 256 256 10:softmax   squares, Transformer blocks\n"
      "  Every layer is one argument, NUMBER:type:option=value (only options have defaults):\n"
-     "    F:conv:k=K[:stride=S][:pad=P|same][:ACT][:INIT]   F filters, K = 3 or 3x5, e.g. 8:conv:k=3:relu\n"
+     "    F:conv:k=K[:stride=S][:pad=P|same][:ACT][:INIT]   F filters, K = 3 or 3x5, e.g. 8:conv:k=3:relu;\n"
+     "                 pad=same by default for stride 1 and an odd K x K (zeros around: the size kept), pad=0 none\n"
      "    C:pool:k=K[:stride=S][:avg|:max]   pooling (max by default), K = 2 or 2x1; C = the channels in\n"
-     "    W:bn, W:dropout:rate=R, 'W:res(LAYER,...)'   as for numbers (`help new numbers`), W the channels\n"
+     "    W:bn, W:dropout:rate=R, res( LAYER ... )   as for numbers (`help new numbers`), W the channels\n"
      "    N[:ACT][:INIT]             dense layers last, the last one the output; a flatten comes before them\n"
      "    D:patch:k=K[:pos=...][:ACT]   first: KxK squares (H, W multiples of K), each to D numbers with a\n"
      "                 learned position; then blocks of D as in series (`help new series`); D:attn=full:\n"
      "                 each square sees every square (the default, causal: only the squares before it).\n"
      "                 Before the output, the mean over the squares (or D:mean|D:last, then dense layers)\n"
+     "    C:out        last: the image the layer before gives, C its channels (no weights); loss l1, the mean\n"
+     "                 |error| of its pixels 0..1. Data: a CSV with an image column; train and test add noise to\n"
+     "                 the inputs (--noise N, sigma on 0..255: the clean image the target; PSNR in dB reported);\n"
+     "                 generate --image IN.png --out OUT.png\n"
      "  activations: linear sigmoid tanh relu leaky_relu[=ALPHA] softmax gelu gelu_tanh; inits: auto xavier he\n"
      "  Presets: mnist-cnn cifar10-cnn (new --preset NAME; `help preset`)"},
     {"series", "new STEPSxFEATURES [W:proj] LAYER... W:last|W:mean HEAD... [options]",
@@ -1650,7 +1661,7 @@ static const struct {
      "    32           a Transformer block (needs N:proj before it); its heads as in text models (`help new\n"
      "                 text`); :ff=F, gelu; :relu :gelu_tanh :dropout=R :attn=MODE\n"
      "    32:lstm      a recurrent layer (32:rnn, 32:lstm[:forget_bias=F], 32:gru): reads the features\n"
-     "                 directly, no proj needed; 'W:res(LAYER,...)' takes blocks and recurrent layers\n"
+     "                 directly, no proj needed; res( LAYER ... ) takes blocks and recurrent layers\n"
      "    32:last      the last step (32:mean: the mean over the steps); the number = the width it receives\n"
      "    HEAD         then dense layers, as for numbers, e.g. 16:relu 1:linear"},
     {"text", "new text LENGTH WIDTH:embed LAYER... SIZE:out [options]",
@@ -1697,7 +1708,8 @@ static const char k_new_options_help[] =
     "  Options of every type:\n"
     "    --seed N (without it, new random weights each time)   --explain: one line per choice, with why\n"
     "    --name NAME [--overwrite]: locally written to NAME.nmz, on a server a model of its store (-o FILE: a file)\n"
-    "    --loss mse|ce|huber[:delta=D]|gauss|bce|heads (e.g. mse:0-1,bce:2) --normalize none|minmax|zscore\n"
+    "    --loss mse|ce|huber[:delta=D]|gauss|bce|heads (e.g. mse:0-1,bce:2)|l1 (an image output's, its only one)\n"
+    "    --normalize none|minmax|zscore\n"
     "    --optimizer sgd|adam|adamw --lr X --momentum X --beta1 X --beta2 X --eps X\n"
     "    --weight-decay X --decay-all --warmup N (batches) | P% (of the run's updates)\n"
     "    --schedule constant|step|cosine|warmup-cosine --step-size N --gamma X --min-lr X | P%\n"

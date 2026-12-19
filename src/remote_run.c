@@ -15,20 +15,25 @@
 int r_test(cli_state *st, int argc, char **argv) {
     const char *spec = NULL, *out_path = NULL;
     long limit = 0, batch = 0;
-    int i, header = -1, seq;
+    int i, header = -1, kind, img_out;
     char ds[96];
     req r;
     reply info, rp;
     cli_data_opts d;
     cli_data_defaults(&d);
     if (!need_model(st) || model_info(st, &info)) return 1;
-    seq = is_sequence(&info);
+    kind = data_kind(&info);
+    img_out = image_output(&info);
     reply_free(&info);
     for (i = 1; i < argc; i++) {
         int dr = cli_is_option(argv[i]) ? cli_data_option(argc, argv, &i, &d) : 0;
         if (dr < 0) return 1;
         if (dr) continue;
         if (!strcmp(argv[i], "--limit") && i + 1 < argc) limit = atol(argv[++i]);
+        else if (!strcmp(argv[i], "--seed")) { /* --noise's draws */
+            const char *v = cli_opt_value(argc, argv, &i);
+            if (!v || !cli_parse_u64(v, &d.noise_seed)) return v ? cli_fail("--seed needs a whole number >= 0, got '%s'", v) : 1;
+        }
         else if (!strcmp(argv[i], "--out") && i + 1 < argc) out_path = argv[++i];
         else if (!strcmp(argv[i], "--batch")) {
             const char *v = cli_opt_value(argc, argv, &i);
@@ -40,8 +45,13 @@ int r_test(cli_state *st, int argc, char **argv) {
     }
     d.header = header;
     if (!spec) return cli_fail("usage: test DATA [--limit N] [--batch N] [--out FILE.csv]%s", NULL);
+    if (img_out && out_path)
+        return cli_fail("--out: test of an image-output model gives its metrics; generate --image writes an image%s", "");
+    if (img_out && !(d.noise > 0))
+        return cli_fail("test of an image-output model needs --noise N, the noise it removes (sigma on 0..255)%s", "");
+    if (d.noise > 0 && !img_out) return cli_fail("--noise is for an image-output model (C:out)%s", "");
     if (batch > 0 && ((remote_client(st) && fetch_caps(st)) || need_cap(st, "test-batch", "test --batch"))) return 1;
-    if (selection_caps(st, &d) || remote_data(st, spec, 1, seq, ds, sizeof ds)) return 1;
+    if (selection_caps(st, &d) || remote_data(st, spec, 1, kind, ds, sizeof ds)) return 1;
     if (out_path || st->remote.detach) { /* the rows as a predict job (with the targets), then the aggregate from its result */
         follow s;
         nmzp_val *res = NULL;
@@ -89,6 +99,19 @@ int r_test(cli_state *st, int argc, char **argv) {
         nmzp_get_int(rp.v, "samples", &n);
         nmzp_get_num(rp.v, "loss", &loss);
         nmzp_get_num(rp.v, "accuracy", &acc);
+        if (img_out) { /* L1 and PSNR, the noisy inputs' PSNR */
+            double psnr = NAN, in_psnr = NAN;
+            nmzp_get_num(rp.v, "psnr", &psnr);
+            nmzp_get_num(rp.v, "input_psnr", &in_psnr);
+            printf("Tested on %s: %lld image%s, noise %g%s\n  L1 %.6g   PSNR %.2f dB (the noisy input: %.2f dB)\n", spec, n,
+                   CLI_S(n), d.noise, cli_remote_on(st, dev ? dev : NULL), loss, psnr, in_psnr);
+            cli_json_int("samples", n);
+            cli_json_num("loss", loss);
+            cli_json_num("psnr", psnr);
+            cli_json_num("input_psnr", in_psnr);
+            reply_free(&rp);
+            return 0;
+        }
         {
             char dv[80];
             snprintf(dv, sizeof dv, "device %s", dev ? dev : "?");
@@ -396,6 +419,52 @@ static void model_source(const nmzp_val *v, char *out, size_t n) {
     cli_timing("model: %s (%.3f s)", !strcmp(mc, "hit") ? "from the server's model cache" : "read from its file", s);
 }
 
+/* an image-output model's: the image's bytes there, the PNG it gives back into --out */
+static int r_generate_image(cli_state *st, int argc, char **argv, const reply *info) {
+    const char *in, *out;
+    const unsigned char *png;
+    const nmzp_val *sh = nmzp_get(info->v, "image_output");
+    long long c = 0, h = 0, w = 0;
+    size_t len = 0, n = 0;
+    char *img;
+    int resize, rc;
+    req r;
+    reply rp;
+    FILE *f;
+    if (cli_gen_image_args(argc, argv, &in, &out, &resize) || need_cap(st, "image-output", "generate of an image")) return 1;
+    if (!(img = cli_read_file(in, &len))) return cli_fail_file("--image", in);
+    begin(&r, "models.generate");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    nmzp_mw_kbin(&r.w, "image", img, len);
+    free(img);
+    if (resize) nmzp_mw_kbool(&r.w, "resize", 1);
+    device_arg(st, &r.w);
+    if (remote_call(st, &r, &rp) != 0) {
+        rc = server_error(st, &rp);
+        reply_free(&rp);
+        return rc;
+    }
+    nmzp_int(nmzp_at(sh, 0), &c);
+    nmzp_int(nmzp_at(sh, 1), &h);
+    nmzp_int(nmzp_at(sh, 2), &w);
+    if (!(png = nmzp_bin(nmzp_get(rp.v, "image"), &n))) {
+        rc = cli_fail("the server sent no image%s", "");
+    } else if (cli_make_parents(out) || !(f = cli_fopen(out, "wb"))) {
+        rc = cli_fail("--out: cannot write %s", out);
+    } else if (fwrite(png, 1, n, f) != n) {
+        fclose(f);
+        rc = cli_fail("--out: cannot write %s", out);
+    } else if (fclose(f)) {
+        rc = cli_fail("--out: cannot write %s", out);
+    } else {
+        printf("Wrote %s (%lldx%lldx%lld)%s\n", out, c, h, w, cli_remote_on(st, NULL));
+        cli_json_file(out);
+        rc = 0;
+    }
+    reply_free(&rp);
+    return rc;
+}
+
 int r_generate(cli_state *st, int argc, char **argv) {
     static const struct {
         const char *flag, *key;
@@ -415,6 +484,14 @@ int r_generate(cli_state *st, int argc, char **argv) {
     cli_gen_dest dest; /* --out and --run: this machine's, never sent */
     memset(&dest, 0, sizeof dest);
     if (!need_model(st) || need_cap(st, "generate-settings", "generate")) return 1; /* the model's length */
+    {
+        reply info;
+        int img_out, rc = 0;
+        if (model_info(st, &info)) return 1;
+        if ((img_out = image_output(&info))) rc = r_generate_image(st, argc, argv, &info); /* an image to a file */
+        reply_free(&info);
+        if (img_out) return rc;
+    }
     if (cli_generate_text(argc, argv, &prime, &prime_buf)) return 1; /* the first argument, or --file */
     for (i = 1; i < argc; i++) { /* first: what the request needs from the server */
         if (!strcmp(argv[i], "--top-p") || !strcmp(argv[i], "--repetition-penalty") || !strcmp(argv[i], "--stop"))

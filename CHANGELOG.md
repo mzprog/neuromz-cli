@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `new`: a stride-1 conv with an odd kernel pads by default (`pad=same`);
+  `pad=0` shrinks as before. The presets keep their sizes (`:pad=0`).
+- `new`: a residual is `res( LAYER LAYER ... )`; `W:res(...)` is refused with
+  the command in this form.
 - `--label` with `--stages`: one label names the plan's last stage; several
   (commas) one each.
 - Training a server's model always updates it; `train --as NAME` now trains
@@ -35,6 +39,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Image-to-image models (denoising): `new ... C:out`, `--loss l1`;
+  `train` and `test --noise N` (a CSV of images, Gaussian noise of sigma N on
+  0..255, from `--seed`), PSNR in training and test (and the noisy input's);
+  `generate --image IN --out OUT.png`; locally and on a server.
 - Text about an image: `new join( image 3x32x32 64:patch:k=4 + text 40
   64:embed ) 64:attn=prefix 96:out` (`help new join`); `train`, `test` and
   `--val-file` on a CSV of `image` (PNG paths from the CSV's folder) and

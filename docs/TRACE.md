@@ -272,7 +272,7 @@ output, on 1×5×5 inputs. `--normalize none` keeps the pixels as they are
 below less readable):
 
 ```
-$ neuromz new 1x5x5 2:conv:k=3:relu 2:softmax --normalize none --lr 0.01 --epochs 300 --seed 1 -o lines.nmz
+$ neuromz new 1x5x5 2:conv:k=3:pad=0:relu 2:softmax --normalize none --lr 0.01 --epochs 300 --seed 1 -o lines.nmz
 Network: conv2d 1x5x5->2x3x3 relu, flatten 2x3x3->18, dense 18->2 softmax
 58 parameters, loss cross_entropy, adam lr 0.01
 Saved to lines.nmz
@@ -282,7 +282,7 @@ Converged after 87 epochs: loss 0.0695926 <= 0.07, accuracy 100.0%, 0.2s
 Saved to lines.nmz
 ```
 
-A 3×3 filter slides over the 5×5 image without padding: 3×3 output
+A 3×3 filter slides over the 5×5 image without padding (`pad=0`; a stride-1 conv with an odd kernel pads by default): 3×3 output
 positions per filter, so the conv layer gives 2 maps of 3×3 = 18 values.
 58 parameters: 2·9 + 2 in the convolution, 18·2 + 2 in the output.
 

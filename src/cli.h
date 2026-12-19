@@ -142,7 +142,14 @@ typedef struct cli_data_opts {
     int learn_classes; /* training data: a new model takes its class labels (nmz_dataset_match_classes) */
     const char *window_option; /* the first window option given (--series, --stride, ...): each needs --window */
     int resize; /* --resize: an image model's images of another size fitted, not refused */
+    double noise;        /* --noise N: an image-output model's inputs, its images with noise of sigma N (0..255) */
+    uint64_t noise_seed; /* the noise's generator: the command's --seed */
 } cli_data_opts;
+/* an image-output model's input image C x H x W: 1, or 0 */
+int cli_image_output_input(nmz_net *net, int *c, int *h, int *w);
+/* generate's options for an image-output model: --image FILE --out FILE.png [--resize] [--seed N, no effect]; 1 = bad
+ * (said) */
+int cli_gen_image_args(int argc, char **argv, const char **in, const char **out, int *resize);
 void cli_print_train_head(int cancelled, int converged, int early, long epochs, long best, double loss, double target);
 int cli_groups_arg(const char *spec, char **out);
 /* --checkpoint-every N (epochs) or a time: 30m, 2h (minutes; 0m: none); the other one -1. 1 = bad (said) */
@@ -378,6 +385,7 @@ typedef struct cli_train_end {
     int cancelled, converged, early, ce;
     long epochs, best;
     double loss, target, acc, vloss, vacc, secs;
+    double psnr, vpsnr; /* an image output's (NaN otherwise) */
     int batch, accumulate; /* the mini-batch and the mini-batches an update (> 1: the line says the update's samples) */
     char val_what[410]; /* " (FILES)", " (last 10% of the data)": --verbose's validation line */
     char where[300];    /* --verbose: " (on server ...)" after a remote run, "" */

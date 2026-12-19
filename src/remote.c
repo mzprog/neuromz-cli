@@ -442,6 +442,8 @@ static int on_event(void *user, const char *event, long long seq, const nmzp_val
         s->acc = num_or_nan(res, "accuracy");
         s->vloss = num_or_nan(res, "val_loss");
         s->vacc = num_or_nan(res, "val_accuracy");
+        s->psnr = num_or_nan(res, "psnr");
+        s->vpsnr = num_or_nan(res, "val_psnr");
         nmzp_get_bool(res, "converged", &s->converged);
         s->has_early = nmzp_get_bool(res, "early_stopped", &s->early); /* an older server does not say */
         nmzp_get_int(res, "norm_fit_rows", &s->norm_fit_rows);
@@ -502,6 +504,8 @@ static int on_event(void *user, const char *event, long long seq, const nmzp_val
         info.accuracy = num_or_nan(j, "accuracy");
         info.val_loss = num_or_nan(j, "val_loss");
         info.val_accuracy = num_or_nan(j, "val_accuracy");
+        info.psnr = num_or_nan(j, "psnr");
+        info.val_psnr = num_or_nan(j, "val_psnr");
         info.learning_rate = (float)num_or_nan(j, "learning_rate");
         info.clipped_batches = nmzp_get_int(j, "clipped_batches", &v) ? (int)v : 0;
         if (nmzp_get_bool(j, "improved", &b)) info.improved = b;
@@ -694,6 +698,10 @@ void put_selection(nmzp_mw *w, const cli_data_opts *d) {
     if (d->inputs) nmzp_mw_kstr(w, "inputs", d->inputs);
     if (d->targets) nmzp_mw_kstr(w, "targets", d->targets);
     if (d->resize) nmzp_mw_kbool(w, "resize", 1);
+    if (d->noise > 0) { /* an image-output model's noisy inputs, and their draws */
+        nmzp_mw_kfloat(w, "noise", d->noise);
+        nmzp_mw_kint(w, "noise_seed", (long long)d->noise_seed);
+    }
     if (!d->windowed) return;
     nmzp_mw_key(w, "window");
     nmzp_mw_map(w);
@@ -729,6 +737,8 @@ int selection_caps(cli_state *st, const cli_data_opts *d) {
     if (d->val_rows && need_cap(st, "val-window-rows", "--val-window-rows"))
         return 1;
     if (d->resize && need_cap(st, "image-text", "--resize"))
+        return 1;
+    if (d->noise > 0 && need_cap(st, "image-output", "--noise"))
         return 1;
     return 0;
 }
@@ -1083,7 +1093,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
     char ds[96], vds[16][96], nfds[96], jid[32] = "", **specs = NULL, **files = NULL, (*names)[96] = NULL;
     long limit = 0, every = 0;
     long long seed = -1;
-    int i, k, header = -1, quiet = 0, rc = 1, seq, ce, n_specs = 0, n_files = 0, shuffle_files = 0, stages = 0;
+    int i, k, header = -1, quiet = 0, rc = 1, kind, ce, n_specs = 0, n_files = 0, shuffle_files = 0, stages = 0;
     int no_split = 0, plans = 0, split = 0; /* a server's plans (train-plans): the data cut to fit, by default */
     const char *sample = NULL;              /* --sample TEXT: the model's continuation of it after each epoch */
     long sample_length = 0;
@@ -1100,7 +1110,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
     memset(&s, 0, sizeof s);
     cli_data_defaults(&d);
     if (!need_model(st) || model_info(st, &info)) return 1;
-    seq = is_sequence(&info);
+    kind = data_kind(&info);
     ce = cross_entropy(&info);
     nmzp_get_int(nmzp_get(info.v, "config"), "epochs", &def_epochs);
     reply_free(&info);
@@ -1322,12 +1332,12 @@ static int r_train(cli_state *st, int argc, char **argv) {
         !(names = calloc((size_t)n_files, sizeof *names)))
         goto fail;
     for (k = 0; k < n_files; k++)
-        if (remote_data(st, files[k], 0, seq, names[k], sizeof names[k])) goto fail;
+        if (remote_data(st, files[k], 0, kind, names[k], sizeof names[k])) goto fail;
     snprintf(ds, sizeof ds, "%s", names[0]);
     if (n_vals > 1 && need_cap(st, "train-validations", "several --val-file")) goto fail;
     for (k = 0; k < n_vals; k++)
-        if (remote_data(st, vals[k], 0, seq, vds[k], sizeof vds[k])) goto fail;
-    if (norm_from && remote_data(st, norm_from, 0, seq, nfds, sizeof nfds)) goto fail;
+        if (remote_data(st, vals[k], 0, kind, vds[k], sizeof vds[k])) goto fail;
+    if (norm_from && remote_data(st, norm_from, 0, kind, nfds, sizeof nfds)) goto fail;
     nmzp_mw_kstr(&r.w, "model", st->remote.model);
     if (n_files == 1) {
         nmzp_mw_kstr(&r.w, "dataset", ds);
@@ -1340,6 +1350,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
     if (shuffle_files) nmzp_mw_kbool(&r.w, "shuffle_files", 1);
     if (shuffle_from > 0) nmzp_mw_kint(&r.w, "shuffle_files_from", shuffle_from); /* a curriculum */
     if (seed >= 0) nmzp_mw_kint(&r.w, "seed", seed);
+    d.noise_seed = seed >= 0 ? (uint64_t)seed : 1; /* --noise's draws: as a local run's */
     if (norm_from) nmzp_mw_kstr(&r.w, "normalize_from", nfds);
     if (groups) nmzp_mw_kstr(&r.w, "normalize_groups", groups);
     put_selection(&r.w, &d);
@@ -1418,7 +1429,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
     s.quiet = quiet;
     s.sample = sample;
     s.t0 = cli_now();
-    s.loss = s.acc = s.vloss = s.vacc = NAN;
+    s.loss = s.acc = s.vloss = s.vacc = s.psnr = s.vpsnr = NAN;
     cli_prog_init(&s.line, 0, s.every, 0, ce, quiet);
     /* the progress is pushed by the server on this connection (PROTOCOL §9) */
     begin(&r, "jobs.subscribe");
@@ -1471,6 +1482,8 @@ static int r_train(cli_state *st, int argc, char **argv) {
         te.acc = s.acc;
         te.vloss = s.vloss;
         te.vacc = s.vacc;
+        te.psnr = s.psnr;
+        te.vpsnr = s.vpsnr;
         te.ce = ce;
         te.secs = s.secs >= 0 ? s.secs : cli_now() - s.t0;
         te.batch = (int)s.batch;
@@ -1489,6 +1502,8 @@ static int r_train(cli_state *st, int argc, char **argv) {
         tr.accuracy = s.acc;
         tr.val_loss = s.vloss;
         tr.val_accuracy = s.vacc;
+        tr.psnr = s.psnr;
+        tr.val_psnr = s.vpsnr;
         tr.best_epoch = (int)s.best;
         tr.converged = s.converged;
         tr.n_train = (int)s.n_train;
@@ -2842,7 +2857,7 @@ int remote_jobs_wait(cli_state *st, int n, char **ids) {
         memset(&s, 0, sizeof s);
         s.quiet = 1; /* the line is watch_job's */
         s.every = 1;
-        s.loss = s.acc = s.vloss = s.target = NAN;
+        s.loss = s.acc = s.vloss = s.target = s.psnr = s.vpsnr = NAN;
         s.t0 = cli_now();
         watch_job(st, ids[k]); /* the progress line until it ends; then its end, as before */
         if (follow_job(st, ids[k], &s)) {
@@ -2864,6 +2879,8 @@ int remote_jobs_wait(cli_state *st, int n, char **ids) {
             te.acc = s.acc;
             te.vloss = s.vloss;
             te.vacc = s.vacc;
+            te.psnr = s.psnr;
+            te.vpsnr = s.vpsnr;
             te.ce = s.ce;
             te.secs = s.secs >= 0 ? s.secs : cli_now() - s.t0;
             snprintf(te.where, sizeof te.where, "%s", cli_remote_on(st, NULL));

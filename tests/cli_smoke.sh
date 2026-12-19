@@ -504,7 +504,7 @@ check 1 "both a scale column and a scale-only column" "$B" -m "$T/w.nmz" train "
 check 0 "groups" sh -c "\"$B\" --json -m '$T/w.nmz' show importance --data '$T/ser.csv' --window 6 --inputs open,close --targets next --series sym --window-scale last --scale-ref close --scale-targets same --groups features --repeats 2"
 # the losses and layers of this phase, through the program
 check 0 "head 1" sh -c "\"$B\" new 2 6 3 --loss 'mse:0,bce:1,huber:2' -o '$T/h.nmz' && printf 'a,b,y,c,z\n1,0,0.5,1,0.2\n0,1,0.1,0,0.4\n1,1,0.9,1,0.1\n0,0,0.2,0,0.3\n' >'$T/h.csv' && \"$B\" -m '$T/h.nmz' train '$T/h.csv' --epochs 3 >/dev/null && \"$B\" -m '$T/h.nmz' test '$T/h.csv'"
-check 0 "Saved" "$B" new 1x8x4 2:conv:k=3:relu:pad=same 2:pool:k=2x1 2:bn 2:res\(2:conv:k=3:pad=same\) 2:pool:k=2x2:avg 2 -o "$T/cv.nmz"
+check 0 "Saved" "$B" new 1x8x4 2:conv:k=3:relu:pad=same 2:pool:k=2x1 2:bn res\( 2:conv:k=3 \) 2:pool:k=2x2:avg 2 -o "$T/cv.nmz"
 
 # --- image layers on a tiny generated dataset (1x4x4 images, 2 classes)
 awk 'function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647 } BEGIN { seed = 7 + 7; for (i = 0; i < 40; i++) { c = i % 2; s = "";
@@ -584,6 +584,26 @@ printf 'image,text\n%s/tests/data/img/red-left.png,red left\nnope.png,red\n' "$P
 check 1 "row 2.*, image 'nope.png': no file " "$B" -m "$T/jn.nmz" test "$T/jn-bad.csv"
 printf 'picture,text\nred-left.png,red left\n' >"$T/jn-col.csv"
 check 1 "no column 'image' (its columns: picture, text)" "$B" -m "$T/jn.nmz" test "$T/jn-col.csv"
+# an image out: res( ... ), C:out, the l1 loss, --noise, PSNR, generate --out (a CSV's image column; text ignored)
+check 0 "^Network: res 3x4x4$" "$B" new 3x4x4 res\( 4:conv:k=3 3:conv:k=3 \) 3:out --seed 1 -o "$T/den.nmz"
+check 0 "out  *image 3x4x4" "$B" new --explain 3x4x4 res\( 4:conv:k=3 3:conv:k=3 \) 3:out
+check 0 "val PSNR  *[0-9.]* dB" "$B" --verbose -m "$T/den.nmz" train tests/data/img/caps.csv --val-file tests/data/img/caps.csv \
+    --noise 25 --epochs 2 --seed 2 -o "$T/den.nmz"
+check 0 "PSNR [0-9.]* dB (the noisy input: [0-9.]* dB)" "$B" -m "$T/den.nmz" test tests/data/img/caps.csv --noise 25 --seed 3
+check 0 "^Wrote $T/den-out.png (3x4x4)$" "$B" -m "$T/den.nmz" generate --image tests/data/img/red-left.png --out "$T/den-out.png" --seed 4
+check 0 "^Wrote" "$B" -m "$T/den.nmz" generate --image tests/data/img/sizes/red-left-8x8.png --resize --out "$T/den-8.png"
+check 0 "^Wrote" "$B" -m "$T/den.nmz" generate --image "$T/den-out.png" --out "$T/den-again.png"   # its own PNG read back
+check 0 "PSNR" "$B" -m "$T/den.nmz" train tests/data/img/sizes/caps.csv --resize --noise 10 --epochs 1
+check 1 "trains on noisy copies of its images: give --noise N" "$B" -m "$T/den.nmz" train tests/data/img/caps.csv
+check 1 "needs --noise N" "$B" -m "$T/den.nmz" test tests/data/img/caps.csv
+check 1 "needs --image FILE and --out FILE.png" "$B" -m "$T/den.nmz" generate --image tests/data/img/red-left.png
+check 1 "'--length': an image-output model's generate takes" "$B" -m "$T/den.nmz" generate --image tests/data/img/red-left.png --out "$T/x.png" --length 3
+check 1 "--noise needs the noise's sigma" "$B" -m "$T/den.nmz" test tests/data/img/caps.csv --noise 300
+check 1 "--noise is for an image-output model" "$B" -m "$T/img.nmz" test "$T/img.csv" --noise 25
+check 1 "'3:out': the image reaching it has 4 channels (from 4:conv); write 4:out" "$B" new 3x4x4 4:conv:k=3 3:out
+check 1 "--loss l1 is for an image output" "$B" new 2 4 1 --loss l1
+check 1 "--loss: an image output trains with l1" "$B" new 3x4x4 res\( 4:conv:k=3 3:conv:k=3 \) 3:out --loss mse
+check 1 "res( ... ) is not closed" "$B" new 3x4x4 res\( 4:conv:k=3 3:out
 check 1 "join: the branches end at different widths (image 16, text 8)" "$B" new "join(" image 3x4x4 16:patch:k=2 + text 12 8:embed ")" 8 96:out
 check 1 "'8:patch:k=3': the image is 4x4, not a multiple of k=3" "$B" new 1x4x4 8:patch:k=3 8 2
 check 1 "'8:patch:k=2:frob': patch takes k=K, pos=" "$B" new 1x4x4 8:patch:k=2:frob 8 2
@@ -598,9 +618,12 @@ check 1 "conv needs its kernel size, e.g. 8:conv:k=3" "$B" new 1x4x4 2:conv 2
 check 1 "pool needs its window size" "$B" new 1x4x4 1:pool 2
 check 1 "dropout's rate must be in \[0, 1)" "$B" new 4 4:dropout:rate=1.0 2
 check 1 "^error: 4:pool: the layer keeps the channels it receives, 2 (from 2:conv); write 2:pool$" "$B" new 1x4x4 2:conv:k=3 4:pool:k=2 2
-check 1 "^       new 1x4x4 2:conv:k=3:relu 2:pool:k=2 2:dropout:rate=0.2 2:softmax$" "$B" new 1x4x4 conv:2:3:relu pool:2 flatten dropout:0.2 dense:2:softmax
-check 1 "^       new 4 4:bn 4:res(4:relu,4) 2$" "$B" new 4 bn "res(4:relu,4)" 2
-check 1 "larger than" "$B" new 1x4x4 2:conv:k=7 2
+check 1 "^       new 1x4x4 2:conv:k=3:pad=0:relu 2:pool:k=2 2:dropout:rate=0.2 2:softmax$" "$B" new 1x4x4 conv:2:3:relu pool:2 flatten dropout:0.2 dense:2:softmax
+check 1 "^       new 4 4:bn res( 4:relu 4 ) 2$" "$B" new 4 bn "res(4:relu,4)" 2
+check 1 "^       new 4 res( 4:relu 4 ) 2$" "$B" new 4 "4:res(4:relu,4)" 2
+check 1 "larger than" "$B" new 1x4x4 2:conv:k=7:pad=0 2
+check 0 "conv 1x4x4->2x4x4  *2x 7x7" "$B" new --explain 1x4x4 2:conv:k=7 2   # same: zeros around
+check 0 "conv 1x4x4->2x2x2  *2x 3x3" "$B" new --explain 1x4x4 2:conv:k=3:pad=0 2
 check 1 "pad=same needs" "$B" new 1x4x4 2:conv:k=2:pad=same 2
 check 1 "--at needs" "$B" -m "$T/img.nmz" trace --sample 1 --data "$T/img.csv" --at 0,1
 check 1 "out of range" "$B" -m "$T/img.nmz" trace --sample 99 --data "$T/img.csv"
@@ -1228,6 +1251,18 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "val accuracy" "$B" --profile srv -m sm-jn train tests/data/img/sizes/caps.csv --val-file tests/data/img/sizes/caps.csv --resize --epochs 1 --as sm-jn3
     check 1 "--resize is for the image of --image FILE" "$B" --profile srv -m sm-jn generate "red" --resize
     check 0 "Saved" "$B" --profile srv -m sm-jn save "$T/jn-srv.nmz"
+    # an image out on the server: its images go with the CSV, the noise is drawn there, generate sends back a PNG
+    check 0 "^Network: res 3x4x4$" "$B" --profile srv new 3x4x4 res\( 4:conv:k=3 3:conv:k=3 \) 3:out --seed 1 --name sm-den
+    check 0 "val PSNR [0-9.]* dB" "$B" --profile srv -m sm-den train tests/data/img/caps.csv --val-file tests/data/img/caps.csv --noise 25 --epochs 2 --seed 2
+    "$B" new 3x4x4 res\( 4:conv:k=3 3:conv:k=3 \) 3:out --seed 1 -o "$T/den0.nmz" >/dev/null 2>&1
+    "$B" -m "$T/den0.nmz" train tests/data/img/caps.csv --val-file tests/data/img/caps.csv --noise 25 --epochs 2 --seed 2 -o "$T/den0.nmz" >/dev/null 2>&1
+    "$B" -m "$T/den0.nmz" test tests/data/img/caps.csv --noise 25 --seed 3 >"$T/den-here.txt" 2>&1
+    check 0 "$(sed -n 2p "$T/den-here.txt")" "$B" --profile srv -m sm-den test tests/data/img/caps.csv --noise 25 --seed 3   # the same draws there
+    check 0 "^Wrote $T/den-srv.png (3x4x4)" "$B" --profile srv -m sm-den generate --image tests/data/img/red-left.png --out "$T/den-srv.png"
+    "$B" -m "$T/den0.nmz" generate --image tests/data/img/red-left.png --out "$T/den-here.png" >/dev/null 2>&1
+    check 0 "" cmp "$T/den-srv.png" "$T/den-here.png"   # the server's PNG, byte for byte the one made here
+    check 1 "needs --noise N" "$B" --profile srv -m sm-den test tests/data/img/caps.csv
+    check 1 "trains on noisy copies" "$B" --profile srv -m sm-den train tests/data/img/caps.csv --epochs 1
     check 0 "^blue left$" "$B" -m "$T/jn-srv.nmz" generate --image tests/data/img/blue-left.png --seed 1 --temperature 0.1
     check 0 "Saved model sm-xor" "$B" --profile srv -m sm-xor save "$T/sm.nmz"
     check 0 "accuracy 100.0%" "$B" --profile local -m "$T/sm.nmz" test examples/xor.csv   # the server's file, here

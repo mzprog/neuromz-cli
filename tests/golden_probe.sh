@@ -45,7 +45,7 @@ run iris_tr   -m iris0.nmz train iris.csv --epochs 40 --val 0.2 --quiet -o iris1
 run iris_test -m iris1.nmz test iris.csv
 run iris_adamw new 4 32:relu 32:dropout:rate=0.2 3:softmax --seed 5 --optimizer adamw --schedule warmup-cosine --warmup 10 --batch 16 -o ia0.nmz
 run iris_adamw_tr -m ia0.nmz train iris.csv --epochs 30 --quiet -o ia1.nmz
-run conv_new  new 1x6x6 4:conv:k=3:relu 4:pool:k=2 8:relu 3:softmax --seed 2 --optimizer adam --batch 8 -o c0.nmz
+run conv_new  new 1x6x6 4:conv:k=3:pad=0:relu 4:pool:k=2 8:relu 3:softmax --seed 2 --optimizer adam --batch 8 -o c0.nmz
 run conv_tr   -m c0.nmz train img.csv --epochs 15 --quiet -o c1.nmz
 run conv_test -m c1.nmz test img.csv
 run conv2_new new 1x6x6 6:conv:k=3:relu:pad=same 4:conv:k=3:tanh:stride=2 8:relu 3:softmax --seed 9 --batch 4 -o c2.nmz

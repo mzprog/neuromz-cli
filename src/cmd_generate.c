@@ -305,6 +305,62 @@ int cli_generate_text(int argc, char **argv, const char **text, char **owned) {
 
 uint64_t cli_gen_seed(void) { return 1 + nmz_random_seed() % 999999999u; }
 
+int cli_gen_image_args(int argc, char **argv, const char **in, const char **out, int *resize) {
+    const char *val;
+    uint64_t seed;
+    int i;
+    *in = *out = NULL;
+    *resize = 0;
+    for (i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "--resize")) {
+            *resize = 1;
+            continue;
+        }
+        if (strcmp(a, "--image") && strcmp(a, "--out") && strcmp(a, "--seed"))
+            return fail("'%s': an image-output model's generate takes --image FILE --out FILE.png [--resize]", a);
+        if (!(val = cli_opt_value(argc, argv, &i))) return 1;
+        if (!strcmp(a, "--image")) *in = val;
+        else if (!strcmp(a, "--out")) *out = val;
+        else if (!cli_parse_u64(val, &seed)) return fail("--seed needs a non-negative integer, got '%s'", val);
+    }
+    if (!*in || !*out || !**out) return fail("an image-output model's generate needs --image FILE and --out FILE.png%s", "");
+    return 0;
+}
+
+/* an image-output model's generate: --image FILE in, --out FILE.png the image it gives (--seed: nothing to draw) */
+static int generate_image(cli_state *st, int argc, char **argv) {
+    const char *in, *out;
+    int c, h, w, oc, oh, ow, resize, rc = 1;
+    float *x = NULL, *y = NULL;
+    if (cli_gen_image_args(argc, argv, &in, &out, &resize)) return 1;
+    cli_image_output_input(st->net, &c, &h, &w);
+    nmz_net_image_output(st->net, &oc, &oh, &ow);
+    if (!(x = malloc((size_t)c * h * w * sizeof *x)) || !(y = malloc((size_t)oc * oh * ow * sizeof *y))) {
+        fail("out of memory%s", "");
+        goto out;
+    }
+    if (nmz_image_load(in, c, h, w, resize, x) != NMZ_OK) {
+        lib_fail("--image");
+        goto out;
+    }
+    if (nmz_net_predict(st->net, x, y) != NMZ_OK) {
+        lib_fail("generate");
+        goto out;
+    }
+    if (cli_make_parents(out) || nmz_image_save(out, y, oc, oh, ow) != NMZ_OK) {
+        fail("--out: cannot write %s", out);
+        goto out;
+    }
+    printf("Wrote %s (%dx%dx%d)\n", out, oc, oh, ow);
+    cli_json_file(out);
+    rc = 0;
+out:
+    free(x);
+    free(y);
+    return rc;
+}
+
 int cmd_generate(cli_state *st, int argc, char **argv) {
     nmz_gen_opts g;
     const nmz_vocab *v;
@@ -323,6 +379,7 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     cli_gen_dest dest;
     memset(&dest, 0, sizeof dest);
     if (!need_net(st)) return 1;
+    if (nmz_net_image_output(st->net, NULL, NULL, NULL)) return generate_image(st, argc, argv);
     v = nmz_net_vocab(st->net);
     tk = nmz_net_tokenizer(st->net);
     if ((!v && !tk) || !nmz_net_is_sequence(st->net))

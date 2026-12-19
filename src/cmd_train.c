@@ -30,7 +30,8 @@ void cli_print_epoch(const nmz_epoch_info *info, int ce, int has_val, double t0)
         printf(info->improved ? " *" : "  ");
     }
     printf("  %s ", has_val ? "val" : "train");
-    cli_print_acc(has_val ? info->val_accuracy : info->accuracy);
+    if (!isnan(info->psnr)) printf("PSNR %5.2f dB", has_val ? info->val_psnr : info->psnr); /* an image output's */
+    else cli_print_acc(has_val ? info->val_accuracy : info->accuracy);
     if (info->clipped_batches) printf("  clipped %d", info->clipped_batches);
     printf("   lr %-8.3g %8s\n", (double)info->learning_rate, CLI_DUR(cli_now() - t0));
     fflush(stdout);
@@ -181,7 +182,8 @@ void cli_print_train_summary(const cli_train_end *e) {
     }
     if (cli_verbose()) {
         cli_print_train_head(e->cancelled, e->converged, e->early, e->epochs, e->best, e->loss, e->target);
-        print_acc(e->acc);
+        if (!isnan(e->psnr)) printf("PSNR %.2f dB", e->psnr);
+        else print_acc(e->acc);
         printf(" on the training set%s", e->best > 0 && e->best < e->epochs ? " (as at that epoch)" : "");
         print_update(e);
         printf(", %s%s\n", CLI_DUR(e->secs), e->where);
@@ -189,6 +191,7 @@ void cli_print_train_summary(const cli_train_end *e) {
             printf("  validation%s: loss %.6g", e->val_what, e->vloss);
             if (e->ce) printf(", perplexity %.3f", exp(e->vloss));
             if (!isnan(e->vacc)) printf(", accuracy %.1f%%", 100.0 * e->vacc);
+            if (!isnan(e->vpsnr)) printf(", PSNR %.2f dB", e->vpsnr);
             printf("\n");
         }
     } else {
@@ -202,6 +205,8 @@ void cli_print_train_summary(const cli_train_end *e) {
         if (e->converged && e->target > 0) printf(" <= %g", e->target);
         else if (!e->cancelled && !e->early && e->target > 0 && !kept[0]) printf(" (target %g not reached)", e->target);
         if (!isnan(e->vloss)) printf(", val %.6g", e->vloss);
+        if (!isnan(e->psnr)) printf(", PSNR %.2f dB", e->psnr);
+        if (!isnan(e->vloss) && !isnan(e->vpsnr)) printf(", val PSNR %.2f dB", e->vpsnr);
         if (!isnan(e->vloss) && !isnan(e->vacc)) printf(", val accuracy %.1f%%", 100.0 * e->vacc);
         else if (!isnan(e->acc)) printf(", accuracy %.1f%%", 100.0 * e->acc);
         print_update(e);
@@ -602,6 +607,12 @@ static int train_body(cli_state *st, int argc, char **argv) {
         fail("out of memory%s", NULL);
         goto out;
     }
+    if (nmz_net_image_output(st->net, NULL, NULL, NULL) && !(d.noise > 0)) {
+        fail("an image-output model trains on noisy copies of its images: give --noise N (sigma on 0..255, e.g. 25)%s",
+             "");
+        goto out;
+    }
+    d.noise_seed = seed;
     d.seq_len = o.seq_len;
     d.learn_classes = 1; /* the training files: a new model takes their labels as its classes, in the files' order */
     for (k = 0; k < n_files; k++) {
@@ -616,6 +627,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
     if (val_file) {
         cli_data_opts dv = d;
         dv.limit = 0;
+        dv.noise_seed = seed ^ 0x76616cULL; /* ("val") its own noise */
         dv.learn_classes = 0; /* a label the training files did not have: an error */
         if (d.val_rows) dv.win.rows = d.val_rows; /* the validation file's own window ends */
         if (n_val_files == 1) {
@@ -781,6 +793,8 @@ static int train_body(cli_state *st, int argc, char **argv) {
         e.acc = res.accuracy;
         e.vloss = vds || o.val_fraction > 0 ? res.val_loss : NAN;
         e.vacc = res.val_accuracy;
+        e.psnr = res.psnr;
+        e.vpsnr = vds || o.val_fraction > 0 ? res.val_psnr : NAN;
         e.ce = pr.line.ce;
         e.secs = cli_now() - pr.line.t0;
         e.batch = o.batch_size;
@@ -876,6 +890,28 @@ int cli_write_predictions(cli_state *st, const char *path, const nmz_dataset *ds
     return 0;
 }
 
+/* test of an image-output model: --noise's noisy images in, the clean ones the targets */
+static int test_images(cli_state *st, const char *spec, cli_data_opts *d, int batch, int out_path_given) {
+    nmz_dataset *ds = NULL;
+    double loss, psnr, in_psnr, t0;
+    if (out_path_given) return fail("--out: test of an image-output model gives its metrics; generate --image writes an image%s", "");
+    if (!(d->noise > 0)) return fail("test of an image-output model needs --noise N, the noise it removes (sigma on 0..255)%s", "");
+    if (cli_load_data_ex(st, spec, 1, d, &ds)) return 1;
+    t0 = cli_now();
+    if (nmz_net_evaluate_image(st->net, ds, batch, &loss, &psnr, &in_psnr) != NMZ_OK) {
+        nmz_dataset_free(ds);
+        return lib_fail("test");
+    }
+    printf("Tested on %s: %d image%s, noise %g (%s)\n  L1 %.6g   PSNR %.2f dB (the noisy input: %.2f dB)\n", spec,
+           ds->n_samples, CLI_S(ds->n_samples), d->noise, CLI_DUR(cli_now() - t0), loss, psnr, in_psnr);
+    cli_json_int("samples", ds->n_samples);
+    cli_json_num("loss", loss);
+    cli_json_num("psnr", psnr);
+    cli_json_num("input_psnr", in_psnr);
+    nmz_dataset_free(ds);
+    return 0;
+}
+
 static int is_forecast_loss(const nmz_net *net) {
     nmz_loss k = nmz_net_loss_kind(net);
     return k == NMZ_LOSS_HUBER || k == NMZ_LOSS_GAUSSIAN_NLL || k == NMZ_LOSS_HEADS;
@@ -908,6 +944,11 @@ int cmd_test(cli_state *st, int argc, char **argv) {
             if (!(out_path = cli_opt_value(argc, argv, &i))) return 1;
             continue;
         }
+        if (!strcmp(argv[i], "--seed")) { /* --noise's */
+            const char *v = cli_opt_value(argc, argv, &i);
+            if (!v || !cli_parse_u64(v, &d.noise_seed)) return v ? fail("--seed needs a whole number >= 0, got '%s'", v) : 1;
+            continue;
+        }
         if (cli_is_option(argv[i])) {
             if ((r = cli_data_option(argc, argv, &i, &d)) < 0) return 1;
             if (r) continue;
@@ -919,6 +960,7 @@ int cmd_test(cli_state *st, int argc, char **argv) {
     if (!spec)
         return fail("usage: test DATA [--limit N] [--batch N] [--out FILE.csv]   DATA = FILE.csv, FILE.nmzd, mnist (= test "
                     "set), or an IDX file%s", NULL);
+    if (nmz_net_image_output(st->net, NULL, NULL, NULL)) return test_images(st, spec, &d, (int)batch, out_path != NULL);
     if (cli_load_data_ex(st, spec, 1, &d, &ds)) return 1;
     t0 = cli_now();
     if (nmz_net_evaluate_batch(st->net, ds, (int)batch, &loss, &acc, NULL, NULL) != NMZ_OK) {

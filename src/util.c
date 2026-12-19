@@ -1,6 +1,7 @@
 /* util.c — helpers shared by the CLI commands: errors, number parsing,
  * training options, and dataset resolution (CSV, IDX, "mnist"). */
 #include "cli.h"
+#include "neuromz_layer.h" /* an image model's input shape */
 
 #include <errno.h>
 #include <math.h>
@@ -491,6 +492,14 @@ int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
         d->resize = 1;
         return 1;
     }
+    if (!strcmp(a, "--noise")) {
+        if (!(v = cli_opt_value(argc, argv, i))) return -1;
+        if (!cli_parse_double(v, &d->noise) || !(d->noise > 0 && d->noise <= 255)) {
+            cli_fail("--noise needs the noise's sigma on the 0..255 scale, e.g. 25, got '%s'", v);
+            return -1;
+        }
+        return 1;
+    }
     if (!strcmp(a, "--window") || !strcmp(a, "--stride") || !strcmp(a, "--horizon")) {
         if (!(v = cli_opt_value(argc, argv, i))) return -1;
         if (!cli_parse_int(v, !strcmp(a, "--horizon") ? 0 : 1, 1000000, &n)) {
@@ -591,6 +600,35 @@ int cli_nmzd_version(const char *path) {
     return (int)((unsigned)b[8] | (unsigned)b[9] << 8 | (unsigned)b[10] << 16 | (unsigned)b[11] << 24);
 }
 
+int cli_image_output_input(nmz_net *net, int *c, int *h, int *w) {
+    const nmz_layer *l0 = net && nmz_net_layer_count(net) ? nmz_net_layer(net, 0) : NULL;
+    if (!nmz_net_image_output(net, NULL, NULL, NULL) || !l0 || l0->in_rank != 3) return 0;
+    *c = l0->in_shape[0];
+    *h = l0->in_shape[1];
+    *w = l0->in_shape[2];
+    return 1;
+}
+
+/* an image-output model's data: a CSV with an image column (the images the inputs and the targets), with
+ * --noise the inputs noisy */
+static int load_images(cli_state *st, const char *spec, const cli_data_opts *d, nmz_dataset **out) {
+    nmz_text_opts to = nmz_text_defaults();
+    int c, h, w;
+    if (!cli_is_csv(spec)) return cli_fail("an image-output model reads a CSV with an image column; '%s' is not a .csv", spec);
+    if (d->targets) return cli_fail("--targets: an image-output model's targets are its images%s", "");
+    if (d->noise > 0 && !(cli_image_output_input(st->net, &to.image[0], &to.image[1], &to.image[2]) &&
+                          nmz_net_image_output(st->net, &c, &h, &w) && c == to.image[0] && h == to.image[1] &&
+                          w == to.image[2]))
+        return cli_fail("--noise needs a model whose output image has its input's shape%s", "");
+    cli_image_output_input(st->net, &to.image[0], &to.image[1], &to.image[2]);
+    to.image_resize = d->resize;
+    to.input_column = d->inputs;
+    if (nmz_dataset_load_images(out, spec, &to) != NMZ_OK) return cli_lib_fail("cannot read data");
+    if (d->limit > 0) nmz_dataset_truncate(*out, d->limit);
+    if (d->noise > 0 && nmz_dataset_set_noise(*out, d->noise, d->noise_seed) != NMZ_OK) return cli_lib_fail("--noise");
+    return 0;
+}
+
 int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_data_opts *d, nmz_dataset **out) {
     nmz_table *t = NULL;
     nmz_select sel = nmz_select_defaults();
@@ -602,6 +640,8 @@ int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_d
     if (!strcmp(spec, "mnist") || !strncmp(spec, "mnist:", 6) || !strcmp(spec, "cifar10") || !strncmp(spec, "cifar10:", 8) ||
         ends_with(spec, "idx3-ubyte"))
         special = 1;
+    if (st->net && nmz_net_image_output(st->net, NULL, NULL, NULL)) return load_images(st, spec, d, out);
+    if (d->noise > 0) return cli_fail("--noise is for an image-output model (C:out)%s", "");
     if (st->net && nmz_net_is_sequence(st->net) && cli_is_csv(spec)) { /* rows of a text model */
         if (d->windowed) return cli_fail("--window is for series of numbers, not the rows of a text model%s", NULL);
         return load_text(st, spec, d->limit, d->seq_len, d->inputs, d->targets, d->resize, out);

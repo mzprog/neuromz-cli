@@ -339,6 +339,31 @@ pixels, labels one-hot with the class names `0`..`9`). Models for images
 take a shape as input: `new 1x28x28 8:conv:k=3:relu 8:pool:k=2 ...`; CIFAR-10 is
 `3x32x32`. Use `--normalize zscore` (or a preset, which does).
 
+### Images out: denoising
+
+A model whose last layer gives an image ends with `C:out` (§4) and trains on a
+CSV with an `image` column of clean PNGs (read as in *Images with text*,
+`--resize` too; other columns are ignored). `--noise N` is needed for `train`
+and `test` (and their `--val-file`): every time an image is used it gets new
+Gaussian noise of sigma N on the 0..255 scale, clipped to 0..255; the noisy
+image is the input, the clean one the target. The noise comes from `--seed`
+(the same seed, the same noise). The loss is `l1`, the mean absolute error of
+the pixels (0..1); training prints it and the PSNR in dB, for the training and
+the validation set:
+
+```sh
+neuromz new 3x64x64 'res( 64:conv:k=3 64:conv:k=3 64:conv:k=3 3:conv:k=3 )' 3:out --name den
+neuromz -m den train photos.csv --val-file photos-val.csv --noise 25 --epochs 20
+neuromz -m den test photos-test.csv --noise 25    # L1, PSNR, and the noisy input's PSNR
+neuromz -m den generate --image noisy.png --out clean.png
+```
+
+(In a shell, quote the residual, as here; neuromz's own shell takes it
+unquoted.) `generate --image IN --out OUT.png` writes the image the model gives (8-bit
+PNG); `--out` is needed. On a server the images go as in *Images with
+text*, the noise is drawn there from the same seed, and `generate` brings
+back the PNG.
+
 ### Images with text
 
 A `join( image ... + text ... )` model (§4) trains on a CSV with an
@@ -459,10 +484,11 @@ taken is refused unless `--overwrite`.
 | layer | syntax |
 |---|---|
 | dense | `N[:ACT][:INIT]` — `64:relu`, `10:softmax`, `1:linear`, `4:tanh:xavier` |
-| convolution | `F:conv:k=K[:stride=S][:pad=P\|same][:ACT][:INIT]` — F filters of K×K, or `KxL` (`16:conv:k=3x5`) |
+| convolution | `F:conv:k=K[:stride=S][:pad=P\|same][:ACT][:INIT]` — F filters of K×K, or `KxL` (`16:conv:k=3x5`); a stride-1 conv with an odd K×K pads by default (`pad=same`: zeros around, H and W kept), `pad=0` shrinks the image by K−1 |
 | pooling | `C:pool:k=K[xL][:stride=S[xT]][:avg\|:max]` — C, the channels it receives (max by default; the stride is the window unless given) |
 | `W:bn`, `W:dropout:rate=R` | batch normalisation (`W:bn[:momentum=M][:eps=E]`) and dropout; W is the width (channels) they receive. A flatten is inserted automatically before a dense layer after maps |
-| residual | `'W:res(LAYER,LAYER,...)'`: y = x + f(x), f the layers in order, W the width it keeps (quote it in a shell) |
+| residual | `res( LAYER LAYER ... )`: y = x + f(x), f the layers in order (spaces between them, as in `join( ... )`); it keeps the width and shape it receives; the last layer is linear unless written (in a shell, quote it: `'res( 16:relu 16 )'`) |
+| image output | `C:out`, last: the image the layer before gives (C its channels; no weights), with the loss `l1`; `new 3x64x64 res( 64:conv:k=3 64:conv:k=3 64:conv:k=3 3:conv:k=3 ) 3:out`; data and `--noise`: §3, *Images out* |
 | image squares | `D:patch:k=K[:pos=learned\|sin\|none][:ACT]`, first: the image's K×K squares (H and W multiples of K), each to D numbers with a learned position, then blocks of D, as in time series; the mean over the squares before the output unless `D:mean` or `D:last` is written (then dense layers may follow). `new 3x32x32 256:patch:k=16 256 256 10:softmax`; `256:attn=full` lets every square see every square (a block's default, causal, lets each see only the squares before it) |
 | time series | input `STEPSxFEATURES` (`32x4`): `D:proj[:pos=learned\|sin\|none][:ACT]` (first, optional: each step's features to the width D, with positions), `W` blocks, `W:rnn`/`W:lstm`/`W:gru`, then `W:last` or `W:mean` ([T, W] → [W]) and the dense head |
 | text models | `new text LENGTH WIDTH:embed[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`, e.g. `new text 320 64:embed 64 64 96:out --length 120 --end "_agent_done_"`: the length (the context), embed (the width, with positions), a plain number a Transformer block of that width (`:heads=H`, `:ff=F`, `:head_dim=K`, `:gelu\|gelu_tanh\|relu`, `:dropout=R`, `:attn=causal\|full\|prefix`: which positions each one sees, below), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `W:dropout:rate=R`, and the output, whose number is the vocabulary's size; `--vocab ascii\|FILE`, `--bpe N` (learn a tokenizer from `--vocab FILE`) or `--tokenizer DIR\|FILE.nmz`; `--length`, `--temperature`, `--end` stored for `generate` |
@@ -489,7 +515,7 @@ ships another version. `new --preset NAME [options]` builds one; options after i
 or change it. With a server, the program sends the preset's arguments.
 
 **Options of `new`** (stored in the model as its training configuration):
-`--loss mse|ce|huber[:delta=D]|gauss|bce` or heads over output ranges
+`--loss mse|ce|huber[:delta=D]|gauss|bce` or heads over output ranges (an image output: `l1`, its only loss)
 (`--loss "mse:0-1,bce:2"`, section 9), `--normalize none|minmax|zscore` (fitted on the training
 data at the first `train`, then applied by every command, `predict`
 included), `--optimizer sgd|adam|adamw`, `--lr X`, `--momentum X`,
@@ -1046,8 +1072,8 @@ Stated as they are in 2.1.0:
 * **Numbers in sequence** (`new 32x4 16:lstm 16:last 1`) feed recurrent and
   Transformer layers (with `D:proj` before the blocks); text models
   still take token ids. On a GPU the new layers (`pool2d`, `W:bn`,
-  `W:res(...)`, `W:last`, `W:mean`) have device kernels; the losses (`huber`,
-  `gauss`, heads) compute on the host (measured: the transfer is small
+  `res( ... )`, `W:last`, `W:mean`) have device kernels; the losses (`huber`,
+  `gauss`, `l1`, heads) compute on the host (measured: the transfer is small
   beside the step).
 * **`--val F` takes the last fraction of the file, unshuffled.** Shuffle the
   rows first (sorted data gives a meaningless validation set), or pass
