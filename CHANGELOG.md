@@ -41,7 +41,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Image-to-image models (denoising): `new ... C:out`, `--loss l1`;
   `train` and `test --noise N` (a CSV of images, Gaussian noise of sigma N on
-  0..255, from `--seed`), PSNR in training and test (and the noisy input's);
+  0..255, from `--seed`), PSNR in training and test (and the noisy input's;
+  `train --json` and its history: `psnr` and `val_psnr`);
   `generate --image IN --out OUT.png`; locally and on a server.
 - Text about an image: `new join( image 3x32x32 64:patch:k=4 + text 40
   64:embed ) 64:attn=prefix 96:out` (`help new join`); `train`, `test` and
@@ -127,6 +128,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   other columns; they are ignored, as here.
 - The per-output AUC after training was the last epoch's, not the kept
   epoch's.
+- `jobs show` of a finished job gives its time, as `jobs` does ("done in"),
+  with the setup's share: `time: 25m 20s, of it setup (model and data) 0.0s`.
+  The setup line alone (often 0.0s) read as the job's time.
 
 ## 2.1.0 — 2026-12-13
 

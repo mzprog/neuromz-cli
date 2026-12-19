@@ -149,19 +149,29 @@ try {
     $o = Invoke-Nmz @('-m', "$T\m.nmz", 'train', "$T\data.csv", '--header', '--epochs', '1', '--device', 'cpu', '-o', "$T\m.nmz")
     Test-That ($o -match 'Trained 1 epoch') 'trained one epoch' $o
 
-    # 1. importance: Ctrl-C keeps the repeats finished by then
-    $p = Start-Nmz $Exe @('-m', "$T\m.nmz", '--device', 'cpu', 'show', 'importance', '--data', "$T\data.csv", '--header', '--repeats', '1000') 'imp'
+    # 1. importance (2.2: a group at a time): Ctrl-C keeps the groups finished by then, each with all its repeats;
+    # before the first group has finished there is nothing to keep (exit 1). 100 small groups, as cli_smoke.sh's
+    $g100 = (1..100 | ForEach-Object { 'g{0}={1}' -f $_, (($_ - 1) % 4) }) -join ';'
+    $p = Start-Nmz $Exe @('-m', "$T\m.nmz", '--device', 'cpu', 'show', 'importance', '--data', "$T\data.csv", '--header', '--groups', $g100, '--repeats', '10') 'imp'
     $started = Wait-Text 'imp' 'importance: about' 60
-    Start-Sleep -Milliseconds 1500
+    Start-Sleep -Milliseconds 3000
     $sent = Send-CtrlC $p
     $ended = $p.WaitForExit(60000)
     $text = Read-Text 'imp'
     Test-That ($started -and $sent -and $ended) 'importance: started, Ctrl-C sent, ended' $text
     if ($ended) {
         Test-That ($p.ExitCode -eq 0) "importance: exit 0 after Ctrl-C (got $($p.ExitCode))" $text
-        Test-That ($text -match 'Stopped \(Ctrl-C\) after [0-9]+ of 1000 repeat') 'importance: says how many repeats it kept' $text
-        Test-That ($text -match '(?m)^Input importance on .*data\.csv: 60000 samples, 4 group\(s\), [0-9]+ permutation\(s\) each') 'importance: the ranking of those repeats' $text
+        Test-That ($text -match 'Stopped \(Ctrl-C\) after [1-9][0-9]* of 100 group\(s\), each with all its repeats') 'importance: says how many groups it kept' $text
+        Test-That ($text -match '(?m)^Input importance on .*data\.csv: 60000 samples') 'importance: the ranking of those groups' $text
     } else { $p.Kill() }
+    $p = Start-Nmz $Exe @('-m', "$T\m.nmz", '--device', 'cpu', 'show', 'importance', '--data', "$T\data.csv", '--header', '--repeats', '1000') 'imp0'
+    $started = Wait-Text 'imp0' 'importance: about' 60
+    Start-Sleep -Milliseconds 1500
+    $sent = Send-CtrlC $p
+    $ended = $p.WaitForExit(60000)
+    $text = Read-Text 'imp0'
+    Test-That ($started -and $sent -and $ended -and $p.ExitCode -eq 1 -and $text -match 'stopped before a whole group') 'importance: Ctrl-C before a whole group: exit 1, said' $text
+    if (-not $ended) { $p.Kill() }
 
     # 2. training on this computer: Ctrl-C stops after the batch running and saves the model as it is to -o FILE
     $before = (Get-FileHash -LiteralPath "$T\m.nmz").Hash

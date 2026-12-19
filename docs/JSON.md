@@ -77,8 +77,10 @@ already: it is not sent again).
 `history` (one object per epoch: `epoch`, `loss`, `accuracy`, `val_loss`,
 `val_accuracy`, `lr`, `improved`), `files`, `samples`, `epochs`, `loss`,
 `accuracy`, `val_loss`, `val_accuracy`, `best_epoch`, `converged`,
-`norm_fit_rows`; `output_accuracy` (each output's accuracy on the
-training set, for several bce outputs) and `val_output_accuracy` (on the
+`norm_fit_rows`; `psnr` and `val_psnr` (dB, an image output's: the kept
+epoch's, and per history entry; absent for other models);
+`output_accuracy` (each output's accuracy on the training set, for
+several bce outputs) and `val_output_accuracy` (on the
 validation set, the kept epoch's; also per history entry); `test` has
 `output_accuracy` too; `train_samples`, `val_samples` and `val_random` (the
 validation rows of items and CSV rows are taken at random); on a server

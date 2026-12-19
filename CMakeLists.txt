@@ -12,23 +12,23 @@
 #
 # The library comes from one of three places:
 #   default                    FetchContent from GitHub of the commit NMZ_LIBRARY_REF (a full SHA on
-#                              the library's 2.1.0-dev: update it with a change it needs)
+#                              the library's 2.2.0-dev: update it with a change it needs)
 #   -DNMZ_LOCAL_PATH=../neuromz  a local checkout (for working on both at once)
 #   -DNMZ_USE_INSTALLED=ON     an installed package: find_package(neuromz)
 # The protocol (nmzp) likewise: NMZP_REF, or -DNMZP_LOCAL_PATH=../neuromz-protocol.
 cmake_minimum_required(VERSION 3.21)
-project(neuromz_cli VERSION 2.1.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
+project(neuromz_cli VERSION 2.2.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
 
 # The program's version string: CMake's VERSION holds numbers only, so the
 # whole string (X.Y.Z-dev between releases; 2.0.0-dev until the first release) is here; the
 # program gets it as NMZ_CLI_VERSION. MINOR and PATCH are the program's own.
-set(NMZ_CLI_VERSION_STRING "2.1.0")
+set(NMZ_CLI_VERSION_STRING "2.2.0-dev")
 if(NOT NMZ_CLI_VERSION_STRING MATCHES "^${PROJECT_VERSION}(-|$)")
   message(FATAL_ERROR "NMZ_CLI_VERSION_STRING (${NMZ_CLI_VERSION_STRING}) does not match VERSION ${PROJECT_VERSION}")
 endif()
 
-set(NMZ_LIBRARY_REF "1252ff7c051fbaa5b841060b1f1fb89e75e38483" CACHE STRING
-    "Commit of the NeuroMZ library fetched from GitHub (a full SHA on its 2.1.0-dev; a branch or tag to try one)")
+set(NMZ_LIBRARY_REF "f67c54c7c5366a1c914b7cd5586db4c481aa3e36" CACHE STRING
+    "Commit of the NeuroMZ library fetched from GitHub (a full SHA on its 2.2.0-dev; a branch or tag to try one)")
 set(NMZ_LIBRARY_REPO "https://github.com/mzprog/neuromz.git" CACHE STRING "Git URL of the NeuroMZ library")
 set(NMZ_LOCAL_PATH "" CACHE PATH "Use a local checkout of the library instead of fetching it (e.g. ../neuromz)")
 option(NMZ_USE_INSTALLED "Use an installed NeuroMZ (find_package) instead of fetching it" OFF)
@@ -36,8 +36,8 @@ option(NMZ_CLI_WERROR "Treat compiler warnings in the CLI as errors" ON)
 option(NMZ_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(NMZ_OPENMP "Multi-threaded CPU kernels in the library (OpenMP, when the compiler has it; the fast kernels' threads)" ON)
 option(NMZ_CUDA "Build the library's CUDA backend: --device cuda trains on an NVIDIA GPU" OFF)
-set(NMZP_REF "58ecd3c08d3c7254b1eda38924e6a51c52c4fbaa" CACHE STRING
-    "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 2.1.0-dev; a branch or tag to try one)")
+set(NMZP_REF "23173d7d66aa5c0b779aaca17625134cf50ca9e4" CACHE STRING
+    "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 2.2.0-dev; a branch or tag to try one)")
 set(NMZP_REPO "https://github.com/mzprog/neuromz-protocol.git" CACHE STRING "Git URL of neuromz-protocol")
 set(NMZP_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-protocol instead (e.g. ../neuromz-protocol)")
 set(NMZ_SERVER "" CACHE FILEPATH "A neuromz-server program for the smoke test's remote section (else skipped)")

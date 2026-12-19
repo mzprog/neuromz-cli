@@ -779,7 +779,14 @@ static int job_op(cli_state *st, const char *op, const char *id, const char *ver
             if (total > ng) printf(" of %lld", total);
             printf(" (`jobs output %s` ranks them)\n", id);
         }
-        if (nmzp_get_num(rp.v, "setup_s", &su)) printf("           setup (model and data): %s\n", CLI_DUR(su));
+        { /* its own time (the list's "done in"), with the setup's share: the setup alone reads as the job's */
+            double el = 0;
+            int has_su = nmzp_get_num(rp.v, "setup_s", &su);
+            if (nmzp_get_num(nmzp_get(rp.v, "progress"), "elapsed_s", &el))
+                printf("           time: %s%s%s\n", CLI_DUR(el), has_su ? ", of it setup (model and data) " : "",
+                       has_su ? CLI_DUR(su) : "");
+            else if (has_su) printf("           setup (model and data): %s\n", CLI_DUR(su));
+        }
     } else if (!strcmp(op, "jobs.status")) {
         double su = 0;
         if (nmzp_get_num(rp.v, "setup_s", &su))
