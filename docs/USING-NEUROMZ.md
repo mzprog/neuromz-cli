@@ -352,7 +352,11 @@ train/000001.png,a small blue circle on the left
 
 An image is a PNG file (any colour type and depth), its path relative to
 the CSV's folder (as in an HTML `img src`) or absolute. Its size must be
-the model's (another size is refused, with the row and the file);
+the model's (another size is refused, with the row and the file), or with
+`--resize` (`train`, `test`, `--val-file`, `generate --image`) it is scaled
+to fit: its aspect ratio kept, centred, the rest filled with the mean of its
+edge pixels (its background, as a rule); a triangle filter, every pixel
+counting when it shrinks;
 grey and colour are converted into each other (RGB to grey by
 luminance), an alpha channel is dropped; pixels become 0..1. Each text
 starts and ends with the end of a text (a newline, or `<|endoftext|>` with
@@ -675,6 +679,16 @@ adds stop texts. `chat` and a server's `generate` follow the same rules.
 In the shell, `! COMMAND` runs COMMAND through the system's shell (sh; cmd.exe
 on Windows) on this machine, never on a server: `! ls data/generated`.
 Its output shows as it comes, then its exit code when it is not 0.
+
+The shell splits a line into words at spaces (`help quoting`). `"double
+quotes"` and `'single quotes'` group words; in double quotes `\"` is a
+double quote, in single quotes everything is as written up to the next
+`'`. Outside quotes `\"`, `\'`, `\#` and a backslash before a space are
+that character, and `#` starts a comment. Every other backslash goes to the
+command as written, so a text's `\n` (a newline) and `\\` (a backslash) are
+the command's own escapes, and Windows paths keep theirs:
+`generate "\"Where are you going?\" asked the old woman."`. The same with a
+server: the shell is this program's.
 
 In the shell the model stays loaded, and a Transformer's cache is kept
 between `generate`s: a text that extends the previous one (its text and

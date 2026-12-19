@@ -403,10 +403,11 @@ int r_generate(cli_state *st, int argc, char **argv) {
     } map[] = {{"--end", "end", 0},  {"--length", "length", 1},   {"--temperature", "temperature", 3},
                {"--top-k", "top_k", 1},  {"--seed", "seed", 1},       {"--count", "count", 1},
                {"--context", "context", 1}, {"--new-only", "new_only", 2}, {"--no-cache", "no_cache", 2},
-               {"--top-p", "top_p", 3}, {"--repetition-penalty", "repetition_penalty", 3}, {NULL, NULL, 0}};
+               {"--top-p", "top_p", 3}, {"--repetition-penalty", "repetition_penalty", 3}, {"--resize", "resize", 2},
+               {NULL, NULL, 0}};
     req r;
     reply rp;
-    int i, k, continuation = 0, n_stops = 0, count = 0, newer = 0, stream;
+    int i, k, continuation = 0, n_stops = 0, count = 0, newer = 0, stream, image = 0, resize = 0;
     uint64_t seed = cli_gen_seed(); /* the passages: one per seed, seed + 1, ...; --seed N: the same text again */
     int seed_given = 0;
     char *stops[16], *prime_buf = NULL, how[96] = "";
@@ -420,9 +421,11 @@ int r_generate(cli_state *st, int argc, char **argv) {
             newer = 1;
         if (!strcmp(argv[i], "--count") && i + 1 < argc) count = atoi(argv[i + 1]);
         if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed_given = cli_parse_u64(argv[i + 1], &seed);
+        image |= !strcmp(argv[i], "--image");
+        resize |= !strcmp(argv[i], "--resize");
         if (i + 1 < argc && cli_gen_dest_option(&dest, argv[i], argv[i + 1])) i++;
     }
-    if (cli_gen_dest_check(&dest, count) ||
+    if (cli_gen_dest_check(&dest, count) || (resize && !image && cli_fail("--resize is for the image of --image FILE%s", "")) ||
         (newer && need_cap(st, "generate-2", "top-p, several stops or the repetition penalty (generate)"))) {
         free(prime_buf);
         return 1;

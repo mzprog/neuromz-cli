@@ -43,7 +43,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   image it names that the server lacks (hashed here; a second run sends
   none), and `generate --image` sends the image; `-m MODEL datasets upload
   FILE.csv` sends an image model's CSV the same way. In a shell, quote the
-  join (`'join( ... )'`): one argument may hold all its words.
+  join (`'join( ... )'`): one argument may hold all its words. `--resize`
+  fits an image of another size (aspect ratio kept, the rest its edge
+  colour) instead of refusing it, here and on a server.
+- `help quoting`: the shell's rules for quotes and backslashes.
 - A block's attention mode in `new`: `64:attn=causal` (the default),
   `64:attn=full` (every position sees every position, e.g. an image's
   squares after `patch`) and `64:attn=prefix` (an image's squares see one
@@ -96,6 +99,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- In the shell, `\"` inside double quotes is a double quote:
+  `generate "\"Hi,\" she said."` no longer fails with "generate takes one
+  text to continue". Single quotes keep everything as written.
+- `jobs wait` on a job that has already finished prints the job's own time,
+  not `0.0s`.
+- The smoke test's random input no longer holds `!`: a line starting with
+  one ran the rest through the system's shell, which could leave an empty
+  file with a random name in the checkout.
 - A window option (`--series`, `--window-scale`, `--scale-columns`,
   `--scale-only`, `--window-rows`, `--stride`, `--horizon`, `--scale-ref`,
   `--scale-targets`, `--val-window-rows`) without `--window` is an error

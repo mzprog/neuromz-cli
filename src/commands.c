@@ -427,7 +427,7 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
         a->npx = c * h * w;
         if (a->text && !image) return fail("an image model's text is about an image: --image FILE --text \"TEXT\"%s", "");
         if (!(a->image = malloc((size_t)a->npx * sizeof *a->image))) return fail("out of memory%s", "");
-        if (image && nmz_image_load(image, c, h, w, a->image) != NMZ_OK) return lib_fail("--image");
+        if (image && nmz_image_load(image, c, h, w, 0, a->image) != NMZ_OK) return lib_fail("--image");
     } else if (image) {
         return fail("--image: this model reads no image%s", "");
     }
@@ -1350,7 +1350,7 @@ static const cmd k_cmds[] = {
      "  program ships another version. `preset save NAME ARGS...` writes one (e.g. `preset save tiny 2 8:relu 1\n"
      "  --loss bce`); `preset restore [NAME]` writes the shipped ones (or one) again, replacing yours."},
     {"generate", cmd_generate,
-     "generate [TEXT | --file FILE] [--image FILE] [--length N] [--temperature X] [--end TEXT] [--stop TEXT ...] [--top-k K] [--top-p P] [--repetition-penalty R] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--continuation] [--escape] [--out FILE] [--run CMD]",
+     "generate [TEXT | --file FILE] [--image FILE [--resize]] [--length N] [--temperature X] [--end TEXT] [--stop TEXT ...] [--top-k K] [--top-p P] [--repetition-penalty R] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--continuation] [--escape] [--out FILE] [--run CMD]",
      "Continue TEXT (generate \"hello\"; --file FILE: the text of a file). The model stores its length,\n"
      "  temperature and end (new --length N --temperature X --end TEXT, or `set length N`, `set temperature X`,\n"
      "  `set end TEXT`); --length, --temperature and --end here apply to this run only. There is no default\n"
@@ -1383,7 +1383,8 @@ static const cmd k_cmds[] = {
      "  put in as written: quote it for paths with spaces, --run 'type \"{out}\"'); a failing CMD is reported\n"
      "  and the next result goes on. Neither is stored in the model or a setting.\n"
      "  An image model (`help new join`): --image FILE (a PNG) writes the text about it, from TEXT if given\n"
-     "  (generate --image cat.png \"What color is the cat?\"), and stops at the text's end (not printed)."},
+     "  (generate --image cat.png \"What color is the cat?\"), and stops at the text's end (not printed);\n"
+     "  --resize: an image of another size is fitted (`help new join`)."},
     {"chat", cmd_chat, "chat [--say TEXT ...] [--length N] [--temperature X] [--top-k K] [--seed S]",
      "A conversation with a text model (characters or BPE tokens) in the format it was trained on, stored with\n"
      "  the model: set chat-user \"User said:\\n\" chat-agent \"Agent said:\\n\" (or new ... --chat-user TEXT\n"
@@ -1468,6 +1469,13 @@ static const cmd k_cmds[] = {
 static const struct {
     const char *name, *usage, *help;
 } k_server_help[] = {
+    {"quoting", "\"words\" 'words' \\\" \\' \\# (in neuromz's shell)",
+     "How neuromz's shell splits a line into words (the system's shell has its own rules for the command line).\n"
+     "  Spaces separate words; \"double quotes\" and 'single quotes' group them (\"two words\" is one word).\n"
+     "  In double quotes \\\" is a double quote; in single quotes everything is as written up to the next '.\n"
+     "  Outside quotes \\\" \\' \\# and a backslash before a space are that character. # outside quotes starts\n"
+     "  a comment. Every other backslash goes to the command as written: a text's \\n (a newline) and \\\\ (a\n"
+     "  backslash) are the command's own escapes (generate, --text, --stop, --end, --say). The same on a server."},
     {"status", "status [MODEL]",
      "A model's jobs on the server, oldest first: each training stage's dataset and state, the progress of\n"
      "  the one running with the time left at its pace so far, and what the waiting ones wait for; a --sample's\n"
@@ -1680,7 +1688,8 @@ static const struct {
      "                 causal), then SIZE:out: the text's next character. Every branch ends at the same width.\n"
      "  Data: a CSV with columns image (a PNG's path, from the CSV's folder, or absolute) and text; each text\n"
      "  starts and ends with a newline (<|endoftext|> with --bpe), the loss is on the text alone. An image of\n"
-     "  another size is refused. generate --image FILE [TEXT] writes the text about FILE and stops at its end.\n"
+     "  another size is refused; with --resize (train, test, generate) it is scaled to fit, its aspect kept, the\n"
+     "  rest its edge colour. generate --image FILE [TEXT] writes the text about FILE and stops at its end.\n"
      "  In a shell, quote the join (its parentheses); in neuromz's own shell, as you like."},
 };
 
@@ -1735,6 +1744,7 @@ static const struct {
     {"Other", "version", "the program's version (--full: the builds)"},
     {"Other", "quit", "leave the shell (also exit, Ctrl-D)"},
     {"Other", "!", "! COMMAND in the shell: COMMAND through the system's shell, on this machine"},
+    {"Other", "quoting", "the shell's quotes and backslashes"},
 };
 
 static const char k_options_help[] =

@@ -102,6 +102,10 @@ stdin_check() { # stdin_check WANT_RC PATTERN INPUT-FILE
     want=$1; pat=$2; in=$3
     check "$want" "$pat" sh -c "\"$B\" < \"$in\""
 }
+quote_check() { # quote_check PATTERN LINE [OPTIONS]: LINE in the shell (started with OPTIONS, default -m the tiny GPT-2)
+    printf '%s\n' "$2" >"$T/q"
+    check 0 "$1" sh -c "\"$B\" ${3:--m '$T/tiny-l.nmz'} < '$T/q'"
+}
 
 # --- basics
 check 0 "^Models$" "$B" --help   # the commands by group, one line each
@@ -565,6 +569,17 @@ check 0 "Saved" "$B" -m "$T/jn.nmz" save "$T/jn2.nmz"
 check 0 "^red right$" "$B" -m "$T/jn2.nmz" generate --image tests/data/img/red-right.png --seed 1 --temperature 0.1
 check 1 "give one (generate --image FILE)" "$B" -m "$T/jn.nmz" generate "red"
 check 1 "no file .*nope.png" "$B" -m "$T/jn.nmz" generate --image tests/data/img/nope.png
+# images of other sizes (8x8, 2x2, 8x4, 4x8): refused, or with --resize fitted to the model's 4x4
+check 1 "the image is 8x8 (width x height), the model reads 4x4 (--resize fits it)" "$B" -m "$T/jn.nmz" test tests/data/img/sizes/caps.csv
+check 1 "the image is 8x8 (width x height), the model reads 4x4 (--resize fits it)" "$B" -m "$T/jn.nmz" generate --image tests/data/img/sizes/red-left-8x8.png
+check 1 "row 1 .*the image is 8x8" "$B" -m "$T/jn.nmz" train tests/data/img/caps.csv --val-file tests/data/img/sizes/caps.csv --epochs 1
+check 0 "accuracy  *[0-9.]*%" "$B" -m "$T/jn.nmz" test tests/data/img/sizes/caps.csv --resize
+check 0 "^red left$" "$B" -m "$T/jn.nmz" generate --image tests/data/img/sizes/red-left-8x8.png --resize --seed 1 --temperature 0.1
+check 0 "^red left$" "$B" -m "$T/jn.nmz" generate --resize --image tests/data/img/sizes/red-left-8x8.png "red" --seed 1 --temperature 0.1
+check 0 "val accuracy" "$B" -m "$T/jn.nmz" train tests/data/img/caps.csv --val-file tests/data/img/sizes/caps.csv --resize --epochs 1 -o "$T/jn3.nmz"
+check 0 "val accuracy" "$B" -m "$T/jn.nmz" train tests/data/img/sizes/caps.csv --val-file tests/data/img/caps.csv --resize --epochs 1 -o "$T/jn3.nmz"
+check 1 "--resize is for the image of --image FILE" "$B" -m "$T/jn.nmz" generate "red" --resize
+check 1 "--resize is for an image model's images" "$B" -m "$T/xor.nmz" test examples/xor.csv --resize
 printf 'image,text\n%s/tests/data/img/red-left.png,red left\nnope.png,red\n' "$PWD" >"$T/jn-bad.csv"
 check 1 "row 2.*, image 'nope.png': no file " "$B" -m "$T/jn.nmz" test "$T/jn-bad.csv"
 printf 'picture,text\nred-left.png,red left\n' >"$T/jn-col.csv"
@@ -1205,6 +1220,13 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^blue left$" "$B" --profile srv -m sm-jn generate --image tests/data/img/blue-left.png --seed 1 --temperature 0.1
     check 0 "^TRACE of one image and its text" "$B" --profile srv -m sm-jn trace --image tests/data/img/red-left.png --text "red"
     check 1 "row 2.*, image 'nope.png': no file " "$B" --profile srv -m sm-jn test "$T/jn-bad.csv"
+    check 1 "the image is 8x8 (width x height), the model reads 4x4 (--resize fits it)" "$B" --profile srv -m sm-jn test tests/data/img/sizes/caps.csv
+    check 1 "\"image\": the image is 8x8 .*(--resize fits it)" "$B" --profile srv -m sm-jn generate --image tests/data/img/sizes/red-left-8x8.png
+    check 1 "the image is 8x8" "$B" --profile srv -m sm-jn train tests/data/img/caps.csv --val-file tests/data/img/sizes/caps.csv --epochs 1
+    check 0 "accuracy  *[0-9.]*%" "$B" --profile srv -m sm-jn test tests/data/img/sizes/caps.csv --resize
+    check 0 "^red left$" "$B" --profile srv -m sm-jn generate --image tests/data/img/sizes/red-left-8x8.png --resize --seed 1 --temperature 0.1
+    check 0 "val accuracy" "$B" --profile srv -m sm-jn train tests/data/img/sizes/caps.csv --val-file tests/data/img/sizes/caps.csv --resize --epochs 1 --as sm-jn3
+    check 1 "--resize is for the image of --image FILE" "$B" --profile srv -m sm-jn generate "red" --resize
     check 0 "Saved" "$B" --profile srv -m sm-jn save "$T/jn-srv.nmz"
     check 0 "^blue left$" "$B" -m "$T/jn-srv.nmz" generate --image tests/data/img/blue-left.png --seed 1 --temperature 0.1
     check 0 "Saved model sm-xor" "$B" --profile srv -m sm-xor save "$T/sm.nmz"
@@ -1697,6 +1719,9 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" --profile srv new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --seed 42 --name sm-names
     check 0 "epochs*" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1
     check 0 "^  sample after epoch 1: Ma" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1 --sample Ma --sample-length 6
+    JW=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
+    check 0 "^Job $JW (train of sm-names .* epoch .*s$" "$B" --profile srv jobs wait "$JW"
+    check_not 0 " 0\.0s$" "$B" --profile srv jobs wait "$JW"   # the finished job's own time (seconds), not 0.0s
     check 0 "^           sample after epoch 1: Ma" "$B" --profile srv jobs show "$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')"
     check 0 "^         sample after epoch 1: Ma" "$B" --profile srv status sm-names
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4
@@ -1766,6 +1791,10 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^Imported tests/data/tiny-gpt2 as sm-tiny on .*: 3072 parameters, context 16 tokens$" "$B" --profile srv import tests/data/tiny-gpt2 --name sm-tiny
     check 0 "^Saved model sm-tiny" "$B" --profile srv -m sm-tiny save "$T/tiny-r.nmz"
     check 0 "" cmp "$T/tiny-l.nmz" "$T/tiny-r.nmz"
+    # the shell's quoting with a server (`help quoting`)
+    quote_check '^"Where are you going?" asked the old woman\.' 'generate "\"Where are you going?\" asked the old woman." --length 1 --seed 1' "--profile srv -m sm-tiny"
+    quote_check '^its "quoted" \\c' "generate 'it''s \"quoted\" \\c' --length 1 --seed 1" "--profile srv -m sm-tiny"
+    quote_check '^"two words"' 'generate \"two\ words\" --length 1 --seed 1 # a comment' "--profile srv -m sm-tiny"
     check 0 '"format": "safetensors"' "$B" --json --profile srv import tests/data/tiny-gpt2/model.safetensors --name sm-tiny2
     check 0 "^Saved model sm-tiny2" "$B" --profile srv -m sm-tiny2 save "$T/tiny-r2.nmz"
     check 0 "" cmp "$T/tiny-l.nmz" "$T/tiny-r2.nmz"
@@ -1980,13 +2009,24 @@ printf 'help\nnew 2 3 1\nshow\nsave %s/s.nmz\nclear\nload %s/s.nmz\npredict 1 1\
 stdin_check 0 "Loaded" "$T/s1"
 printf 'predict 1 2\nnew 2 2 1\n"unterminated\nnosuchcmd\n\n   \n# comment only\nshow' >"$T/s2"
 stdin_check 1 "unterminated quote" "$T/s2"     # errors → exit 1, EOF without newline handled
+# quoting (`help quoting`): in "..." \" is a quote; '...' as written; outside quotes \" \' \# \space; # a comment
+quote_check '^"Where are you going?" asked the old woman\.' 'generate "\"Where are you going?\" asked the old woman." --length 1 --seed 1'
+quote_check '^its "quoted" \\c' "generate 'it''s \"quoted\" \\c' --length 1 --seed 1"
+quote_check '^"two words"' 'generate \"two\ words\" --length 1 --seed 1 # a comment'
+quote_check '^x # y' 'generate "x # y" --length 1 --seed 1'
+quote_check '^#b' 'generate \#b --length 1 --seed 1'
+quote_check '^a\\b' 'generate "a\\b" --length 1 --seed 1'
+printf '%s\n' 'generate "a \"b' >"$T/q"
+stdin_check 1 "unterminated quote" "$T/q"
 head -c 300000 /dev/zero | tr '\0' 'a' >"$T/long"
 stdin_check 1 "unknown command" "$T/long"      # one 300 KB token
 # without Ctrl-Z bytes: on Windows a Ctrl-Z ends text-mode input, so garbage
 # that starts with one would be an empty script (exit status 0)
 # LC_ALL=C: in a UTF-8 locale macOS's tr stops at the first byte that is no UTF-8, leaving a few bytes or none
 # (and the shell, given nothing, exits 0)
-head -c 20000 /dev/urandom | LC_ALL=C tr -d '\032' >"$T/random"
+# without '!': a line starting with one runs the rest through the system's shell, which made files named by
+# random bytes here (a '>' in it) and could run anything
+head -c 20000 /dev/urandom | LC_ALL=C tr -d '\032!' >"$T/random"
 [ "$(wc -c <"$T/random")" -gt 19000 ] || echo "cli_smoke: the random input is only $(wc -c <"$T/random") bytes"
 check 1 "" sh -c "\"$B\" < \"$T/random\""       # binary garbage
 : >"$T/empty"

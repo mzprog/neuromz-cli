@@ -141,6 +141,7 @@ typedef struct cli_data_opts {
     int want_names;  /* through a table, for the input names (importance groups) */
     int learn_classes; /* training data: a new model takes its class labels (nmz_dataset_match_classes) */
     const char *window_option; /* the first window option given (--series, --stride, ...): each needs --window */
+    int resize; /* --resize: an image model's images of another size fitted, not refused */
 } cli_data_opts;
 void cli_print_train_head(int cancelled, int converged, int early, long epochs, long best, double loss, double target);
 int cli_groups_arg(const char *spec, char **out);

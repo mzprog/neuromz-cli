@@ -435,6 +435,7 @@ static int on_event(void *user, const char *event, long long seq, const nmzp_val
             long long me = 0;
             if (nmzp_get_int(nmzp_get(j, "progress"), "epochs", &me)) s->max_epochs = (int)me;
         }
+        if (!nmzp_get_num(nmzp_get(j, "progress"), "elapsed_s", &s->secs)) s->secs = -1; /* (also long finished) */
         nmzp_get_int(res, "epochs", &s->epochs);
         nmzp_get_int(res, "best_epoch", &s->best);
         s->loss = num_or_nan(res, "loss");
@@ -692,6 +693,7 @@ void put_selection(nmzp_mw *w, const cli_data_opts *d) {
     static const char *const st_names[] = {"none", "same", "diff"};
     if (d->inputs) nmzp_mw_kstr(w, "inputs", d->inputs);
     if (d->targets) nmzp_mw_kstr(w, "targets", d->targets);
+    if (d->resize) nmzp_mw_kbool(w, "resize", 1);
     if (!d->windowed) return;
     nmzp_mw_key(w, "window");
     nmzp_mw_map(w);
@@ -725,6 +727,8 @@ int selection_caps(cli_state *st, const cli_data_opts *d) {
         need_cap(st, "data-windows-2", "--window-scale minmax:LO,HI, --scale-only, a --scale-targets mode per target or --window-rows"))
         return 1;
     if (d->val_rows && need_cap(st, "val-window-rows", "--val-window-rows"))
+        return 1;
+    if (d->resize && need_cap(st, "image-text", "--resize"))
         return 1;
     return 0;
 }
@@ -1468,7 +1472,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
         te.vloss = s.vloss;
         te.vacc = s.vacc;
         te.ce = ce;
-        te.secs = cli_now() - s.t0;
+        te.secs = s.secs >= 0 ? s.secs : cli_now() - s.t0;
         te.batch = (int)s.batch;
         te.accumulate = (int)s.accumulate;
         snprintf(te.where, sizeof te.where, "%s", cli_remote_on(st, NULL));
@@ -2861,7 +2865,7 @@ int remote_jobs_wait(cli_state *st, int n, char **ids) {
             te.vloss = s.vloss;
             te.vacc = s.vacc;
             te.ce = s.ce;
-            te.secs = cli_now() - s.t0;
+            te.secs = s.secs >= 0 ? s.secs : cli_now() - s.t0;
             snprintf(te.where, sizeof te.where, "%s", cli_remote_on(st, NULL));
             cli_print_train_summary(&te);
             if (s.out[0]) printf("  trained model: %s\n", s.out);

@@ -150,7 +150,7 @@ int cli_is_csv(const char *path) {
  * "input" and "output"), a one-item-per-line text (a sequence per line) or running text (windows of
  * seq_len); rows and items are limited to the model's context window */
 static int load_text(cli_state *st, const char *spec, int limit, int seq_len, const char *in_col, const char *out_col,
-                     nmz_dataset **out) {
+                     int resize, nmz_dataset **out) {
     nmz_text_opts to = nmz_text_defaults();
     const nmz_vocab *v = nmz_net_vocab(st->net);
     int csv = cli_is_csv(spec);
@@ -166,6 +166,8 @@ static int load_text(cli_state *st, const char *spec, int limit, int seq_len, co
     to.output_column = out_col;
     if (nmz_net_image_input(st->net, &to.image[0], &to.image[1], &to.image[2], &to.image_steps) && !csv)
         return cli_fail("an image model reads a CSV of image,text rows; '%s' is not a .csv", spec);
+    if (resize && !to.image[0]) return cli_fail("--resize is for an image model's images%s", "");
+    to.image_resize = resize;
     if ((csv ? nmz_dataset_load_text_csv(out, spec, &to) : nmz_dataset_load_text(out, spec, &to)) != NMZ_OK)
         return cli_lib_fail("cannot read text");
     if ((*out)->invalid_utf8)
@@ -190,7 +192,7 @@ static int load_data(cli_state *st, const char *spec, int want_test, int limit, 
         nmz_text_opts to = nmz_text_defaults();
         const nmz_vocab *v = nmz_net_vocab(st->net);
         if (cli_is_csv(spec) || nmz_net_image_input(st->net, NULL, NULL, NULL, NULL))
-            return load_text(st, spec, limit, seq_len, NULL, NULL, out);
+            return load_text(st, spec, limit, seq_len, NULL, NULL, 0, out);
         to.bpe = nmz_net_tokenizer(st->net);
         if (!v && !to.bpe) return cli_fail("this sequence model has no vocabulary or tokenizer%s", NULL);
         to.vocab = v;
@@ -485,6 +487,10 @@ int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
         else d->win.series = v;
         return 1;
     }
+    if (!strcmp(a, "--resize")) {
+        d->resize = 1;
+        return 1;
+    }
     if (!strcmp(a, "--window") || !strcmp(a, "--stride") || !strcmp(a, "--horizon")) {
         if (!(v = cli_opt_value(argc, argv, i))) return -1;
         if (!cli_parse_int(v, !strcmp(a, "--horizon") ? 0 : 1, 1000000, &n)) {
@@ -598,8 +604,9 @@ int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_d
         special = 1;
     if (st->net && nmz_net_is_sequence(st->net) && cli_is_csv(spec)) { /* rows of a text model */
         if (d->windowed) return cli_fail("--window is for series of numbers, not the rows of a text model%s", NULL);
-        return load_text(st, spec, d->limit, d->seq_len, d->inputs, d->targets, out);
+        return load_text(st, spec, d->limit, d->seq_len, d->inputs, d->targets, d->resize, out);
     }
+    if (d->resize) return cli_fail("--resize is for an image model's images%s", "");
     if (special || (!cli_data_used(d) && !d->inputs_only && !d->want_names && !cli_is_nmzd(spec))) { /* as before */
         if (special && cli_data_used(d))
             return cli_fail("--inputs, --targets and --window are for CSV and .nmzd files, not '%s'", spec);

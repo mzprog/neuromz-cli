@@ -286,7 +286,7 @@ int cli_generate_text(int argc, char **argv, const char **text, char **owned) {
             continue;
         }
         if (a[0] == '-' && a[1] == '-') { /* an option: its value is the next argument unless it is a flag */
-            static const char *const flags[] = {"--new-only", "--no-cache", "--continuation", "--escape", NULL};
+            static const char *const flags[] = {"--new-only", "--no-cache", "--continuation", "--escape", "--resize", NULL};
             int k, flag = 0;
             for (k = 0; flags[k]; k++) flag |= !strcmp(a, flags[k]);
             if (!flag && !strchr(a, '=')) i++;
@@ -315,7 +315,9 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     double d;
     uint64_t seed = cli_gen_seed(); /* --seed N: the same text again */
     char **seen = NULL, *stops[NMZ_GEN_MAX_STOPS], *prime_buf = NULL;
-    float *image = NULL; /* --image FILE: a join model's */
+    float *image = NULL; /* --image FILE: a join model's (--resize: of another size, fitted) */
+    const char *image_file = NULL;
+    int resize = 0;
     const char *prime_pending = NULL; /* printed with the first generated piece */
     int n_stops = 0;
     cli_gen_dest dest;
@@ -341,6 +343,10 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
         }
         if (!strcmp(a, "--no-cache")) {
             g.no_cache = 1;
+            continue;
+        }
+        if (!strcmp(a, "--resize")) {
+            resize = 1;
             continue;
         }
         if (!strcmp(a, "--continuation")) { /* the generated text only, not the prime */
@@ -402,21 +408,7 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
         } else if (!strcmp(a, "--data")) {
             data = val;
         } else if (!strcmp(a, "--image")) { /* the text written about it */
-            int c, h, w;
-            if (!nmz_net_image_input(st->net, &c, &h, &w, NULL)) {
-                rc = fail("--image: this model reads no image (new join( image ... + text ... ) makes one)%s", "");
-                goto out;
-            }
-            free(image);
-            if (!(image = malloc((size_t)c * h * w * sizeof *image))) {
-                rc = fail("out of memory%s", "");
-                goto out;
-            }
-            if (nmz_image_load(val, c, h, w, image) != NMZ_OK) {
-                rc = lib_fail("--image");
-                goto out;
-            }
-            g.image = image;
+            image_file = val;
         } else if (!strcmp(a, "--stop")) { /* repeatable: the output ends before the first of them (\\n escapes) */
             if (n_stops == NMZ_GEN_MAX_STOPS) {
                 rc = fail("at most 16 --stop texts (NMZ_GEN_MAX_STOPS)%s", "");
@@ -437,6 +429,26 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
             rc = fail("unknown option '%s' for generate (see `help generate`)", a);
             goto out;
         }
+    }
+    if (image_file || resize) {
+        int c, h, w;
+        if (!image_file) {
+            rc = fail("--resize is for the image of --image FILE%s", "");
+            goto out;
+        }
+        if (!nmz_net_image_input(st->net, &c, &h, &w, NULL)) {
+            rc = fail("--image: this model reads no image (new join( image ... + text ... ) makes one)%s", "");
+            goto out;
+        }
+        if (!(image = malloc((size_t)c * h * w * sizeof *image))) {
+            rc = fail("out of memory%s", "");
+            goto out;
+        }
+        if (nmz_image_load(image_file, c, h, w, resize, image) != NMZ_OK) {
+            rc = lib_fail("--image");
+            goto out;
+        }
+        g.image = image;
     }
     g.stops = (const char *const *)stops;
     g.n_stops = n_stops;

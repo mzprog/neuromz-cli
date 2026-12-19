@@ -37,8 +37,20 @@ void cli_free_tokens(char **tok, int n) {
     free(tok);
 }
 
-/* Whitespace-separated tokens; "double" or 'single' quotes group words.
- * A '#' outside quotes starts a comment. */
+/* Whitespace-separated tokens (`help quoting`). "double quotes" group words; in them \" is a quote. 'single
+ * quotes' group words as written. Outside quotes \" \' \# and a backslashed space or tab are that character.
+ * Every other backslash stays, \\ as a pair: the commands' text escapes (\n, \\) read them. A '#' outside
+ * quotes starts a comment. */
+static int put(char **t, size_t *len, size_t *cap, char c) {
+    if (*len + 1 >= *cap) {
+        char *nt = realloc(*t, *cap *= 2);
+        if (!nt) return -1;
+        *t = nt;
+    }
+    (*t)[(*len)++] = c;
+    return 0;
+}
+
 int cli_tokenize(const char *line, char ***out, const char **err) {
     char **tok = NULL;
     int n = 0, cap = 0;
@@ -47,44 +59,35 @@ int cli_tokenize(const char *line, char ***out, const char **err) {
     *err = NULL;
     for (;;) {
         size_t len = 0, tcap = 16;
-        char *t;
+        char *t, q = 0; /* q: the open quote */
+        int bad = 0;
         while (*p == ' ' || *p == '\t') p++;
         if (*p == '\0' || *p == '#') break;
-        t = malloc(tcap);
-        if (!t) goto oom;
-        while (*p && *p != ' ' && *p != '\t') {
+        if (!(t = malloc(tcap))) goto oom;
+        while (*p && (q || (*p != ' ' && *p != '\t'))) {
             char c = *p++;
-            if (c == '"' || c == '\'') {
-                char q = c;
-                while (*p && *p != q) {
-                    if (len + 1 >= tcap) {
-                        char *nt = realloc(t, tcap *= 2);
-                        if (!nt) {
-                            free(t);
-                            goto oom;
-                        }
-                        t = nt;
-                    }
-                    t[len++] = *p++;
-                }
-                if (*p != q) {
-                    free(t);
-                    cli_free_tokens(tok, n);
-                    *err = "unterminated quote";
-                    return -1;
-                }
-                p++;
-                continue;
+            if (q == '\'') { /* as written up to the next ' */
+                if (c == q) q = 0;
+                else bad |= put(&t, &len, &tcap, c);
+            } else if (c == '\\' && *p == '\\') { /* the pair stays: the text's own escape */
+                bad |= put(&t, &len, &tcap, c) | put(&t, &len, &tcap, *p++);
+            } else if (c == '\\' && (*p == '"' || (!q && (*p == '\'' || *p == '#' || *p == ' ' || *p == '\t')))) {
+                bad |= put(&t, &len, &tcap, *p++);
+            } else if (c == '"' || (!q && c == '\'')) {
+                q = q ? 0 : c;
+            } else {
+                bad |= put(&t, &len, &tcap, c);
             }
-            if (len + 1 >= tcap) {
-                char *nt = realloc(t, tcap *= 2);
-                if (!nt) {
-                    free(t);
-                    goto oom;
-                }
-                t = nt;
-            }
-            t[len++] = c;
+        }
+        if (bad) {
+            free(t);
+            goto oom;
+        }
+        if (q) {
+            free(t);
+            cli_free_tokens(tok, n);
+            *err = "unterminated quote";
+            return -1;
         }
         t[len] = '\0';
         if (n == cap) {

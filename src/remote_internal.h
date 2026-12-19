@@ -18,6 +18,7 @@ typedef struct follow {
     int ce, has_val, ended, every, max_epochs, quiet, ran, held; /* held: it waited for room in the queue */
     int warned; /* the collapse warnings printed (bits 1, 2, 4) */
     double t0;
+    double secs; /* the end: the job's own time, the server's (-1: not given, then since t0) */
     /* the end: the final job object's parts */
     char state[16], out[80], err_name[40], err_msg[700];
     long long epochs, best;
