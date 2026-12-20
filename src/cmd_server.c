@@ -853,20 +853,81 @@ static int has_cap(cli_state *st, const char *cap, const char *what) {
     return 1;
 }
 
-/* jobs cancel ID...: each job cancelled and reported in turn (one the server refuses, with its reason); 0 when every
- * one was */
-static int cancel_jobs(cli_state *st, int n, char **ids) {
+/* job id's state on the server ("queued", "cancelling", ...) into buf; 0, or 1 (nothing said) when it cannot be read */
+static int job_state(cli_state *st, const char *id, char *buf, size_t n) {
+    req r;
+    reply rp;
+    int rc = 1;
+    begin(&r, "jobs.status");
+    nmzp_mw_kstr(&r.w, "id", id);
+    if (!remote_call(st, &r, &rp) && nmzp_get_str(rp.v, "state")) {
+        snprintf(buf, n, "%s", nmzp_get_str(rp.v, "state"));
+        rc = 0;
+    }
+    reply_free(&rp);
+    return rc;
+}
+
+/* ids (n of them), each by one(st, id) in turn and reported (one the server refuses, with its reason), each in its
+ * own --json block; "K of N WHAT VERB" ("job(s)", "batch(es)") when there are several, and --json's VERB: K and
+ * TOTAL: N; the number done */
+static int each_id(cli_state *st, int n, char **ids, int (*one)(cli_state *, const char *), const char *what,
+                   const char *total, const char *verb) {
     int k, ok = 0;
     for (k = 0; k < n; k++) {
         cli_json_begin_obj(ids[k]);
-        ok += !job_op(st, "jobs.cancel", ids[k], "Cancelling job");
+        ok += !one(st, ids[k]);
         cli_json_end_obj();
     }
-    if (n > 1) printf("%d of %d job(s) cancelled\n", ok, n);
-    cli_json_int("cancelled", ok);
-    cli_json_int("jobs", n);
-    return ok == n ? 0 : 1;
+    if (n > 1) printf("%d of %d %s %s\n", ok, n, what, verb);
+    cli_json_int(verb, ok);
+    cli_json_int(total, n);
+    return ok;
 }
+
+/* jobs cancel: a job the server will not cancel because it has ended is reported with its state (cancelled already,
+ * by an earlier job's cancel on its model, counts as cancelled) */
+static int cancel_one(cli_state *st, const char *id) {
+    req r;
+    reply rp;
+    char state[24];
+    begin(&r, "jobs.cancel");
+    nmzp_mw_kstr(&r.w, "id", id);
+    if (!remote_call(st, &r, &rp)) {
+        printf("Cancelling job %s:\n", id);
+        job_line(rp.v);
+        remote_json_val("job", rp.v);
+        reply_free(&rp);
+        return 0;
+    }
+    if (rp.status == 1 && rp.e.code == NMZP_E_CONFLICT && !job_state(st, id, state, sizeof state)) {
+        printf("Job %s has already %s\n", id, !strcmp(state, "interrupted") ? "been interrupted" : state);
+        cli_json_str("state", state);
+        reply_free(&rp);
+        return strcmp(state, "cancelled") != 0;
+    }
+    return fail_reply(st, &rp);
+}
+
+/* jobs cancel ID...: each job cancelled and reported in turn; 0 when afterwards none of them is still queued or
+ * running (being stopped is "cancelling") and each was found */
+static int cancel_jobs(cli_state *st, int n, char **ids) {
+    int k, left = 0;
+    each_id(st, n, ids, cancel_one, "job(s)", "jobs", "cancelled");
+    for (k = 0; k < n; k++) {
+        char state[24];
+        if (job_state(st, ids[k], state, sizeof state)) left++;
+        else if (strcmp(state, "cancelled") && strcmp(state, "cancelling") && strcmp(state, "succeeded") &&
+                 strcmp(state, "failed") && strcmp(state, "interrupted")) {
+            fprintf(stderr, "error: job %s is still %s\n", ids[k], state);
+            left++;
+        }
+    }
+    return left ? 1 : 0;
+}
+
+static int retry_one(cli_state *st, const char *id) { return job_op(st, "jobs.retry", id, "Queued again: job"); }
+
 
 static int delete_jobs(cli_state *st, int n, char **ids, int batches) {
     int k, rc = 0;
@@ -1032,7 +1093,7 @@ static int c_jobs(cli_state *st, int argc, char **argv) {
     if (!strcmp(sub, "show") && follow) return remote_jobs_follow(st, argv[2]); /* the progress, live, to the end */
     if (!strcmp(sub, "show")) return job_op(st, "jobs.status", argv[2], "Job");
     if (!strcmp(sub, "cancel")) return cancel_jobs(st, argc - 2, argv + 2);
-    if (!strcmp(sub, "retry")) return job_op(st, "jobs.retry", argv[2], "Queued again: job");
+    if (!strcmp(sub, "retry")) return each_id(st, argc - 2, argv + 2, retry_one, "job(s)", "jobs", "retried") == argc - 2 ? 0 : 1;
     if (!strcmp(sub, "pause") || !strcmp(sub, "resume")) {
         if (!has_cap(st, "job-queue", !strcmp(sub, "pause") ? "jobs pause" : "jobs resume")) return 1;
         return job_op(st, !strcmp(sub, "pause") ? "jobs.pause" : "jobs.resume", argv[2],
@@ -1061,6 +1122,31 @@ static void batch_line(const nmzp_val *b) {
            str_or(b, "state", "?"), int_or(b, "jobs_finished", 0), int_or(b, "jobs", 0), held_words(b, held, sizeof held),
            done, total, int_or(b, "total_unknown", 0) ? "+" : "", str_or(b, "owner", "?"), when,
            nmzp_get_str(b, "label") ? "  " : "", str_or(b, "label", ""));
+}
+
+/* batch show|cancel B: the batch, then its jobs */
+static int batch_show_one(cli_state *st, const char *id) {
+    req r;
+    reply rp;
+    begin(&r, "batches.status");
+    nmzp_mw_kstr(&r.w, "id", id);
+    if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+    printf("Batch %s on %s:\n", id, cli_remote_where(st));
+    batch_line(rp.v);
+    reply_free(&rp);
+    return list_jobs(st, NULL, id, NULL, 0, 1000, "Its jobs");
+}
+
+static int batch_cancel_one(cli_state *st, const char *id) {
+    req r;
+    reply rp;
+    begin(&r, "batches.cancel");
+    nmzp_mw_kstr(&r.w, "id", id);
+    if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+    printf("Cancelled the queued and running jobs of batch %s on %s:\n", id, cli_remote_where(st));
+    batch_line(rp.v);
+    reply_free(&rp);
+    return list_jobs(st, NULL, id, NULL, 0, 1000, "Its jobs");
 }
 
 #define BATCH_USAGE "usage: batch create [LABEL] | batch list [--limit N] | batch show|cancel|delete B..."
@@ -1109,18 +1195,10 @@ static int c_batch(cli_state *st, int argc, char **argv) {
     }
     if (argc < 3) return cli_fail(BATCH_USAGE "%s", "");
     if (!strcmp(sub, "delete")) return delete_jobs(st, argc - 2, argv + 2, 1);
-    if (!strcmp(sub, "show") || !strcmp(sub, "cancel")) {
-        int rc;
-        begin(&r, !strcmp(sub, "show") ? "batches.status" : "batches.cancel");
-        nmzp_mw_kstr(&r.w, "id", argv[2]);
-        if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
-        printf("%s %s on %s:\n", !strcmp(sub, "show") ? "Batch" : "Cancelled the queued and running jobs of batch", argv[2],
-               cli_remote_where(st));
-        batch_line(rp.v);
-        reply_free(&rp);
-        rc = list_jobs(st, NULL, argv[2], NULL, 0, 1000, "Its jobs");
-        return rc;
-    }
+    if (!strcmp(sub, "show"))
+        return each_id(st, argc - 2, argv + 2, batch_show_one, "batch(es)", "batches", "shown") == argc - 2 ? 0 : 1;
+    if (!strcmp(sub, "cancel"))
+        return each_id(st, argc - 2, argv + 2, batch_cancel_one, "batch(es)", "batches", "cancelled") == argc - 2 ? 0 : 1;
     return cli_fail(BATCH_USAGE " (got '%s')", sub);
 }
 

@@ -808,7 +808,7 @@ static int cmd_gradcheck(cli_state *st, int argc, char **argv) {
            r.worst_layer < 0 ? "input" : "layer", r.worst_layer < 0 ? 0 : r.worst_layer, r.worst_index,
            r.worst_analytic, r.worst_numeric);
     if (r.kinks)
-        printf("  skipped %zu check(s) at kinks (a relu or max-pool switching within +-e)%s\n", r.kinks,
+        printf("  skipped %zu check(s) at kinks (a relu, a max-pool or an l1 residual switching within +-e)%s\n", r.kinks,
                cli_explain() ? ": there (L(w+e) - L(w-e)) / 2e is not a derivative" : "");
     cli_json_int("checked", (long long)r.checked);
     cli_json_int("failures", (long long)r.failures);
@@ -1513,6 +1513,7 @@ static const struct {
      "  The queue: `jobs queue` lists the waiting jobs in the order they start; `jobs pause ID` holds a\n"
      "  waiting job back (it keeps its place, and its model's later jobs wait for it) until `jobs resume ID`;\n"
      "  `jobs move ID --first` or `--before ID2` changes its place. A running job is stopped with `jobs cancel`.\n"
+     "  cancel, retry and delete act on every ID given in turn (a job already cancelled counts as cancelled).\n"
      "  `list` shows the newest first, one line each: type, state, progress (45%, 1m 20s left; after j7:\n"
      "  the earlier job on its model; done in 2m 0s), model, dataset; the count is of the jobs\n"
      "  --state/--queue-batch let through. A job is queued, then preparing (reading\n"
@@ -1555,7 +1556,8 @@ static const struct {
      "  and its held places, the batch is refused whole, saying how many fit); `train ... --queue-batch B`\n"
      "  (also test, predict --data, show importance) puts a job into it; `list` and `show progress-status` show each batch's jobs and mini-batches; `show B`\n"
      "  lists its jobs; `cancel B` stops its queued and running jobs; `delete B` forgets a finished batch and\n"
-     "  its jobs. (--batch N is something else: the mini-batch size of training.)"},
+     "  its jobs; show, cancel and delete take several batches, each in turn. (--batch N is something else:\n"
+     "  the mini-batch size of training.)"},
     {"models", "models list | models copy SRC DST [--overwrite] | models grow [NAME] --add N [--as NEW] | models rename OLD NEW | models delete [--latest] NAME...",
      "The models on the server (remote mode), in the current project: `list` shows each one's version,\n"
      "  size, owner and storage (server, or client: kept until downloaded, then by retention). `delete NAME`\n"

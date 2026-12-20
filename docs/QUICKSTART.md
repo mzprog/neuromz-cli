@@ -4,10 +4,10 @@ From nothing to a trained network in about five minutes: build the
 `neuromz` program, then train a small classifier on the Iris flowers,
 test it, ask it about one flower, save it and load it again.
 
-This guide builds the program from source (version 2.1.0): a C11 program
+This guide builds the program from source (version 2.2.0): a C11 program
 with no dependencies beyond CMake and a C compiler. A package (the README's
-"Packages": one archive for Linux, one zip for Windows) needs no build at
-all: unpack it and run `./neuromz` where this guide writes `./build/neuromz`.
+"Packages": for Linux and for Windows, a CPU one and a -cuda one) needs no
+build at all: unpack it and run `./neuromz` where this guide writes `./build/neuromz`.
 The outputs below are those of a machine without a usable GPU, where the
 program computes on the CPU; with one, the device lines and the numbers
 differ (`--device cpu` gives these).
@@ -21,7 +21,7 @@ Debian or Ubuntu:
 
 ```sh
 sudo apt install build-essential cmake git
-git clone -b v2.1.0 https://github.com/mzprog/neuromz-cli.git
+git clone -b v2.2.0 https://github.com/mzprog/neuromz-cli.git
 cd neuromz-cli
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release      # fetches the library and the protocol at pinned commits
 cmake --build build -j
@@ -32,11 +32,11 @@ The first `cmake` downloads the NeuroMZ library and the protocol library
 (at commits pinned in `CMakeLists.txt`), so it needs the network once.
 `--version --full` names the program, the library and the protocol, each
 with its build (git commit and date; yours will differ); `--version` alone
-prints `neuromz 2.1.0`:
+prints `neuromz 2.2.0`:
 
 ```
 $ ./build/neuromz --version --full
-neuromz-cli 2.1.0 (build 4f463dc 2026-12-12; library 2.1.0, build 81b9660 2026-12-12; protocol 1.1.0, build 54c34c9 2026-12-12)
+neuromz-cli 2.2.0 (build 4f463dc 2026-12-12; library 2.2.0, build 81b9660 2026-12-12; protocol 1.2.0, build 54c34c9 2026-12-12)
 ```
 
 Options you do not need for this guide: `-DNMZ_OPENMP=ON` (several CPU
@@ -50,7 +50,7 @@ You need Visual Studio 2019 16.8 or newer (MSVC, with its C compiler),
 CMake 3.21 or newer and git. In PowerShell:
 
 ```powershell
-git clone -b v2.1.0 https://github.com/mzprog/neuromz-cli.git
+git clone -b v2.2.0 https://github.com/mzprog/neuromz-cli.git
 cd neuromz-cli
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release

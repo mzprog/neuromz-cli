@@ -633,14 +633,18 @@ In local mode they say they need a server.
 
 ## Packages
 
-- **One package per system with everything:** a Linux archive and a Windows zip with the programs,
-  docs, examples, configurations, CUDA module, cuBLAS and NVIDIA's EULA (about 425 MiB, mostly
-  cuBLAS), so nobody chooses before knowing the machine and every install prints the same; without a
-  GPU the module's `init` fails and the Devices fallback applies.
+- **Two packages per system (since 2.2.0):** a small CPU package (`neuromz-VERSION-linux-x64.tar.gz`,
+  `neuromz-VERSION-windows-x64.zip`: the programs, docs, examples, configurations) and a full one
+  (`...-cuda.tar.gz`, `...-cuda.zip`: the same, with the CUDA module, cuBLAS and NVIDIA's EULA, about
+  425 MiB, mostly cuBLAS). Both have `neuromz` and `neuromz-server`, the same programs. 2.1.0 had the
+  full one only, so that nobody chose before knowing the machine; most machines have no NVIDIA GPU and
+  paid for cuBLAS. On a machine with NVIDIA's driver (its library present, not loaded) the CPU package
+  says so and names the -cuda package (`auto`'s note, `show device`); without a GPU the -cuda package's
+  module `init` fails and the Devices fallback applies.
 - **Rebuildable from the repository:** `dist/package-linux.sh` builds the program and server once
   (Release, OpenMP, the server at CI's pin, both library pins one commit; CUDA required,
-  `NMZ_PKG_NO_CUDA=1` for local tests only) into `neuromz-VERSION-linux-x64.tar.gz` and
-  `SHA256SUMS`; `packages.yml` runs it on `pre-release`, tags and by hand (artifacts kept 90 days).
+  `NMZ_PKG_NO_CUDA=1` for local tests only: the CPU package alone) into
+  `neuromz-VERSION-linux-x64.tar.gz`, `neuromz-VERSION-linux-x64-cuda.tar.gz` and `SHA256SUMS`; `packages.yml` runs it on `pre-release`, tags and by hand (artifacts kept 90 days).
   `dist/package-windows.sh BUILD OUT` (Git Bash, checkouts side by side, `CUDA_PATH`, Visual
   Studio's redistributable DLLs) refuses a package importing DLLs other than Windows' and its own,
   or whose programs import CUDA.
@@ -650,7 +654,7 @@ In local mode they say they need a server.
   the GCC Runtime Library Exception), found through a RUNPATH of exactly `$ORIGIN/lib`, as CMake's
   build RUNPATH ends with an empty entry, read as the current folder (the script refuses any other).
   A symlink to a program works; a copy of the program alone does not.
-- **GPU parts:** `libneuromz_cuda.so` beside the programs (where the loader looks first), with
+- **GPU parts (the -cuda package):** `libneuromz_cuda.so` beside the programs (where the loader looks first), with
   `libcublas.so.13` and `libcublasLt.so.13` (the module loads cuBLAS from its folder; cuBLAS finds
   cuBLASLt by its own `$ORIGIN` RUNPATH) and `LICENSE-NVIDIA-CUDA.txt`; one module serves both
   programs (the server is built without CUDA); machine code for 7.5 (Turing) to 12.0, PTX of the

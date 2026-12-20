@@ -1,15 +1,18 @@
 #!/bin/sh
-# test-package-windows.sh ZIP TESTDIR — the Windows package on a clean folder (the counterpart of
+# test-package-windows.sh ZIP TESTDIR — a Windows package on a clean folder (the counterpart of
 # dist/test-package.sh), in Git Bash on Windows, in a shell whose PATH has none of CUDA's or NVIDIA's folders
-# (CUDA_PATH unset), so that only the package's own files are used. Every run of the program goes through the
-# isolation guard of tests/isolate.sh. Each line FAIL is a failed check:
+# (CUDA_PATH unset), so that only the package's own files are used. ZIP is the -cuda package
+# (neuromz-VERSION-windows-x64-cuda.zip) or the CPU one (neuromz-VERSION-windows-x64.zip, told by its name). Every
+# run of the program goes through the isolation guard of tests/isolate.sh. Each line FAIL is a failed check:
 #   A. the GPU hidden (CUDA_VISIBLE_DEVICES=-1: what a machine without a GPU sees): QUICKSTART's commands give the
 #      guide's output (dist/quickstart_check.py: timings and --version's build ids aside); show device notes the CPU
-#      ("no usable GPU"); the package's server, on a random port with isolated state, answers the program
+#      ("no usable GPU"; the CPU package on a machine with NVIDIA's driver, NMZ_PKG_EXPECT_GPU=1: the -cuda package
+#      to download); the package's server, on a random port with isolated state, answers the program
 #      (dist/srvdev-windows.sh); an MLP trains on the CPU; GPT-2 small generates on the CPU (NMZ_GPT2 names a
 #      gpt2.nmz; skipped without it);
-#   B. the GPU visible (skipped with NMZ_PKG_EXPECT_GPU=0, a machine without one): show device says the GPU is
-#      ready; the same MLP trains on the GPU; GPT-2's text on the GPU is the CPU's; the server answers.
+#   B. the GPU visible (skipped with NMZ_PKG_EXPECT_GPU=0, a machine without one, and for the CPU package): show
+#      device says the GPU is ready; the same MLP trains on the GPU; GPT-2's text on the GPU is the CPU's; the
+#      server answers.
 # The program never reads the user's client.conf: NEUROMZ_CLIENT_CONFIG names a file inside TESTDIR, and the guard
 # refuses anything else. Exit status 0 when every check passed.
 # Environment: PY (a Python 3) [python], NMZ_GPT2 [none], NMZ_PKG_EXPECT_GPU [1].
@@ -22,6 +25,7 @@ PY=${PY:-python}
 GPT2=${NMZ_GPT2:-}
 GPU=${NMZ_PKG_EXPECT_GPU:-1}
 top=$(basename "$ZIP" .zip)
+case $top in *-cuda) full=1 ;; *) full=0 ;; esac
 rm -rf "$T"; mkdir -p "$T"
 T=$(cygpath -m "$T")
 P=$(echo "$PATH" | tr ':' '\n' | grep -vi "cuda\|nvidia" | paste -sd: -)
@@ -53,7 +57,13 @@ echo "=== A. QUICKSTART, command by command"
 echo "=== A. show device"
 "$B" show device --full >"$T/dev-a.txt" 2>&1
 tr -d '\r' <"$T/dev-a.txt"
-nmz_cpu_fallback "$T/dev-a.txt" && ok "show device: auto is the CPU, no usable GPU" || bad "show device does not note the CPU fallback"
+if [ $full = 0 ] && [ "$GPU" = 1 ]; then # the CPU package where NVIDIA's driver is
+    ver=$("$B" --version | tr -d '\r' | sed -n 's/^neuromz-cli \([^ ]*\).*/\1/p')
+    nmz_cpu_package "$T/dev-a.txt" "$ver" && ok "show device: the CPU package names neuromz-$ver-windows-x64-cuda.zip" ||
+        bad "show device does not name the -cuda package"
+else
+    nmz_cpu_fallback "$T/dev-a.txt" && ok "show device: auto is the CPU, no usable GPU" || bad "show device does not note the CPU fallback"
+fi
 echo "=== A. the package's server (random port, isolated state)"
 sh "$HERE/srvdev-windows.sh" "$D" "$B" "$T/iso/srv-cpu" && ok "the package's server answers the program" ||
     bad "the package's server did not answer the program"
@@ -87,7 +97,7 @@ if [ -n "$GPT2" ]; then
 else echo "(NMZ_GPT2 not set: GPT-2 is skipped)"; fi
 echo
 
-if [ "$GPU" = 1 ]; then
+if [ "$GPU" = 1 ] && [ $full = 1 ]; then
     echo "=== B. the GPU visible"
     unset CUDA_VISIBLE_DEVICES
     "$B" show device --full >"$T/dev-b.txt" 2>&1
@@ -107,7 +117,7 @@ if [ "$GPU" = 1 ]; then
     echo "=== B. the package's server with the GPU"
     sh "$HERE/srvdev-windows.sh" "$D" "$B" "$T/iso/srv-cuda" && ok "the package's server answers, with the GPU" ||
         bad "the package's server with the GPU did not answer"
-else echo "(NMZ_PKG_EXPECT_GPU=0: the GPU checks are skipped)"; fi
+else echo "(NMZ_PKG_EXPECT_GPU=0 or the CPU package: the GPU checks are skipped)"; fi
 if nmz_refused "$T/iso"; then bad "the isolation guard refused a run (see above)"; fi
 
 echo

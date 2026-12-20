@@ -1953,7 +1953,7 @@ static int r_gradcheck(cli_state *st, int argc, char **argv) {
     printf("  largest mismatch: %s of %s %lld, index %lld: backprop %.6g vs numeric %.6g\n",
            nmzp_get_str(worst, "param") ? nmzp_get_str(worst, "param") : "?", layer < 0 ? "input" : "layer",
            layer < 0 ? 0 : layer, index, an, nu);
-    if (kinks) printf("  skipped %lld check(s) at kinks (a relu or max-pool switching within +-e)\n", kinks);
+    if (kinks) printf("  skipped %lld check(s) at kinks (a relu, a max-pool or an l1 residual switching within +-e)\n", kinks);
     cli_json_int("checked", checked);
     cli_json_int("failures", failures);
     cli_json_int("kinks", kinks);

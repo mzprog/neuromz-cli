@@ -5,10 +5,99 @@ All notable changes to the `neuromz` program. The library
 `neuromz --version` names the program, the library and the wire protocol.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased (2.2.0 in development)
+## 2.2.0 — 2026-12-20
 
-### Changed
+### Release notes
 
+**New**
+
+- Text to image (diffusion): `new "join( text 40 256:embed + image
+  3x32x32 256:patch:k=4 )" 256:attn=full ... 3:unpatch:k=4 3:out
+  --diffusion`, trained on a CSV of `text` and `image`, and
+  `generate "TEXT" --out img.png` (`help new diffusion`).
+- Image-to-image models (denoising): `C:out`, `--loss l1` or `mse`,
+  `--noise N`, PSNR in training and test, and
+  `generate --image IN --out OUT.png`.
+- Text about an image: `join( image ... + text ... )` with
+  `D:patch:k=K` and a block's attention mode (`attn=causal|full|prefix`);
+  `generate --image FILE`, `trace --image FILE`, and `--resize`.
+- Training plans on a server: data larger than the server's limits is
+  cut into stages with one learning-rate schedule (`help plans`);
+  `train FOLDER`; `jobs wait MODEL` follows the plan in one line.
+- `--accumulate N`, `train --sample TEXT`, `test --batch N`, and
+  checkpoints every 30 minutes by default, also within an epoch and
+  locally.
+- `models grow --add N`, `models copy SRC DST`, `jobs prune` and
+  `help quoting`.
+
+**Changed**
+
+- Two packages per system: a small CPU one and a `-cuda` one with the
+  CUDA module and NVIDIA's cuBLAS. The CPU package on a machine with
+  NVIDIA's driver says which package to take.
+- With validation the best epoch's weights are kept. Class labels are
+  matched by name to the model's classes in every file.
+- One format for every duration; the progress line never goes back and
+  shows its phase; `jobs` lists one line a job, and `status` has a
+  version column.
+- `show importance` works a group at a time: Ctrl-C keeps the groups
+  finished.
+- Training on several files gives each file its own noise draws.
+
+**Fixed**
+
+- `\"` inside double quotes in the shell; `jobs cancel`, `jobs retry` and
+  `batch show|cancel` act on every id given; Ctrl-C during `generate`
+  stops it.
+- A window option without `--window` is an error; `~/` in paths;
+  `predict --inputs` on a server with other columns; the per-output AUC
+  after training is the kept epoch's.
+
+**Upgrading**
+
+- `new`: a stride-1 conv with an odd kernel pads by default
+  (`pad=same`); `pad=0` shrinks as before. The presets keep their sizes.
+- `new`: a residual is `res( LAYER LAYER ... )`; `W:res(...)` is refused
+  with the command in this form.
+- Training a server's model always updates it; `train --as NAME` now
+  trains a copy, the new model NAME, and the read-only version label is
+  `--label`.
+- `generate` without `--seed` uses a new seed each run; `--seed N`
+  repeats a text.
+- A file with a label the model does not know is an error naming it.
+- The protocol is 1.2: 2.2 programs and servers say "1.2" to each other,
+  "1.1" with 2.1 and "1.0" with 2.0; what 2.2 adds is announced as
+  capabilities. `generate --count N` on a server is refused when N is
+  above the server's `max_generate_count` (64 by default).
+- Two packages per system: without an NVIDIA GPU take the small one;
+  with one take the `-cuda` one.
+
+### Every change
+
+#### Changed
+
+- Two packages per system: a small CPU one (`neuromz-2.2.0-linux-x64.tar.gz`,
+  `neuromz-2.2.0-windows-x64.zip`) and a full one with the CUDA module and
+  NVIDIA's cuBLAS (`...-linux-x64-cuda.tar.gz`, `...-windows-x64-cuda.zip`),
+  both with `neuromz` and `neuromz-server`; 2.1.0 had the full one only.
+  `dist/package-linux.sh` makes both Linux archives from one build,
+  `dist/package-windows.sh` both zips; CI tests both Linux packages in clean
+  Ubuntu 22.04 and Debian 12 containers.
+- The CPU package on a machine with NVIDIA's driver says so, and which
+  package to take: `auto: NVIDIA driver found, but this package is
+  CPU-only: download neuromz-2.2.0-linux-x64-cuda.tar.gz to use the GPU`
+  (every training's device note and `show device`).
+- `gradcheck`: an `l1` output whose residual switches sign within ±ε is
+  counted at the kink, as a relu or a max-pool switching is ("skipped N
+  check(s) at kinks (a relu, a max-pool or an l1 residual switching within
+  +-e)"), not as a failure.
+- Training on several files gives each file its own noise draws (`--noise`
+  and a diffusion model's), still reproducible from `--seed`; they were the
+  same in every file. One file draws as before.
+- `generate --count N` on a server is refused at once when N is above the
+  server's `max_generate_count` (64 by default), saying the limit.
+- The protocol is 1.2: 2.2 programs and servers say "1.2" to each other,
+  "1.1" with 2.1 and "1.0" with 2.0.
 - `new`: a stride-1 conv with an odd kernel pads by default (`pad=same`);
   `pad=0` shrinks as before. The presets keep their sizes (`:pad=0`).
 - `new`: a residual is `res( LAYER LAYER ... )`; `W:res(...)` is refused with
@@ -37,7 +126,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `show importance` (and its jobs) work a group at a time: Ctrl-C or
   `jobs cancel` keeps the groups finished, each with all its repeats.
 
-### Added
+#### Added
 
 - Text to image (diffusion): `new "join( text 40 256:embed + image 3x32x32
   256:patch:k=4 )" 256:attn=full ... 3:unpatch:k=4 3:out --diffusion` (`help
@@ -114,7 +203,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   kept epoch's, in the history too as `val_output_accuracy`) and each one's
   accuracy in `test`, locally and on a server; the accuracy is their mean.
 
-### Fixed
+#### Fixed
 
 - In the shell, `\"` inside double quotes is a double quote:
   `generate "\"Hi,\" she said."` no longer fails with "generate takes one
@@ -123,8 +212,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   not `0.0s`.
 - `jobs cancel A B ...` cancels every job given, not only the first: each
   one is reported (a refused one with the server's reason), then "N of M
-  job(s) cancelled"; the exit status is 0 only when every one was. `--json`:
-  `jobs`, `cancelled`, and each cancelled job's `job` under its id.
+  job(s) cancelled". A job already cancelled (by an earlier one's cancel on
+  its model, say) is reported so and counts as cancelled; the exit status is
+  non-zero only when a job given is still queued or running afterwards, or
+  not found. `--json`: `jobs`, `cancelled`, and each cancelled job's `job`
+  under its id.
+- `jobs retry A B ...` and `batch show|cancel B1 B2 ...` act on every id
+  given the same way, not only the first: each one reported, then "N of M
+  job(s) retried" or "N of M batch(es) shown|cancelled"; non-zero when one
+  was refused. `--json`: `jobs` or `batches`, and `retried`, `shown` or
+  `cancelled`.
 - The smoke test's random input no longer holds `!`: a line starting with
   one ran the rest through the system's shell, which could leave an empty
   file with a random name in the checkout.

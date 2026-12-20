@@ -339,6 +339,8 @@ check 1 "is for jobs on a neuromz-server" "$B" -m "$T/st.nmz" train "$T/m1.csv" 
 check 1 "is a neuromz-server.s command" "$B" batch list
 check 1 "^error: .release. is a neuromz-server.s command; this is local mode" "$B" release
 check 1 "^error: .jobs cancel. is a neuromz-server.s command; this is local mode" "$B" jobs cancel j1 j2
+check 1 "^error: .jobs retry. is a neuromz-server.s command; this is local mode" "$B" jobs retry j1 j2
+check 1 "is a neuromz-server.s command" "$B" batch show b1 b2
 check 0 "^usage: neuromz \[OPTIONS\]" "$B" options   # help lists it: a command too
 check 0 "usage: jobs list" "$B" help jobs
 check 0 "usage: batch create" "$B" help batch
@@ -1398,15 +1400,35 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     "$B" --profile srv -m sm-pw train examples/xor.csv "$T/m1.csv" examples/xor.csv --inputs 0-1 --targets 2 --epochs 2 \
         --stages --detach >"$T/pw.out" 2>&1
     check 0 "^Job j[0-9]* (train) is queued on .* (after j[0-9]*); detached" cat "$T/pw.out"   # a waiting stage: the job it runs after
-    # jobs cancel A B: every job given, each reported; non-zero when the server refuses one
+    # jobs cancel A B of one model, both queued (the slots are held): A's cancel cancels B, which is reported as
+    # cancelled already, not as a failure; jobs retry A B queues every job given, each reported
+    "$B" --profile srv new 2 4 1 --seed 1 --name sm-cc >/dev/null 2>&1
+    CC=
+    for i in 1 2; do
+        CC="$CC $("$B" --profile srv -m sm-cc train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --detach 2>/dev/null |
+            awk '/^Job / {print $2; exit}')"
+    done
+    CB=${CC##* }
+    check 0 "^2 of 2 job(s) cancelled$" "$B" --profile srv jobs cancel $CC
+    cp "$T/out" "$T/cc.out"
+    check 0 "^Job $CB has already cancelled$" cat "$T/cc.out"
+    check 0 "^2 of 2 job(s) retried$" "$B" --profile srv jobs retry $CC
+    cp "$T/out" "$T/cr.out"
+    for j in $CC; do check 0 "^Queued again: job $j:$" cat "$T/cr.out"; done
+    check 0 '"cancelled": 2, "jobs": 2' "$B" --json --profile srv jobs cancel $CC
+    check 1 "^1 of 2 job(s) retried$" "$B" --profile srv jobs retry j999999 $CB   # the one refused, the next one retried
+    cp "$T/err" "$T/cr.err"
+    check 0 "not_found: no job j999999" cat "$T/cr.err"
+    check 0 "^Cancelling job $CB:$" "$B" --profile srv jobs cancel $CB
+    # jobs cancel A B: every job given, each reported; non-zero while one is still queued or running
     check 0 "^2 of 2 job(s) cancelled$" "$B" --profile srv jobs cancel $PWB
     cp "$T/out" "$T/pwc.out"
     for j in $PWB; do check 0 "^Cancelling job $j:$" cat "$T/pwc.out"; done
     "$B" --profile srv jobs wait $PWB >/dev/null 2>&1   # (cancelled: their slots free)
-    check 1 "^0 of 2 job(s) cancelled$" "$B" --profile srv jobs cancel $PWB
-    cp "$T/err" "$T/pwc.err"
-    for j in $PWB; do check 0 "conflict: the job $j has already cancelled" cat "$T/pwc.err"; done
-    check 1 '"cancelled": 0, "jobs": 2' "$B" --json --profile srv jobs cancel $PWB
+    check 0 "^2 of 2 job(s) cancelled$" "$B" --profile srv jobs cancel $PWB   # cancelled already: counted so
+    cp "$T/out" "$T/pwc2.out"
+    for j in $PWB; do check 0 "^Job $j has already cancelled$" cat "$T/pwc2.out"; done
+    check 0 '"cancelled": 2, "jobs": 2' "$B" --json --profile srv jobs cancel $PWB
     check 0 "^  stage 3/3  j[0-9]*  *@stage3  *succeeded  loss [0-9.e-]*  [0-9.]*s$" "$B" --profile srv jobs wait sm-pw
     cp "$T/out" "$T/pwait.out"
     check 0 "^Plan of model sm-pw on .*: 3 stages (batch b[0-9]*), [0-3] done" cat "$T/pwait.out"
@@ -1631,9 +1653,18 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 1 "a tag is a name" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag 'bad tag'
     check 1 "are for the commands that run as jobs" "$B" --profile srv models list --tag x
     check 0 '"detached": true' "$B" --json --profile srv -m sm-st predict --data "$T/m2.csv" --detach
+    check 0 "Created batch" "$B" --profile srv batch create smoke2
+    BE=$("$B" --profile srv batch list 2>/dev/null | awk '$1 ~ /^b[0-9]+$/ {print $1; exit}')
     check 0 "Created batch" "$B" --profile srv batch create smoke
     check 1 "a batch of 100000 jobs does not fit: [0-9]* fit now" "$B" --profile srv batch create whole --jobs 100000   # refused whole, never half submitted
     BD=$("$B" --profile srv batch list 2>/dev/null | awk '$1 ~ /^b[0-9]+$/ {print $1; exit}')
+    # batch show B1 B2: every batch given, each reported; non-zero when one is refused
+    check 0 "^2 of 2 batch(es) shown$" "$B" --profile srv batch show "$BD" "$BE"
+    cp "$T/out" "$T/bs.out"
+    for b in "$BD" "$BE"; do check 0 "^Batch $b on " cat "$T/bs.out"; done
+    check 1 "^1 of 2 batch(es) shown$" "$B" --profile srv batch show b999999 "$BE"
+    check 0 '"shown": 2, "batches": 2' "$B" --json --profile srv batch show "$BD" "$BE"
+    check 0 "Deleted batch $BE" "$B" --profile srv batch delete "$BE"
     check 0 "in batch $BD" "$B" --profile srv -m sm-st test "$T/m1.csv" --detach --queue-batch "$BD"
     JT=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
     check 0 "loss " "$B" --profile srv jobs wait "$JT"
@@ -1667,7 +1698,9 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 " held " "$B" --profile srv jobs list --state held
     check 0 "held for room in the queue" "$B" --profile srv batch show "$BH"
     check 0 "held for room in the queue" "$B" --profile srv show progress-status
-    check 0 "Cancelled the queued and running jobs of batch $BH" "$B" --profile srv batch cancel "$BH"
+    check 1 "^1 of 2 batch(es) cancelled$" "$B" --profile srv batch cancel "$BH" b999999   # each one given
+    cp "$T/out" "$T/bc.out"
+    check 0 "Cancelled the queued and running jobs of batch $BH" cat "$T/bc.out"
     check 0 "cancelled" "$B" --profile srv jobs show "$JH"
     check 0 "max_queued_jobs" "$B" --profile srv settings set max_queued_jobs inherit --user admin
     check 0 "build " "$B" --profile srv show server   # its build

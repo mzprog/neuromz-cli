@@ -3,17 +3,20 @@
 # coreutils, grep, sed, awk and ldd only (Ubuntu's and Debian's base images). Every run of the program goes through
 # the isolation guard of tests/isolate.sh, so this file needs the repository's tests/ next to dist/.
 #
-#   sh dist/test-package.sh PKGDIR    PKGDIR: the unpacked neuromz-VERSION-linux-x64.tar.gz
+#   sh dist/test-package.sh PKGDIR    PKGDIR: the unpacked neuromz-VERSION-linux-x64-cuda.tar.gz, or with
+#                                     NMZ_PKG_NO_CUDA=1 the CPU package (neuromz-VERSION-linux-x64.tar.gz)
 #
 # Checked:
 #   - the program and the server run, report the same version, and the program's --version has its shape;
 #   - the programs use the package's libgomp (lib/), their RUNPATH is exactly $ORIGIN/lib, and every program and
 #     library finds what it needs (ldd);
-#   - the GPU parts are there (the module, cuBLAS, NVIDIA's EULA) — a package built with NMZ_PKG_NO_CUDA=1 has none,
-#     and only then (NMZ_PKG_NO_CUDA=1 here too) is that accepted;
+#   - the GPU parts are there (the module, cuBLAS, NVIDIA's EULA) — the CPU package has none, and only then
+#     (NMZ_PKG_NO_CUDA=1) is that accepted;
 #   - show device: on a machine without a GPU the module loads and reports no driver or no device (or, without the
 #     module, says so), auto is the CPU with the short note, and --device cuda fails cleanly; with
 #     NMZ_PKG_EXPECT_GPU=1 (a GPU machine) the GPU must be ready instead;
+#   - the CPU package where NVIDIA's driver is (an empty libcuda.so.1 on LD_LIBRARY_PATH: only its presence is looked
+#     at): auto's note and the cuda line say the package is CPU-only and name the -cuda package of this version;
 #   - a training on the CPU has no error;
 #   - QUICKSTART's steps, as the package's own docs/QUICKSTART.md writes them, give the guide's output: timings and
 #     --version's build ids and dates aside (they differ on every build); at least 8 commands compared. A new model
@@ -103,6 +106,17 @@ if [ "${NMZ_PKG_EXPECT_GPU:-}" != 1 ]; then
     if [ $rc -eq 1 ] && grep -q "^error: --device cuda: the cuda backend cannot be used: " "$T/devc" && [ ! -e "$T/cuda.nmz" ]; then
         ok "--device cuda fails cleanly (exit 1): $(head -1 "$T/devc" | cut -c1-110)"
     else bad "--device cuda: exit $rc"; cat "$T/devc"; fi
+fi
+if [ $gpu = 0 ] && [ "${NMZ_PKG_EXPECT_GPU:-}" != 1 ]; then # the CPU package on a machine with NVIDIA's driver
+    mkdir -p "$T/driver"
+    : >"$T/driver/libcuda.so.1"
+    LD_LIBRARY_PATH=$T/driver "$B" show device --full >"$T/devd" 2>&1
+    cat "$T/devd"
+    want="NVIDIA driver found, but this package is CPU-only: download neuromz-$v-linux-x64-cuda.tar.gz to use the GPU"
+    grep -qxF "Device: cpu [auto] $want" "$T/devd" && ok "a driver, the CPU package: auto names neuromz-$v-linux-x64-cuda.tar.gz" ||
+        bad "a driver, the CPU package: auto does not name the -cuda package"
+    grep -qF "  cuda   not usable: $want (libneuromz_cuda.so is not next to the program: $pkg)" "$T/devd" &&
+        ok "a driver, the CPU package: show device's cuda line says so" || bad "a driver, the CPU package: the cuda line does not say so"
 fi
 
 # --- a training (auto), with no error

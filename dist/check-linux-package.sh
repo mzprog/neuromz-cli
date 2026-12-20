@@ -1,5 +1,5 @@
 #!/bin/sh
-# check-linux-package.sh PKGDIR — what the Linux package is made of (see docs/DESIGN.md), checked on the build
+# check-linux-package.sh PKGDIR — what a Linux package is made of (see docs/DESIGN.md), checked on the build
 # machine (binutils: ldd, nm, objdump; cuobjdump from $CUDA when the package has the CUDA module). Run by the
 # Packages workflow after dist/package-linux.sh, before the clean-container test (dist/test-package.sh); the
 # checks are functions (sourced by tests/linux_package_checks_test.sh with fake tool outputs):
@@ -9,9 +9,11 @@
 #     Ubuntu 22.04; INSTALL.md says so);
 #   - the module's GPU code is the stated set: machine code for sm_75 sm_80 sm_86 sm_89 sm_90 sm_100 sm_120, PTX
 #     for sm_120 (NMZ_CUDA_ARCHITECTURES of dist/package-linux.sh);
-#   - the package has its documents, and its THIRD-PARTY-NOTICES.md the Unicode, zstd and GCC runtime notices.
-# A package built with NMZ_PKG_NO_CUDA=1 has no module: set NMZ_PKG_NO_CUDA=1 here too, and the module's checks
-# are skipped (and a module found is an error). Prints the findings; exit 0 when every check passed.
+#   - the package has its documents, and its THIRD-PARTY-NOTICES.md the Unicode, zstd and GCC runtime notices (the
+#     -cuda package's NVIDIA's too, with cuBLAS and NVIDIA's EULA).
+# The CPU package (neuromz-VERSION-linux-x64) has no GPU part: set NMZ_PKG_NO_CUDA=1 for it, and the module's
+# checks are skipped (and a module, cuBLAS, NVIDIA's EULA or its notice found is an error). Prints the findings;
+# exit 0 when every check passed.
 set -u
 
 GLIBC_MAX=${NMZ_PKG_GLIBC_MAX:-2.35} # the stated minimum; the tests set another for a program built elsewhere
@@ -53,11 +55,19 @@ nmz_check_linux_package() { # PKGDIR
     done
     mods=""
     if [ "${NMZ_PKG_NO_CUDA:-}" = 1 ]; then
-        [ ! -e "$p/libneuromz_cuda.so" ] && note "no CUDA module (NMZ_PKG_NO_CUDA=1)" || fail "a CUDA module in a package built without CUDA"
+        for x in libneuromz_cuda.so libcublas.so.13 libcublasLt.so.13 LICENSE-NVIDIA-CUDA.txt; do
+            [ ! -e "$p/$x" ] && note "no $x (the CPU package)" || fail "$x in the CPU package"
+        done
+        ! grep -q "NVIDIA" "$p/THIRD-PARTY-NOTICES.md" 2>/dev/null && note "no NVIDIA notice (the CPU package)" ||
+            fail "THIRD-PARTY-NOTICES.md of the CPU package names NVIDIA's files"
     elif [ ! -e "$p/libneuromz_cuda.so" ]; then
         fail "no libneuromz_cuda.so in the package"
     else
         mods="$p/libneuromz_cuda.so"
+        for x in libcublas.so.13 libcublasLt.so.13 LICENSE-NVIDIA-CUDA.txt; do
+            [ -s "$p/$x" ] || fail "no $x in the package"
+        done
+        grep -q "LICENSE-NVIDIA-CUDA.txt" "$p/THIRD-PARTY-NOTICES.md" 2>/dev/null || fail "THIRD-PARTY-NOTICES.md lacks NVIDIA's files"
         ldd -r "$mods" >"$tmp/lddr" 2>&1 || fail "ldd -r of the module failed"
         nmz_no_undefined <"$tmp/lddr" && note "the module has no undefined symbol" || fail "the module has undefined symbols"
         nm -D --defined-only "$mods" >"$tmp/nm" 2>&1 || fail "nm -D of the module failed"

@@ -3,7 +3,7 @@
 A practical guide for another project — or an AI agent — that wants to
 train and use small neural networks through the `neuromz` program, locally
 or on a remote GPU server. It describes the program as it is in
-release 2.1.0 (`neuromz --version`: `neuromz 2.1.0`; `--version --full`
+release 2.2.0 (`neuromz --version`: `neuromz 2.2.0`; `--version --full`
 names the library, the protocol and the builds); everything below was
 checked against that code. NeuroMZ is a neural network manager system in
 C: it explains its defaults and can print every number of a forward and
@@ -20,7 +20,7 @@ Contents: [build](#1-build-on-linux) · [remote server](#2-a-remote-gpu-server)
 
 ```sh
 sudo apt install build-essential cmake git          # Debian/Ubuntu; CMake >= 3.21, a C11 compiler
-git clone -b v2.1.0 https://github.com/mzprog/neuromz-cli.git
+git clone -b v2.2.0 https://github.com/mzprog/neuromz-cli.git
 cd neuromz-cli
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release      # fetches the library and the protocol at pinned commits
 cmake --build build -j
@@ -162,7 +162,7 @@ neuromz --profile work token create ci --scope read   # an API token for scripts
 | `show server` | the server's limits, its model cache, authentication, the settings that apply to you, capabilities |
 | `show progress-status` | one line per batch and job: id, state, done/total batches |
 | `jobs list [--state S] [--queue-batch B] [--all-projects] [--limit N]` | the queue, newest first, read page by page |
-| `jobs show ID` / `jobs cancel ID...` / `jobs retry ID` | one job (cancel: each one given); retry runs a failed, cancelled or interrupted job again (`jobs wait\|output\|delete`, `batch ...`: section 7) |
+| `jobs show ID` / `jobs cancel ID...` / `jobs retry ID...` | one job (cancel, retry: each one given); retry runs a failed, cancelled or interrupted job again (`jobs wait\|output\|delete`, `batch ...`: section 7) |
 | `datasets list` / `datasets upload FILE...` / `datasets delete NAME...` | the project's datasets (`upload [--format csv\|nmzd\|text]`: section 7) |
 | `datasets derive NEW --from OLD --columns-file FILE` | a new dataset on the server: OLD (CSV) with FILE's columns replacing those of the same names or added; OLD unchanged |
 | `models grow [NAME] --add N [--as NEW]` | N Transformer blocks added after the last, each passing its input through: the same outputs, and training goes on from there; a new version, or the new model NEW (locally NAME is a file, default `-m`) |
@@ -528,7 +528,7 @@ Activations: `linear sigmoid tanh relu leaky_relu[=ALPHA] softmax` (and
 `gelu`, `gelu_tanh` in Transformer blocks). Inits: `auto xavier he`
 `orthogonal` (`auto`: He before relu, Xavier otherwise; orthogonal recurrent
 weights). The whole grammar: the library's
-[DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/DESIGN.md).
+[DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.2.0/docs/DESIGN.md).
 
 **Presets** are files of `new`'s arguments, one per line (`#` lines are
 comments: what the preset is for and the reason for each choice), in the
@@ -1096,7 +1096,7 @@ beside regression outputs with heads, e.g. `--loss "mse:0-1,bce:2"`
 
 ## Limitations
 
-Stated as they are in 2.1.0:
+Stated as they are in 2.2.0:
 
 * **Numbers in sequence** (`new 32x4 16:lstm 16:last 1`) feed recurrent and
   Transformer layers (with `D:proj` before the blocks); text models

@@ -104,7 +104,7 @@ per event, in logfmt:
 ```
 ts=2026-12-12T13:16:09Z level=info event=accounts mode=tokens users=0 tokens=0 projects=1 file=/home/me/nmz-test/state/accounts.json
 ts=2026-12-12T13:16:09Z level=info event=store models=0 datasets=0 models_dir=/home/me/nmz-test/state/models datasets_dir=/home/me/nmz-test/state/datasets
-ts=2026-12-12T13:16:09Z level=info event=start version=2.1.0 build="9ee39b9 2026-12-12" protocol=1.1 library=2.1.0 library_build="81b9660 2026-12-12" device=cpu cuda="no CUDA module: libneuromz_cuda.so is not next to the program (/usr/local/bin); the NeuroMZ package has it there (from source: configure with -DNMZ_CUDA=ON), or set cuda_module to its folder" auth=tokens tokens=1 max_concurrent=1 config=/home/me/nmz-test/server.conf
+ts=2026-12-12T13:16:09Z level=info event=start version=2.1.0 build="9ee39b9 2026-12-12" protocol=1.1 library=2.1.0 library_build="81b9660 2026-12-12" device=cpu cuda="no CUDA module: libneuromz_cuda.so is not next to the program (/usr/local/bin); the NeuroMZ CUDA package has it there (from source: configure with -DNMZ_CUDA=ON), or set cuda_module to its folder" auth=tokens tokens=1 max_concurrent=1 config=/home/me/nmz-test/server.conf
 ts=2026-12-12T13:16:09Z level=info event=listen address=127.0.0.1 port=6769 protocol=1.0
 ```
 
@@ -290,6 +290,7 @@ The keys you are most likely to change (defaults from `--print-config`):
 | `[jobs] max_concurrent`, `queue_size`, `max_held`, `max_held_per_user` | 2, 16, 1000, 100 | jobs at once; jobs waiting; batch jobs held past the queue's limits, server-wide and per user |
 | `[jobs] keep_finished_hours`, `dir` | 0, state path | how long finished jobs stay listed (0: until `jobs delete` or `jobs prune`); the queue on disk |
 | `[limits] max_epochs` | 10000 | the epochs of one job |
+| `[limits] max_generate_count` | 64 | the texts or images of one `generate` (`--count`); more are refused at once, saying the limit |
 | `[limits] max_frame_mb`, `max_message_mb` | 4, 256 | the largest frame a client sends; the largest request or answer that goes as a stream when it does not fit a frame (a long text, a large sample or answer; 0 = none) |
 | `[logging] level`, `file`, `audit_file` | `info`, stderr, state path | the log; logins and admin actions |
 
@@ -693,7 +694,10 @@ Jobs on server 127.0.0.1:6769 (7 in all, newest first):
   ... more: --limit N shows more
 ```
 
-`jobs retry ID` runs a failed, cancelled or interrupted job again.
+`jobs retry ID...` runs a failed, cancelled or interrupted job again. `jobs cancel`, `jobs retry`
+and `batch show|cancel|delete` act on every id given, each reported in turn; a job
+already cancelled (cancelling the job ahead of it on its model cancels it too) counts
+as cancelled.
 
 ### The queue survives a restart
 
@@ -979,7 +983,7 @@ error: server 127.0.0.1:6769: unavailable: this server has no usable GPU: nothin
 
 $ neuromz --device cuda -m iris predict 5.1 3.5 1.4 0.2
 => server 127.0.0.1:6769 (test)
-error: server 127.0.0.1:6769: unavailable: the cuda device is not available on this server: no CUDA module: libneuromz_cuda.so is not next to the program (/usr/local/bin); the NeuroMZ package has it there (from source: configure with -DNMZ_CUDA=ON), or set cuda_module to its folder
+error: server 127.0.0.1:6769: unavailable: the cuda device is not available on this server: no CUDA module: libneuromz_cuda.so is not next to the program (/usr/local/bin); the NeuroMZ CUDA package has it there (from source: configure with -DNMZ_CUDA=ON), or set cuda_module to its folder
 ```
 
 ## 11. As a service
