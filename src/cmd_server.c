@@ -779,14 +779,7 @@ static int job_op(cli_state *st, const char *op, const char *id, const char *ver
             if (total > ng) printf(" of %lld", total);
             printf(" (`jobs output %s` ranks them)\n", id);
         }
-        { /* its own time (the list's "done in"), with the setup's share: the setup alone reads as the job's */
-            double el = 0;
-            int has_su = nmzp_get_num(rp.v, "setup_s", &su);
-            if (nmzp_get_num(nmzp_get(rp.v, "progress"), "elapsed_s", &el))
-                printf("           time: %s%s%s\n", CLI_DUR(el), has_su ? ", of it setup (model and data) " : "",
-                       has_su ? CLI_DUR(su) : "");
-            else if (has_su) printf("           setup (model and data): %s\n", CLI_DUR(su));
-        }
+        if (nmzp_get_num(rp.v, "setup_s", &su)) printf("           setup (model and data): %s\n", CLI_DUR(su));
     } else if (!strcmp(op, "jobs.status")) {
         double su = 0;
         if (nmzp_get_num(rp.v, "setup_s", &su))
@@ -858,6 +851,21 @@ static int has_cap(cli_state *st, const char *cap, const char *what) {
         return 0;
     }
     return 1;
+}
+
+/* jobs cancel ID...: each job cancelled and reported in turn (one the server refuses, with its reason); 0 when every
+ * one was */
+static int cancel_jobs(cli_state *st, int n, char **ids) {
+    int k, ok = 0;
+    for (k = 0; k < n; k++) {
+        cli_json_begin_obj(ids[k]);
+        ok += !job_op(st, "jobs.cancel", ids[k], "Cancelling job");
+        cli_json_end_obj();
+    }
+    if (n > 1) printf("%d of %d job(s) cancelled\n", ok, n);
+    cli_json_int("cancelled", ok);
+    cli_json_int("jobs", n);
+    return ok == n ? 0 : 1;
 }
 
 static int delete_jobs(cli_state *st, int n, char **ids, int batches) {
@@ -1023,7 +1031,7 @@ static int c_jobs(cli_state *st, int argc, char **argv) {
     if (argc < 3) return cli_fail(JOBS_USAGE "%s", "");
     if (!strcmp(sub, "show") && follow) return remote_jobs_follow(st, argv[2]); /* the progress, live, to the end */
     if (!strcmp(sub, "show")) return job_op(st, "jobs.status", argv[2], "Job");
-    if (!strcmp(sub, "cancel")) return job_op(st, "jobs.cancel", argv[2], "Cancelling job");
+    if (!strcmp(sub, "cancel")) return cancel_jobs(st, argc - 2, argv + 2);
     if (!strcmp(sub, "retry")) return job_op(st, "jobs.retry", argv[2], "Queued again: job");
     if (!strcmp(sub, "pause") || !strcmp(sub, "resume")) {
         if (!has_cap(st, "job-queue", !strcmp(sub, "pause") ? "jobs pause" : "jobs resume")) return 1;

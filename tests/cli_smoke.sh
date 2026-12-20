@@ -338,6 +338,7 @@ check 0 "in this order for epoch 1, then in a new order every epoch" "$B" --verb
 check 1 "is for jobs on a neuromz-server" "$B" -m "$T/st.nmz" train "$T/m1.csv" --detach
 check 1 "is a neuromz-server.s command" "$B" batch list
 check 1 "^error: .release. is a neuromz-server.s command; this is local mode" "$B" release
+check 1 "^error: .jobs cancel. is a neuromz-server.s command; this is local mode" "$B" jobs cancel j1 j2
 check 0 "^usage: neuromz \[OPTIONS\]" "$B" options   # help lists it: a command too
 check 0 "usage: jobs list" "$B" help jobs
 check 0 "usage: batch create" "$B" help batch
@@ -1366,8 +1367,15 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     "$B" --profile srv -m sm-pw train examples/xor.csv "$T/m1.csv" examples/xor.csv --inputs 0-1 --targets 2 --epochs 2 \
         --stages --detach >"$T/pw.out" 2>&1
     check 0 "^Job j[0-9]* (train) is queued on .* (after j[0-9]*); detached" cat "$T/pw.out"   # a waiting stage: the job it runs after
-    for j in $PWB; do "$B" --profile srv jobs cancel "$j" >/dev/null 2>&1; done
+    # jobs cancel A B: every job given, each reported; non-zero when the server refuses one
+    check 0 "^2 of 2 job(s) cancelled$" "$B" --profile srv jobs cancel $PWB
+    cp "$T/out" "$T/pwc.out"
+    for j in $PWB; do check 0 "^Cancelling job $j:$" cat "$T/pwc.out"; done
     "$B" --profile srv jobs wait $PWB >/dev/null 2>&1   # (cancelled: their slots free)
+    check 1 "^0 of 2 job(s) cancelled$" "$B" --profile srv jobs cancel $PWB
+    cp "$T/err" "$T/pwc.err"
+    for j in $PWB; do check 0 "conflict: the job $j has already cancelled" cat "$T/pwc.err"; done
+    check 1 '"cancelled": 0, "jobs": 2' "$B" --json --profile srv jobs cancel $PWB
     check 0 "^  stage 3/3  j[0-9]*  *@stage3  *succeeded  loss [0-9.e-]*  [0-9.]*s$" "$B" --profile srv jobs wait sm-pw
     cp "$T/out" "$T/pwait.out"
     check 0 "^Plan of model sm-pw on .*: 3 stages (batch b[0-9]*), [0-3] done" cat "$T/pwait.out"
@@ -1491,7 +1499,11 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 1 "jobs move ID --first" "$B" --profile srv jobs move "$QB"
     check 0 "^Resumed job $QB" "$B" --profile srv jobs resume "$QB"
     check 1 "not paused" "$B" --profile srv jobs resume "$QB"
-    check 0 "^Cancelling job $QA" "$B" --profile srv jobs cancel "$QA"
+    check 1 "^1 of 2 job(s) cancelled$" "$B" --profile srv jobs cancel j999999 "$QA"   # the one refused, the next one cancelled
+    cp "$T/out" "$T/qac.out"
+    cp "$T/err" "$T/qac.err"
+    check 0 "^Cancelling job $QA:$" cat "$T/qac.out"
+    check 0 "not_found: no job j999999" cat "$T/qac.err"
     "$B" --profile srv jobs wait "$QB" >/dev/null 2>&1
     check 1 "only a waiting job is paused" "$B" --profile srv jobs pause "$QA"
     # AUC per bce output, checkpoints, the history in jobs show --json
@@ -1776,8 +1788,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     JW=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
     check 0 "^Job $JW (train of sm-names .* epoch .*s$" "$B" --profile srv jobs wait "$JW"
     check_not 0 " 0\.0s$" "$B" --profile srv jobs wait "$JW"   # the finished job's own time (seconds), not 0.0s
-    check 0 "^           time: [0-9.]*s, of it setup (model and data) [0-9.]*s$" "$B" --profile srv jobs show "$JW"   # the list's "done in"
-    check_not 0 "time: 0\.0s" "$B" --profile srv jobs show "$JW"
+    JWT=$("$B" --profile srv jobs list --limit 1 2>/dev/null | sed -n "s/^  $JW  *train  *succeeded  *done in \([0-9dhms .]*s\)  .*/\1/p")
+    check 0 ", ${JWT:-the list has no time}$" "$B" --profile srv jobs wait "$JW"   # the same as the list's "done in"
     check 0 "^           sample after epoch 1: Ma" "$B" --profile srv jobs show "$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')"
     check 0 "^         sample after epoch 1: Ma" "$B" --profile srv status sm-names
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4

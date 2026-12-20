@@ -113,6 +113,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   text to continue". Single quotes keep everything as written.
 - `jobs wait` on a job that has already finished prints the job's own time,
   not `0.0s`.
+- `jobs cancel A B ...` cancels every job given, not only the first: each
+  one is reported (a refused one with the server's reason), then "N of M
+  job(s) cancelled"; the exit status is 0 only when every one was. `--json`:
+  `jobs`, `cancelled`, and each cancelled job's `job` under its id.
 - The smoke test's random input no longer holds `!`: a line starting with
   one ran the rest through the system's shell, which could leave an empty
   file with a random name in the checkout.
@@ -128,9 +132,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   other columns; they are ignored, as here.
 - The per-output AUC after training was the last epoch's, not the kept
   epoch's.
-- `jobs show` of a finished job gives its time, as `jobs` does ("done in"),
-  with the setup's share: `time: 25m 20s, of it setup (model and data) 0.0s`.
-  The setup line alone (often 0.0s) read as the job's time.
 
 ## 2.1.0 — 2026-12-13
 

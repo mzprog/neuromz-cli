@@ -221,7 +221,7 @@ went back to a version. `models rename`: `model` (the new name), `renamed`
 (`from`, `to` for the model and each version). `datasets upload`: `datasets` (`file`, `name`,
 `upload_bytes`?, `upload_wire_bytes`?, `ok`). A job run with `--detach`:
 `job`, `state`, `detached`, and `error` when it failed while it prepared. `jobs wait`: `jobs`, `succeeded`, and the
-fields of what each job made. `release`: `freed_mb`, `held_mb`,
+fields of what each job made. `jobs cancel`: `jobs`, `cancelled`, and for each job cancelled its `job` under its id. `release`: `freed_mb`, `held_mb`,
 `context_released`.
 
 ```json
