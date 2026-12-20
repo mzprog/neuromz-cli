@@ -349,12 +349,13 @@ int cli_gen_diffuse_args(int argc, char **argv, const char **text, const char **
                             "[--seed N] [--count N]", a);
         if (!(val = cli_opt_value(argc, argv, &i))) return 1;
         if (!strcmp(a, "--out")) *out = val;
-        else if (!strcmp(a, "--steps") && !cli_parse_int(val, 1, 100000, &n)) return cli_fail("--steps needs a positive integer, got '%s'", val);
-        else if (!strcmp(a, "--steps")) o->steps = (int)n;
-        else if (!strcmp(a, "--guidance") && (!cli_parse_double(val, &g) || g < 0 || g > 100))
-            return cli_fail("--guidance is 0 to 100 (1: none), got '%s'", val);
-        else if (!strcmp(a, "--guidance")) o->guidance = g;
-        else if (!strcmp(a, "--seed") && !cli_parse_u64(val, &o->seed)) return cli_fail("--seed needs a non-negative integer, got '%s'", val);
+        else if (!strcmp(a, "--steps")) {
+            if (!cli_parse_int(val, 1, 100000, &n)) return cli_fail("--steps needs a positive integer, got '%s'", val);
+            o->steps = (int)n;
+        } else if (!strcmp(a, "--guidance")) {
+            if (!cli_parse_double(val, &g) || g < 0 || g > 100) return cli_fail("--guidance is 0 to 100 (1: none), got '%s'", val);
+            o->guidance = g;
+        } else if (!strcmp(a, "--seed") && !cli_parse_u64(val, &o->seed)) return cli_fail("--seed needs a non-negative integer, got '%s'", val);
         else if (!strcmp(a, "--count") && !cli_parse_int(val, 1, 1024, count)) return cli_fail("--count needs 1 to 1024 images, got '%s'", val);
     }
     if (!*out || !**out) return cli_fail("a diffusion model's generate writes a PNG: generate \"TEXT\" --out FILE.png%s", "");

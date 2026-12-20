@@ -780,7 +780,8 @@ check 1 "3 target value" "$B" -m "$T/f4.nmz" test "$T/f4.csv" --inputs a,b   # t
 # --- class labels by name: each file numbers its labels as they first appear; the model keeps its order
 cls_csv() { # cls_csv FILE "L1 L2 L3": 90 rows, the labels first in that order (cat 1,0; dog 0,1; eel and fox 0,0)
     awk -v order="$2" 'BEGIN { n = split(order, l, " "); print "x,y,label"
-        for (i = 0; i < 90; i++) { c = l[i % n + 1]; printf "%s,%s\n", c == "cat" ? "1,0" : c == "dog" ? "0,1" : "0,0", c } }' >"$1"
+        for (i = 0; i < 90; i++) { c = l[i % n + 1]; xy = "0,0"; if (c == "cat") xy = "1,0"; if (c == "dog") xy = "0,1"
+            printf "%s,%s\n", xy, c } }' >"$1"
 }
 cls_csv "$T/cls-a.csv" "cat dog eel"
 cls_csv "$T/cls-b.csv" "eel dog cat"
