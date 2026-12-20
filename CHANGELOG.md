@@ -39,6 +39,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Text to image (diffusion): `new "join( text 40 256:embed + image 3x32x32
+  256:patch:k=4 )" 256:attn=full ... 3:unpatch:k=4 3:out --diffusion` (`help
+  new diffusion`); `train`, `test` and `--val-file` on a CSV of `text` and
+  `image` (the noise drawn for each row from `--seed`; test: the mse of the
+  predicted noise); `generate "TEXT" --out img.png [--steps 50] [--guidance
+  3] [--seed N] [--count N]`; `show` gives its diffusion settings; locally
+  and on a server (capability `diffusion`).
+- `--loss mse` for image outputs (l1 stays their default).
 - Image-to-image models (denoising): `new ... C:out`, `--loss l1`;
   `train` and `test --noise N` (a CSV of images, Gaussian noise of sigma N on
   0..255, from `--seed`), PSNR in training and test (and the noisy input's;

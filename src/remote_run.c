@@ -23,7 +23,8 @@ int r_test(cli_state *st, int argc, char **argv) {
     cli_data_defaults(&d);
     if (!need_model(st) || model_info(st, &info)) return 1;
     kind = data_kind(&info);
-    img_out = image_output(&info);
+    d.diffusion = is_diffusion(&info);
+    img_out = image_output(&info) && !d.diffusion; /* (a denoiser: its noise given) */
     reply_free(&info);
     for (i = 1; i < argc; i++) {
         int dr = cli_is_option(argv[i]) ? cli_data_option(argc, argv, &i, &d) : 0;
@@ -45,10 +46,13 @@ int r_test(cli_state *st, int argc, char **argv) {
     }
     d.header = header;
     if (!spec) return cli_fail("usage: test DATA [--limit N] [--batch N] [--out FILE.csv]%s", NULL);
+    if (d.diffusion && out_path)
+        return cli_fail("--out: test of a diffusion model gives its mse; generate \"TEXT\" --out FILE.png writes an image%s", "");
     if (img_out && out_path)
         return cli_fail("--out: test of an image-output model gives its metrics; generate --image writes an image%s", "");
     if (img_out && !(d.noise > 0))
         return cli_fail("test of an image-output model needs --noise N, the noise it removes (sigma on 0..255)%s", "");
+    if (d.noise > 0 && d.diffusion) return cli_fail("--noise: a diffusion model draws its own noise (--seed N picks it)%s", "");
     if (d.noise > 0 && !img_out) return cli_fail("--noise is for an image-output model (C:out)%s", "");
     if (batch > 0 && ((remote_client(st) && fetch_caps(st)) || need_cap(st, "test-batch", "test --batch"))) return 1;
     if (selection_caps(st, &d) || remote_data(st, spec, 1, kind, ds, sizeof ds)) return 1;
@@ -99,6 +103,14 @@ int r_test(cli_state *st, int argc, char **argv) {
         nmzp_get_int(rp.v, "samples", &n);
         nmzp_get_num(rp.v, "loss", &loss);
         nmzp_get_num(rp.v, "accuracy", &acc);
+        if (d.diffusion) { /* the mse of the predicted noise */
+            printf("Tested on %s: %lld image%s%s\n  mse %.6g (the predicted noise, seed %llu)\n", spec, n, CLI_S(n),
+                   cli_remote_on(st, dev ? dev : NULL), loss, (unsigned long long)d.noise_seed);
+            cli_json_int("samples", n);
+            cli_json_num("loss", loss);
+            reply_free(&rp);
+            return 0;
+        }
         if (img_out) { /* L1 and PSNR, the noisy inputs' PSNR */
             double psnr = NAN, in_psnr = NAN;
             nmzp_get_num(rp.v, "psnr", &psnr);
@@ -465,6 +477,48 @@ static int r_generate_image(cli_state *st, int argc, char **argv, const reply *i
     return rc;
 }
 
+/* a diffusion model's: "TEXT" there, the images it gives back into --out's files */
+static int r_generate_diffusion(cli_state *st, int argc, char **argv, const reply *info) {
+    const nmzp_val *sh = nmzp_get(info->v, "image_output"), *imgs;
+    const char *text, *out;
+    nmz_diffuse_opts o;
+    long count;
+    long long c = 0, h = 0, w = 0;
+    int rc;
+    req r;
+    reply rp;
+    if (cli_gen_diffuse_args(argc, argv, &text, &out, &o, &count) || need_cap(st, "diffusion", "generate of a diffusion model"))
+        return 1;
+    begin(&r, "models.generate");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    if (*text) nmzp_mw_kstr(&r.w, "prime", text);
+    nmzp_mw_kint(&r.w, "steps", o.steps);
+    nmzp_mw_kfloat(&r.w, "guidance", o.guidance);
+    nmzp_mw_kint(&r.w, "seed", (long long)o.seed);
+    nmzp_mw_kint(&r.w, "count", count);
+    device_arg(st, &r.w);
+    if (remote_call(st, &r, &rp) != 0) {
+        rc = server_error(st, &rp);
+        reply_free(&rp);
+        return rc;
+    }
+    nmzp_int(nmzp_at(sh, 0), &c);
+    nmzp_int(nmzp_at(sh, 1), &h);
+    nmzp_int(nmzp_at(sh, 2), &w);
+    imgs = nmzp_get(rp.v, "images");
+    if (!imgs || imgs->type != NMZP_ARRAY || (long)imgs->n != count) {
+        rc = cli_fail("the server sent no images%s", "");
+    } else {
+        const unsigned char *png[1024];
+        size_t len[1024], k;
+        for (k = 0, rc = 0; k < imgs->n && !rc; k++)
+            if (!(png[k] = nmzp_bin(imgs->items[k], &len[k]))) rc = cli_fail("the server sent no images%s", "");
+        if (!rc) rc = cli_gen_write_images(NULL, png, len, count, (int)c, (int)h, (int)w, out, &o, cli_remote_on(st, nmzp_get_str(rp.v, "device")));
+    }
+    reply_free(&rp);
+    return rc;
+}
+
 int r_generate(cli_state *st, int argc, char **argv) {
     static const struct {
         const char *flag, *key;
@@ -488,7 +542,9 @@ int r_generate(cli_state *st, int argc, char **argv) {
         reply info;
         int img_out, rc = 0;
         if (model_info(st, &info)) return 1;
-        if ((img_out = image_output(&info))) rc = r_generate_image(st, argc, argv, &info); /* an image to a file */
+        if ((img_out = image_output(&info)))
+            rc = is_diffusion(&info) ? r_generate_diffusion(st, argc, argv, &info) /* "TEXT" to images */
+                                     : r_generate_image(st, argc, argv, &info); /* an image to a file */
         reply_free(&info);
         if (img_out) return rc;
     }

@@ -101,6 +101,8 @@ static int r_new(cli_state *st, int argc, char **argv) {
     reply rp;
     char name[80] = "", ds[96];
     int i, rc = 1, overwrite = 0, named = 0;
+    for (i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--diffusion") && need_cap(st, "diffusion", "new --diffusion")) return 1;
     begin(&r, "models.create");
     nmzp_mw_key(&r.w, "args");
     nmzp_mw_arr(&r.w);
@@ -593,7 +595,7 @@ static const char *const k_known_caps[] = {
     "gpu-driver",     "nmzd-f64",       "upload-zstd",    "generate-2",      "generate-stream",   "model-cache",
     "train-updates",  "job-phases",     "checkpoint-minutes", "train-plans", "train-accumulate", "train-resume",
     "train-sample",   "test-batch",       "model-copy",     "jobs-prune",      "importance-groups", "output-accuracy",
-    "class-match",
+    "class-match",    "diffusion",
     NULL};
 
 int cli_server_lacks(cli_state *st, char *out, size_t n) {
@@ -698,10 +700,8 @@ void put_selection(nmzp_mw *w, const cli_data_opts *d) {
     if (d->inputs) nmzp_mw_kstr(w, "inputs", d->inputs);
     if (d->targets) nmzp_mw_kstr(w, "targets", d->targets);
     if (d->resize) nmzp_mw_kbool(w, "resize", 1);
-    if (d->noise > 0) { /* an image-output model's noisy inputs, and their draws */
-        nmzp_mw_kfloat(w, "noise", d->noise);
-        nmzp_mw_kint(w, "noise_seed", (long long)d->noise_seed);
-    }
+    if (d->noise > 0) nmzp_mw_kfloat(w, "noise", d->noise); /* an image-output model's noisy inputs */
+    if (d->noise > 0 || d->diffusion) nmzp_mw_kint(w, "noise_seed", (long long)d->noise_seed); /* their draws, a diffusion model's */
     if (!d->windowed) return;
     nmzp_mw_key(w, "window");
     nmzp_mw_map(w);
@@ -739,6 +739,8 @@ int selection_caps(cli_state *st, const cli_data_opts *d) {
     if (d->resize && need_cap(st, "image-text", "--resize"))
         return 1;
     if (d->noise > 0 && need_cap(st, "image-output", "--noise"))
+        return 1;
+    if (d->diffusion && need_cap(st, "diffusion", "a diffusion model's data"))
         return 1;
     return 0;
 }
@@ -1112,6 +1114,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
     if (!need_model(st) || model_info(st, &info)) return 1;
     kind = data_kind(&info);
     ce = cross_entropy(&info);
+    d.diffusion = is_diffusion(&info);
     nmzp_get_int(nmzp_get(info.v, "config"), "epochs", &def_epochs);
     reply_free(&info);
     if (!(specs = calloc((size_t)argc + 1, sizeof *specs))) return cli_fail("out of memory%s", NULL);
@@ -1350,7 +1353,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
     if (shuffle_files) nmzp_mw_kbool(&r.w, "shuffle_files", 1);
     if (shuffle_from > 0) nmzp_mw_kint(&r.w, "shuffle_files_from", shuffle_from); /* a curriculum */
     if (seed >= 0) nmzp_mw_kint(&r.w, "seed", seed);
-    d.noise_seed = seed >= 0 ? (uint64_t)seed : 1; /* --noise's draws: as a local run's */
+    d.noise_seed = seed >= 0 ? (uint64_t)seed : 1; /* --noise's (a diffusion model's) draws: as a local run's */
     if (norm_from) nmzp_mw_kstr(&r.w, "normalize_from", nfds);
     if (groups) nmzp_mw_kstr(&r.w, "normalize_groups", groups);
     put_selection(&r.w, &d);

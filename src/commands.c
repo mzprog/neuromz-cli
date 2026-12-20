@@ -373,6 +373,8 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
     int c, h, w;
     const char *image = NULL;
     memset(a, 0, sizeof *a); /* first: the callers free a->ids, a->tgt and a->image even when this fails */
+    if (nmz_net_diffusion(st->net, NULL)) /* its rows (a noisy image, a step) are made as it trains */
+        return fail("a diffusion model has no trace of a text: use train, test and generate%s", "");
     a->o = *nmz_net_train_config(st->net);
     a->unit = -1;
     a->layer = -1;
@@ -1242,7 +1244,9 @@ static const cmd k_cmds[] = {
      "    new 12x5 32:proj 32 32:last 1                   series\n"
      "    new text 320 64:embed 64 96:out                 text\n"
      "    new 'join( image 3x32x32 64:patch:k=4 + text 40 64:embed )' 64:attn=prefix 96:out   text about an image\n"
-     "  Types: numbers, image, series, text, join\n"
+     "    new 'join( text 40 64:embed + image 3x32x32 64:patch:k=4 )' 64:attn=full 3:unpatch:k=4 3:out --diffusion\n"
+     "                                                    text to image\n"
+     "  Types: numbers, image, series, text, join, diffusion\n"
      "  More: help new <type>"},
     {"show", cmd_show, "show [weights [--out FILE.csv] | filters | vocab | params | device | storage [--detail] [--user U] | gates [--text T | --data FILE] | attention [--text T | --data FILE] | sample N [--data SPEC] [--inputs SPEC] [--window W ...] | importance --data FILE [--groups SPEC|@FILE] [--repeats N] [--seed N] [--sample N]]",
      "Describe the network; `storage` (on a server) is what you keep there against your quota: models,\n"
@@ -1310,7 +1314,7 @@ static const cmd k_cmds[] = {
      "Loss and accuracy on a dataset (`mnist` = the 10 000 test images), a confusion matrix for a classifier,\n"
      "  each head's loss for a heads model; --out FILE: every row's predictions beside its targets (%.9g).\n"
      "  An image output (C:out): --noise N, the images with noise of sigma N in: L1, the model's PSNR and the\n"
-     "  noisy input's PSNR (dB).\n"
+     "  noisy input's PSNR (dB). A diffusion model: the mse of the predicted noise (--seed N: its draws).\n"
      "  --batch N: N rows (text: sequences) a pass, the memory of a pass grows with it (the same loss).\n"
      "  Remotely --detach makes it a job and returns (`jobs wait ID` prints the loss)."},
     {"predict", cmd_predict, "predict X1 ... Xn  |  predict --rows FILE|-  |  predict --sample N [--data SPEC]  |  predict --data FILE [--out FILE.csv] [--limit N]",
@@ -1388,7 +1392,9 @@ static const cmd k_cmds[] = {
      "  An image model (`help new join`): --image FILE (a PNG) writes the text about it, from TEXT if given\n"
      "  (generate --image cat.png \"What color is the cat?\"), and stops at the text's end (not printed);\n"
      "  --resize: an image of another size is fitted (`help new join`).\n"
-     "  An image output (C:out): generate --image IN.png --out OUT.png [--resize] writes the image it gives."},
+     "  An image output (C:out): generate --image IN.png --out OUT.png [--resize] writes the image it gives.\n"
+     "  A diffusion model: generate \"TEXT\" --out img.png [--steps 50] [--guidance 3] [--seed N] [--count N]\n"
+     "  (`help new diffusion`)."},
     {"chat", cmd_chat, "chat [--say TEXT ...] [--length N] [--temperature X] [--top-k K] [--seed S]",
      "A conversation with a text model (characters or BPE tokens) in the format it was trained on, stored with\n"
      "  the model: set chat-user \"User said:\\n\" chat-agent \"Agent said:\\n\" (or new ... --chat-user TEXT\n"
@@ -1457,7 +1463,7 @@ static const cmd k_cmds[] = {
      "  e.g. set lr 0.005 batch 16, set temperature 0.5 end \"_done_\"."},
     {"reinit", cmd_reinit, "reinit [SEED]", "Start over with new random weights (without SEED, a random seed; printed, so the weights can be made again)."},
     {"clear", cmd_clear, "clear", "Unload the current network."},
-    {"help", cmd_help, "help [COMMAND]  |  help new TYPE", "Show help: the commands, one in full, or new's layers and options for a type of\n  network (numbers, image, series, text)."},
+    {"help", cmd_help, "help [COMMAND]  |  help new TYPE", "Show help: the commands, one in full, or new's layers and options for a type of\n  network (numbers, image, series, text, join, diffusion)."},
     {"version", cmd_version, "version [--full]", "The program's version; --full: the builds of the program, library and protocol."},
     {"options", cmd_options, "options", "The global options (-m, -o, --json, --verbose, --profile, ...); the same as `help options`."},
     {"quit", cmd_quit, "quit", "Leave the shell (also: exit, Ctrl-D)."},
@@ -1703,13 +1709,26 @@ static const struct {
      "  another size is refused; with --resize (train, test, generate) it is scaled to fit, its aspect kept, the\n"
      "  rest its edge colour. generate --image FILE [TEXT] writes the text about FILE and stops at its end.\n"
      "  In a shell, quote the join (its parentheses); in neuromz's own shell, as you like."},
+    {"diffusion", "new join( text LENGTH D:embed + image CxHxW D:patch:k=K ) LAYER... C:unpatch:k=K C:out --diffusion",
+     "Text to image: the model learns to remove noise from an image, given its text.\n"
+     "    new 'join( text 40 256:embed + image 3x32x32 256:patch:k=4 )' 256:attn=full 256:attn=full 3:unpatch:k=4 3:out --diffusion\n"
+     "    join( ... )  the text and the image, in either order (`help new join`); --diffusion adds the timestep\n"
+     "    LAYER...     blocks D:attn=full: every position sees the text, the image and the timestep\n"
+     "    C:unpatch:k=K  the image's positions laid out as the image (K and C as the image's; the others dropped)\n"
+     "    C:out        the image: the noise the model predicts (loss mse; --loss l1 too)\n"
+     "  --diffusion stores 1000 steps, the cosine schedule and a 10% share of rows trained with an empty text.\n"
+     "  Data: a CSV with columns text and image; each use of a row adds noise of a random step (--seed picks it;\n"
+     "  test and the validation: the same noise each time) and the loss is the mse of the predicted noise.\n"
+     "  generate \"TEXT\" --out img.png [--steps 50] [--guidance 3] [--seed N] [--count N, {n} in --out]: DDIM\n"
+     "  from noise; --guidance G: empty + G*(text - empty) each step, 1 = the text's pass alone."},
 };
 
 static const char k_new_options_help[] =
     "  Options of every type:\n"
     "    --seed N (without it, new random weights each time)   --explain: one line per choice, with why\n"
     "    --name NAME [--overwrite]: locally written to NAME.nmz, on a server a model of its store (-o FILE: a file)\n"
-    "    --loss mse|ce|huber[:delta=D]|gauss|bce|heads (e.g. mse:0-1,bce:2)|l1 (an image output's, its only one)\n"
+    "    --loss mse|ce|huber[:delta=D]|gauss|bce|heads (e.g. mse:0-1,bce:2)|l1 (an image output's: l1 or mse)\n"
+    "    --diffusion: a text-to-image model (`help new diffusion`)\n"
     "    --normalize none|minmax|zscore\n"
     "    --optimizer sgd|adam|adamw --lr X --momentum X --beta1 X --beta2 X --eps X\n"
     "    --weight-decay X --decay-all --warmup N (batches) | P% (of the run's updates)\n"
@@ -1798,7 +1817,7 @@ void cli_print_help(const char *topic, const char *sub) {
                 return;
             }
         if (topic && !strcmp(topic, "new"))
-            fprintf(stderr, "error: no help for new '%s'\nhint: the types are numbers, image, series, text\n", sub);
+            fprintf(stderr, "error: no help for new '%s'\nhint: the types are numbers, image, series, text, join, diffusion\n", sub);
         else
             fprintf(stderr, "error: no help for '%s %s'\nhint: `help %s`\n", topic, sub, topic);
         g_help_failed = 1;

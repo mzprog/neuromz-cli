@@ -607,7 +607,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
         fail("out of memory%s", NULL);
         goto out;
     }
-    if (nmz_net_image_output(st->net, NULL, NULL, NULL) && !(d.noise > 0)) {
+    if (nmz_net_image_output(st->net, NULL, NULL, NULL) && !nmz_net_diffusion(st->net, NULL) && !(d.noise > 0)) {
         fail("an image-output model trains on noisy copies of its images: give --noise N (sigma on 0..255, e.g. 25)%s",
              "");
         goto out;
@@ -912,6 +912,25 @@ static int test_images(cli_state *st, const char *spec, cli_data_opts *d, int ba
     return 0;
 }
 
+/* test of a diffusion model: the mse of the noise it predicts, each row at its own fixed timestep and noise (--seed) */
+static int test_diffusion(cli_state *st, const char *spec, cli_data_opts *d, int batch, int out_path_given) {
+    nmz_dataset *ds = NULL;
+    double loss, acc, t0;
+    if (out_path_given) return fail("--out: test of a diffusion model gives its mse; generate \"TEXT\" --out FILE.png writes an image%s", "");
+    if (cli_load_data_ex(st, spec, 1, d, &ds)) return 1;
+    t0 = cli_now();
+    if (nmz_net_evaluate_batch(st->net, ds, batch, &loss, &acc, NULL, NULL) != NMZ_OK) {
+        nmz_dataset_free(ds);
+        return lib_fail("test");
+    }
+    printf("Tested on %s: %d image%s (%s)\n  mse %.6g (the predicted noise, seed %llu)\n", spec, ds->n_samples,
+           CLI_S(ds->n_samples), CLI_DUR(cli_now() - t0), loss, (unsigned long long)d->noise_seed);
+    cli_json_int("samples", ds->n_samples);
+    cli_json_num("loss", loss);
+    nmz_dataset_free(ds);
+    return 0;
+}
+
 static int is_forecast_loss(const nmz_net *net) {
     nmz_loss k = nmz_net_loss_kind(net);
     return k == NMZ_LOSS_HUBER || k == NMZ_LOSS_GAUSSIAN_NLL || k == NMZ_LOSS_HEADS;
@@ -960,6 +979,7 @@ int cmd_test(cli_state *st, int argc, char **argv) {
     if (!spec)
         return fail("usage: test DATA [--limit N] [--batch N] [--out FILE.csv]   DATA = FILE.csv, FILE.nmzd, mnist (= test "
                     "set), or an IDX file%s", NULL);
+    if (nmz_net_diffusion(st->net, NULL)) return test_diffusion(st, spec, &d, (int)batch, out_path != NULL);
     if (nmz_net_image_output(st->net, NULL, NULL, NULL)) return test_images(st, spec, &d, (int)batch, out_path != NULL);
     if (cli_load_data_ex(st, spec, 1, &d, &ds)) return 1;
     t0 = cli_now();

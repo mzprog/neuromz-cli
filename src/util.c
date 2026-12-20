@@ -139,6 +139,7 @@ static int file_exists(const char *p) {
 }
 
 static int check_fit(cli_state *st, const char *spec, int inputs_only, int learn, nmz_dataset **out);
+static int load_diffusion(cli_state *st, const char *spec, const cli_data_opts *d, nmz_dataset **out);
 static int load_data(cli_state *st, const char *spec, int want_test, int limit, int header, int seq_len, int learn,
                      nmz_dataset **out);
 
@@ -189,6 +190,12 @@ static int load_data(cli_state *st, const char *spec, int want_test, int limit, 
                      nmz_dataset **out) {
     nmz_status s;
     *out = NULL;
+    if (st->net && nmz_net_diffusion(st->net, NULL)) { /* text,image rows */
+        cli_data_opts d;
+        cli_data_defaults(&d);
+        d.limit = limit;
+        return load_diffusion(st, spec, &d, out);
+    }
     if (st->net && nmz_net_is_sequence(st->net)) { /* text: the model's vocabulary (or tokenizer) and item mode */
         nmz_text_opts to = nmz_text_defaults();
         const nmz_vocab *v = nmz_net_vocab(st->net);
@@ -629,6 +636,21 @@ static int load_images(cli_state *st, const char *spec, const cli_data_opts *d, 
     return 0;
 }
 
+/* a diffusion model's data: a CSV with a text and an image column; each read of a row draws its timestep and noise
+ * from d->noise_seed (the command's --seed) */
+static int load_diffusion(cli_state *st, const char *spec, const cli_data_opts *d, nmz_dataset **out) {
+    nmz_text_opts to = nmz_text_defaults();
+    if (!cli_is_csv(spec)) return cli_fail("a diffusion model reads a CSV of text,image rows; '%s' is not a .csv", spec);
+    if (d->noise > 0) return cli_fail("--noise: a diffusion model draws its own noise (--seed N picks it)%s", "");
+    if (cli_data_used(d)) return cli_fail("--inputs, --targets and --window: a diffusion model reads a CSV's text and image columns%s", "");
+    to.image_resize = d->resize;
+    if (nmz_dataset_load_diffusion(out, spec, st->net, &to, d->noise_seed) != NMZ_OK) return cli_lib_fail("cannot read data");
+    if ((*out)->invalid_utf8)
+        fprintf(stderr, "warning: %s: %zu invalid UTF-8 byte(s) were read as U+FFFD\n", spec, (*out)->invalid_utf8);
+    if (d->limit > 0) nmz_dataset_truncate(*out, d->limit);
+    return 0;
+}
+
 int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_data_opts *d, nmz_dataset **out) {
     nmz_table *t = NULL;
     nmz_select sel = nmz_select_defaults();
@@ -640,6 +662,7 @@ int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_d
     if (!strcmp(spec, "mnist") || !strncmp(spec, "mnist:", 6) || !strcmp(spec, "cifar10") || !strncmp(spec, "cifar10:", 8) ||
         ends_with(spec, "idx3-ubyte"))
         special = 1;
+    if (st->net && nmz_net_diffusion(st->net, NULL)) return load_diffusion(st, spec, d, out);
     if (st->net && nmz_net_image_output(st->net, NULL, NULL, NULL)) return load_images(st, spec, d, out);
     if (d->noise > 0) return cli_fail("--noise is for an image-output model (C:out)%s", "");
     if (st->net && nmz_net_is_sequence(st->net) && cli_is_csv(spec)) { /* rows of a text model */

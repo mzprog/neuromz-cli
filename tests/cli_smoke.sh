@@ -604,9 +604,29 @@ check 1 "needs --image FILE and --out FILE.png" "$B" -m "$T/den.nmz" generate --
 check 1 "'--length': an image-output model's generate takes" "$B" -m "$T/den.nmz" generate --image tests/data/img/red-left.png --out "$T/x.png" --length 3
 check 1 "--noise needs the noise's sigma" "$B" -m "$T/den.nmz" test tests/data/img/caps.csv --noise 300
 check 1 "--noise is for an image-output model" "$B" -m "$T/img.nmz" test "$T/img.csv" --noise 25
+# text to image: --diffusion, unpatch, the noise drawn for each row, test's mse, generate "TEXT" --out (DDIM)
+check 0 "unpatch 3x4x4" "$B" new "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8:attn=full 3:unpatch:k=2 3:out --diffusion --seed 1 -o "$T/dif.nmz"
+check 0 "diffusion  *1000 steps, cosine" "$B" new --explain "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8:attn=full 3:unpatch:k=2 3:out --diffusion
+check 0 "Trained 2 epochs" "$B" -m "$T/dif.nmz" train tests/data/img/caps.csv --val-file tests/data/img/caps.csv --epochs 2 --seed 2 -o "$T/dif.nmz"
+check 0 "mse [0-9.]* (the predicted noise, seed 3)" "$B" -m "$T/dif.nmz" test tests/data/img/caps.csv --seed 3
+check 0 "^Wrote $T/dif.png (3x4x4, seed 1, 5 steps, guidance 3)$" "$B" -m "$T/dif.nmz" generate "red left" --out "$T/dif.png" --steps 5 --seed 1
+check 0 "^Wrote $T/dif-2.png (3x4x4, seed 1, 5 steps, guidance 3)$" "$B" -m "$T/dif.nmz" generate "red left" --out "$T/dif-{n}.png" --steps 5 --seed 1 --count 2
+check 0 "" cmp "$T/dif.png" "$T/dif-1.png"   # image 1 of 2 is the one image of the seed
+check 0 "guidance 1)" "$B" -m "$T/dif.nmz" generate "" --out "$T/dif-g1.png" --steps 5 --guidance 1
+check 0 "diffusion  *1000 timesteps" "$B" -m "$T/dif.nmz" show
+check 1 "put {n}" "$B" -m "$T/dif.nmz" generate "red left" --out "$T/dif.png" --count 2
+check 1 "generate writes a PNG" "$B" -m "$T/dif.nmz" generate "red left"
+check 1 "'--image': a diffusion model's generate takes" "$B" -m "$T/dif.nmz" generate "red left" --image tests/data/img/red-left.png --out "$T/x.png"
+check 1 "longer than the model's text length of 12" "$B" -m "$T/dif.nmz" generate "a text far too long" --out "$T/x.png"
+check 1 "draws its own noise" "$B" -m "$T/dif.nmz" train tests/data/img/caps.csv --noise 25 --epochs 1
+check 1 "no trace of a text" "$B" -m "$T/dif.nmz" trace --sample 1 --data tests/data/img/caps.csv
+check 1 "write D:attn=full" "$B" new "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8 3:unpatch:k=2 3:out --diffusion -o "$T/x.nmz"
+check 1 "is a diffusion model: add --diffusion" "$B" new "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8:attn=full 3:unpatch:k=2 3:out
+check 1 "unpatch lays out as many" "$B" new "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8:attn=full 3:unpatch:k=4 3:out --diffusion
 check 1 "'3:out': the image reaching it has 4 channels (from 4:conv); write 4:out" "$B" new 3x4x4 4:conv:k=3 3:out
 check 1 "--loss l1 is for an image output" "$B" new 2 4 1 --loss l1
-check 1 "--loss: an image output trains with l1" "$B" new 3x4x4 res\( 4:conv:k=3 3:conv:k=3 \) 3:out --loss mse
+check 1 "--loss: an image output trains with l1 or mse" "$B" new 3x4x4 res\( 4:conv:k=3 3:conv:k=3 \) 3:out --loss huber
+check 0 "loss  *mse" "$B" new --explain 3x4x4 res\( 4:conv:k=3 3:conv:k=3 \) 3:out --loss mse
 check 1 "res( ... ) is not closed" "$B" new 3x4x4 res\( 4:conv:k=3 3:out
 check 1 "join: the branches end at different widths (image 16, text 8)" "$B" new "join(" image 3x4x4 16:patch:k=2 + text 12 8:embed ")" 8 96:out
 check 1 "'8:patch:k=3': the image is 4x4, not a multiple of k=3" "$B" new 1x4x4 8:patch:k=3 8 2
@@ -1272,6 +1292,17 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         "$B" --json --profile srv -m sm-den train tests/data/img/caps.csv --val-file tests/data/img/caps.csv --noise 25 --epochs 1 --seed 2
     check 1 "needs --noise N" "$B" --profile srv -m sm-den test tests/data/img/caps.csv
     check 1 "trains on noisy copies" "$B" --profile srv -m sm-den train tests/data/img/caps.csv --epochs 1
+    # a diffusion model on the server: the same draws (the command's --seed) and the same images as here
+    check 0 "unpatch 3x4x4" "$B" --profile srv new "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8:attn=full 3:unpatch:k=2 3:out --diffusion --seed 1 --name sm-dif
+    check 0 "Trained 2 epochs" "$B" --profile srv -m sm-dif train tests/data/img/caps.csv --val-file tests/data/img/caps.csv --epochs 2 --seed 2
+    "$B" new "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8:attn=full 3:unpatch:k=2 3:out --diffusion --seed 1 -o "$T/dif0.nmz" >/dev/null 2>&1
+    "$B" -m "$T/dif0.nmz" train tests/data/img/caps.csv --val-file tests/data/img/caps.csv --epochs 2 --seed 2 -o "$T/dif0.nmz" >/dev/null 2>&1
+    "$B" -m "$T/dif0.nmz" test tests/data/img/caps.csv --seed 3 >"$T/dif-here.txt" 2>&1
+    check 0 "$(sed -n 2p "$T/dif-here.txt")" "$B" --profile srv -m sm-dif test tests/data/img/caps.csv --seed 3   # the same draws there
+    check 0 "^Wrote $T/dif-srv-2.png (3x4x4, seed 4, 5 steps, guidance 2)" "$B" --profile srv -m sm-dif generate "blue right" --out "$T/dif-srv-{n}.png" --steps 5 --guidance 2 --seed 4 --count 2
+    "$B" -m "$T/dif0.nmz" generate "blue right" --out "$T/dif-here-{n}.png" --steps 5 --guidance 2 --seed 4 --count 2 >/dev/null 2>&1
+    check 0 "" cmp "$T/dif-srv-2.png" "$T/dif-here-2.png"   # the server's PNG, byte for byte the one made here
+    check 1 "draws its own" "$B" --profile srv -m sm-dif test tests/data/img/caps.csv --noise 25
     check 0 "^blue left$" "$B" -m "$T/jn-srv.nmz" generate --image tests/data/img/blue-left.png --seed 1 --temperature 0.1
     check 0 "Saved model sm-xor" "$B" --profile srv -m sm-xor save "$T/sm.nmz"
     check 0 "accuracy 100.0%" "$B" --profile local -m "$T/sm.nmz" test examples/xor.csv   # the server's file, here

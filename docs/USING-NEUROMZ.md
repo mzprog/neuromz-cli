@@ -364,6 +364,33 @@ PNG); `--out` is needed. On a server the images go as in *Images with
 text*, the noise is drawn there from the same seed, and `generate` brings
 back the PNG.
 
+### Text to image: diffusion
+
+A `--diffusion` model (§4) reads a text and an image and writes the image
+(`C:unpatch:k=K C:out`); its blocks are `D:attn=full`, so that every
+position sees the text, the image and the step. It trains on a CSV with a `text` and an `image`
+column (as in *Images with text*): every time a row is used it gets a random
+step t of 1000 and noise of that step, and the model learns to predict the
+noise (loss `mse`); a tenth of the training rows read an empty text, so that
+`generate` can guide. `test` (and the validation) gives the mse with noise
+fixed by `--seed`, the same every time.
+
+```sh
+neuromz new "join( text 40 256:embed + image 3x32x32 256:patch:k=4 )" 256:attn=full 256:attn=full 256:attn=full 256:attn=full 256:attn=full 256:attn=full 3:unpatch:k=4 3:out --diffusion --name shapes-gen
+neuromz -m shapes-gen train shapes/train.csv --val-file shapes/val.csv --epochs 20
+neuromz -m shapes-gen test shapes/test.csv
+neuromz -m shapes-gen generate "red circle left" --out img.png --steps 50 --guidance 3 --seed 1
+```
+
+`generate "TEXT" --out FILE.png` starts from noise and removes it in
+`--steps` steps (DDIM, default 50); the same `--seed`, the same image.
+`--guidance G` (default 3) pushes the image towards the text: each step
+runs the model with the text and with an empty one and takes
+empty + G·(text − empty); `--guidance 1` uses the text's pass alone.
+`--count N` writes N images, `{n}` in `--out` their number
+(`--out img-{n}.png`). On a server the images go as in *Images with text*
+and `generate` brings back the PNGs.
+
 ### Images with text
 
 A `join( image ... + text ... )` model (§4) trains on a CSV with an
@@ -488,7 +515,8 @@ taken is refused unless `--overwrite`.
 | pooling | `C:pool:k=K[xL][:stride=S[xT]][:avg\|:max]` — C, the channels it receives (max by default; the stride is the window unless given) |
 | `W:bn`, `W:dropout:rate=R` | batch normalisation (`W:bn[:momentum=M][:eps=E]`) and dropout; W is the width (channels) they receive. A flatten is inserted automatically before a dense layer after maps |
 | residual | `res( LAYER LAYER ... )`: y = x + f(x), f the layers in order (spaces between them, as in `join( ... )`); it keeps the width and shape it receives; the last layer is linear unless written (in a shell, quote it: `'res( 16:relu 16 )'`) |
-| image output | `C:out`, last: the image the layer before gives (C its channels; no weights), with the loss `l1`; `new 3x64x64 res( 64:conv:k=3 64:conv:k=3 64:conv:k=3 3:conv:k=3 ) 3:out`; data and `--noise`: §3, *Images out* |
+| image output | `C:out`, last: the image the layer before gives (C its channels; no weights), with the loss `l1` (`--loss mse`: the squared error); `new 3x64x64 res( 64:conv:k=3 64:conv:k=3 64:conv:k=3 3:conv:k=3 ) 3:out`; data and `--noise`: §3, *Images out* |
+| text to image | `new join( text LENGTH D:embed + image CxHxW D:patch:k=K ) LAYER... C:unpatch:k=K C:out --diffusion`: `unpatch` lays the join's image positions back out as the image (the image's shape and K; the other positions are dropped); `--diffusion` adds the timestep to the join and stores the diffusion settings (1000 steps, cosine schedule, the noise predicted, loss `mse`). Data and `generate "TEXT" --out`: §3, *Text to image* |
 | image squares | `D:patch:k=K[:pos=learned\|sin\|none][:ACT]`, first: the image's K×K squares (H and W multiples of K), each to D numbers with a learned position, then blocks of D, as in time series; the mean over the squares before the output unless `D:mean` or `D:last` is written (then dense layers may follow). `new 3x32x32 256:patch:k=16 256 256 10:softmax`; `256:attn=full` lets every square see every square (a block's default, causal, lets each see only the squares before it) |
 | time series | input `STEPSxFEATURES` (`32x4`): `D:proj[:pos=learned\|sin\|none][:ACT]` (first, optional: each step's features to the width D, with positions), `W` blocks, `W:rnn`/`W:lstm`/`W:gru`, then `W:last` or `W:mean` ([T, W] → [W]) and the dense head |
 | text models | `new text LENGTH WIDTH:embed[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`, e.g. `new text 320 64:embed 64 64 96:out --length 120 --end "_agent_done_"`: the length (the context), embed (the width, with positions), a plain number a Transformer block of that width (`:heads=H`, `:ff=F`, `:head_dim=K`, `:gelu\|gelu_tanh\|relu`, `:dropout=R`, `:attn=causal\|full\|prefix`: which positions each one sees, below), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `W:dropout:rate=R`, and the output, whose number is the vocabulary's size; `--vocab ascii\|FILE`, `--bpe N` (learn a tokenizer from `--vocab FILE`) or `--tokenizer DIR\|FILE.nmz`; `--length`, `--temperature`, `--end` stored for `generate` |
@@ -515,7 +543,8 @@ ships another version. `new --preset NAME [options]` builds one; options after i
 or change it. With a server, the program sends the preset's arguments.
 
 **Options of `new`** (stored in the model as its training configuration):
-`--loss mse|ce|huber[:delta=D]|gauss|bce` or heads over output ranges (an image output: `l1`, its only loss)
+`--loss mse|ce|huber[:delta=D]|gauss|bce` or heads over output ranges (an image output: `l1`, the default, or
+`mse`; a diffusion model's default `mse`), `--diffusion` (a text-to-image model, §3)
 (`--loss "mse:0-1,bce:2"`, section 9), `--normalize none|minmax|zscore` (fitted on the training
 data at the first `train`, then applied by every command, `predict`
 included), `--optimizer sgd|adam|adamw`, `--lr X`, `--momentum X`,

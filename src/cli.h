@@ -144,12 +144,20 @@ typedef struct cli_data_opts {
     int resize; /* --resize: an image model's images of another size fitted, not refused */
     double noise;        /* --noise N: an image-output model's inputs, its images with noise of sigma N (0..255) */
     uint64_t noise_seed; /* the noise's generator: the command's --seed */
+    int diffusion;       /* a server's diffusion model: its data's draws come from noise_seed too */
 } cli_data_opts;
 /* an image-output model's input image C x H x W: 1, or 0 */
 int cli_image_output_input(nmz_net *net, int *c, int *h, int *w);
 /* generate's options for an image-output model: --image FILE --out FILE.png [--resize] [--seed N, no effect]; 1 = bad
  * (said) */
 int cli_gen_image_args(int argc, char **argv, const char **in, const char **out, int *resize);
+/* generate's options for a diffusion model: "TEXT" --out FILE.png [--steps N] [--guidance G] [--seed N] [--count N, {n}
+ * in --out]; o->seed drawn when not given; 1 = bad (said) */
+int cli_gen_diffuse_args(int argc, char **argv, const char **text, const char **out, nmz_diffuse_opts *o, long *count);
+/* a diffusion model's images into --out's files, {n} the image's number: count of C x H x W in px, else PNG files'
+ * bytes (a server's); where: "" or a server's note */
+int cli_gen_write_images(const float *px, const unsigned char *const *png, const size_t *len, long count, int c, int h,
+                         int w, const char *out, const nmz_diffuse_opts *o, const char *where);
 void cli_print_train_head(int cancelled, int converged, int early, long epochs, long best, double loss, double target);
 int cli_groups_arg(const char *spec, char **out);
 /* --checkpoint-every N (epochs) or a time: 30m, 2h (minutes; 0m: none); the other one -1. 1 = bad (said) */

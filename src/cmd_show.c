@@ -837,7 +837,11 @@ int cmd_show(cli_state *st, int argc, char **argv) {
         printf("  input        ");
         if (nmz_net_is_sequence(st->net)) {
             const nmz_vocab *v = nmz_net_vocab(st->net);
-            printf("text: T %s ids per sequence (any T)%s\n", nmz_net_unit_count(st->net) ? nmz_net_unit_name(st->net, 0) : "character",
+            nmz_diffusion df;
+            int diffusion = nmz_net_diffusion(st->net, &df), c = 0, h = 0, w = 0;
+            nmz_net_image_output(st->net, &c, &h, &w);
+            if (diffusion) printf("a text, an image %dx%dx%d with noise and its timestep: CSV rows of text,image\n", c, h, w);
+            else printf("text: T %s ids per sequence (any T)%s\n", nmz_net_unit_count(st->net) ? nmz_net_unit_name(st->net, 0) : "character",
                    v && v->items ? ", one item per line" : "");
             if (v) printf("  vocabulary   %d characters (`show vocab` lists them)%s\n", v->size,
                           v->normalize ? ", Arabic text normalization on" : "");
@@ -853,6 +857,15 @@ int cmd_show(cli_state *st, int argc, char **argv) {
             { /* the line `new text` writes, and the generation settings stored with the model */
                 char line[512];
                 if (nmz_net_text_line(st->net, line, sizeof line) > 0) printf("  layers       %s\n", line);
+                if (diffusion) {
+                    nmz_diffuse_opts g = nmz_diffuse_defaults();
+                    printf("  diffusion    %d timesteps, cosine schedule, predicts the noise; text dropped in %g%% of training rows\n",
+                           df.timesteps, 100.0 * df.text_drop);
+                    printf("  generate     \"TEXT\" --out FILE.png: DDIM, %d steps, guidance %g (--steps, --guidance)\n",
+                           g.steps, g.guidance);
+                    cli_json_int("timesteps", df.timesteps);
+                    goto shown;
+                }
                 printf("  generate     ");
                 cli_print_gen_settings(nmz_net_gen_length(st->net), nmz_net_gen_temperature(st->net),
                                        nmz_net_gen_end(st->net));
@@ -860,6 +873,7 @@ int cmd_show(cli_state *st, int argc, char **argv) {
                 printf("  chat         ");
                 cli_print_chat_format(st->net);
             }
+        shown:;
         } else {
             print_shape(nmz_net_layer(st->net, 0));
             printf(" (%d value(s) per sample)\n", nmz_net_input_size(st->net));

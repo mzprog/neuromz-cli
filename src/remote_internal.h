@@ -55,6 +55,7 @@ int model_info(cli_state *st, reply *rp);
 int is_sequence(const reply *info);
 int data_kind(const reply *info);    /* remote_data's kind for models.describe's model */
 int image_output(const reply *info); /* models.describe's "image_output": an image-output model (C:out) */
+int is_diffusion(const reply *info); /* models.describe's "diffusion": a diffusion model (its image_output: what it writes) */
 int cross_entropy(const reply *info);
 int fetch(cli_state *st);
 int fetch_values(cli_state *st, const int *layers, int n_layers, int max_columns);

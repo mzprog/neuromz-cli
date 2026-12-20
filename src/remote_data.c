@@ -818,6 +818,8 @@ int data_kind(const reply *info) {
 
 int image_output(const reply *info) { return nmzp_get(info->v, "image_output") != NULL; }
 
+int is_diffusion(const reply *info) { return nmzp_get(info->v, "diffusion") != NULL; }
+
 int cross_entropy(const reply *info) {
     const char *loss = nmzp_get_str(info->v, "loss");
     return loss && strstr(loss, "cross") != NULL;

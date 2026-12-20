@@ -328,6 +328,86 @@ int cli_gen_image_args(int argc, char **argv, const char **in, const char **out,
     return 0;
 }
 
+int cli_gen_diffuse_args(int argc, char **argv, const char **text, const char **out, nmz_diffuse_opts *o, long *count) {
+    char *owned = NULL;
+    const char *val;
+    double g;
+    long n;
+    int i;
+    *out = NULL;
+    *count = 1;
+    *o = nmz_diffuse_defaults();
+    o->seed = cli_gen_seed();
+    for (i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--file")) return cli_fail("a diffusion model's generate takes its text as \"TEXT\"%s", "");
+    if (cli_generate_text(argc, argv, text, &owned)) return 1;
+    for (i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (a[0] != '-' || a[1] != '-') continue; /* the text */
+        if (strcmp(a, "--out") && strcmp(a, "--steps") && strcmp(a, "--guidance") && strcmp(a, "--seed") && strcmp(a, "--count"))
+            return cli_fail("'%s': a diffusion model's generate takes \"TEXT\" --out FILE.png [--steps N] [--guidance G] "
+                            "[--seed N] [--count N]", a);
+        if (!(val = cli_opt_value(argc, argv, &i))) return 1;
+        if (!strcmp(a, "--out")) *out = val;
+        else if (!strcmp(a, "--steps") && !cli_parse_int(val, 1, 100000, &n)) return cli_fail("--steps needs a positive integer, got '%s'", val);
+        else if (!strcmp(a, "--steps")) o->steps = (int)n;
+        else if (!strcmp(a, "--guidance") && (!cli_parse_double(val, &g) || g < 0 || g > 100))
+            return cli_fail("--guidance is 0 to 100 (1: none), got '%s'", val);
+        else if (!strcmp(a, "--guidance")) o->guidance = g;
+        else if (!strcmp(a, "--seed") && !cli_parse_u64(val, &o->seed)) return cli_fail("--seed needs a non-negative integer, got '%s'", val);
+        else if (!strcmp(a, "--count") && !cli_parse_int(val, 1, 1024, count)) return cli_fail("--count needs 1 to 1024 images, got '%s'", val);
+    }
+    if (!*out || !**out) return cli_fail("a diffusion model's generate writes a PNG: generate \"TEXT\" --out FILE.png%s", "");
+    if (*count > 1 && !strstr(*out, "{n}"))
+        return cli_fail("--count above 1 writes a file per image: put {n} (the image's number, 1..N) in --out, e.g. --out %s",
+                        "img-{n}.png");
+    if (!*text) *text = "";
+    return 0;
+}
+
+int cli_gen_write_images(const float *px, const unsigned char *const *png, const size_t *len, long count, int c, int h,
+                         int w, const char *out, const nmz_diffuse_opts *o, const char *where) {
+    long k;
+    cli_json_int("seed", (long long)o->seed);
+    cli_json_begin_arr("files");
+    for (k = 0; k < count; k++) {
+        char *file = fill(out, (int)k + 1, NULL);
+        FILE *f = NULL;
+        int bad;
+        if (!file) return cli_fail("out of memory%s", "");
+        if (px) bad = cli_make_parents(file) || nmz_image_save(file, px + (size_t)k * c * h * w, c, h, w) != NMZ_OK;
+        else bad = cli_make_parents(file) || !(f = cli_fopen(file, "wb")) || fwrite(png[k], 1, len[k], f) != len[k];
+        if (f && fclose(f)) bad = 1;
+        if (bad) {
+            cli_fail("--out: cannot write %s", file);
+            free(file);
+            return 1;
+        }
+        printf("Wrote %s (%dx%dx%d, seed %llu, %d steps, guidance %g)%s\n", file, c, h, w, (unsigned long long)o->seed,
+               o->steps, o->guidance, where);
+        cli_json_str(NULL, file);
+        free(file);
+    }
+    cli_json_end_arr();
+    return 0;
+}
+
+/* a diffusion model's generate: "TEXT" to --out FILE.png by DDIM (--steps, --guidance, --seed, --count) */
+static int generate_diffusion(cli_state *st, int argc, char **argv) {
+    nmz_diffuse_opts o;
+    const char *text, *out;
+    long count;
+    int c, h, w, rc = 1;
+    float *y = NULL;
+    if (cli_gen_diffuse_args(argc, argv, &text, &out, &o, &count)) return 1;
+    nmz_net_image_output(st->net, &c, &h, &w);
+    if (!(y = malloc((size_t)count * c * h * w * sizeof *y))) return fail("out of memory%s", "");
+    if (nmz_net_diffuse(st->net, text, (int)count, &o, y) != NMZ_OK) lib_fail("generate");
+    else rc = cli_gen_write_images(y, NULL, NULL, count, c, h, w, out, &o, "");
+    free(y);
+    return rc;
+}
+
 /* an image-output model's generate: --image FILE in, --out FILE.png the image it gives (--seed: nothing to draw) */
 static int generate_image(cli_state *st, int argc, char **argv) {
     const char *in, *out;
@@ -379,6 +459,7 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     cli_gen_dest dest;
     memset(&dest, 0, sizeof dest);
     if (!need_net(st)) return 1;
+    if (nmz_net_diffusion(st->net, NULL)) return generate_diffusion(st, argc, argv);
     if (nmz_net_image_output(st->net, NULL, NULL, NULL)) return generate_image(st, argc, argv);
     v = nmz_net_vocab(st->net);
     tk = nmz_net_tokenizer(st->net);
