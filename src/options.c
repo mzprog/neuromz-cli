@@ -49,7 +49,7 @@ int cli_command_owns(const char *cmd, const char *opt) {
     } k[] = {{"quota", "--user"},    {"quota", "--project"},    {"retention", "--user"}, {"retention", "--project"},
              {"settings", "--user"}, {"settings", "--project"}, {"token", "--user"},     {"train", "--quiet"},
              {"grant", "--project"}, {"revoke", "--project"},
-             {"set", "--device"},    {"set", "--device="}};
+             {"set", "--device"},    {"set", "--device="},      {"jobs", "--model"}};
     size_t i;
     if (!cmd) return 0;
     for (i = 0; i < sizeof k / sizeof k[0]; i++)

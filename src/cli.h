@@ -2,10 +2,12 @@
 #ifndef NMZ_CLI_H
 #define NMZ_CLI_H
 
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 
 #include "neuromz.h"
+#include "duration.h"
 
 /* Any 2.x library will do, if it has what the program uses: with an
  * installed library (NMZ_USE_INSTALLED) these say clearly what is missing
@@ -81,7 +83,8 @@ int cli_explain(void);
 char *cli_read_line(FILE *f);            /* malloc'd, no '\n'; NULL at EOF */
 int cli_tokenize(const char *line, char ***out, const char **err); /* count or -1 */
 void cli_free_tokens(char **tok, int n);
-void cli_expand_home(int n, char **tok); /* ~/x -> HOME/x */
+void cli_expand_home(int n, char **tok); /* ~/x -> HOME/x (and @~/x): each token after the command */
+char *cli_home_path(const char *t);      /* the same for one path: a new string, NULL = nothing to expand */
 
 /* util.c */
 /* which training options were given: the library's flags (nmz_train_option) */
@@ -108,6 +111,8 @@ int cli_fail_file(const char *what, const char *path); /* "WHAT: no file /abs/pa
 int cli_need_net(cli_state *st);
 int cli_parse_int(const char *s, long lo, long hi, long *out);
 int cli_parse_u64(const char *s, uint64_t *out);
+/* generate's seed without --seed: a new one each run, 1..999999999 (cmd_generate.c) */
+uint64_t cli_gen_seed(void);
 int cli_parse_double(const char *s, double *out);
 int cli_is_option(const char *s);
 const char *cli_opt_value(int argc, char **argv, int *i);
@@ -134,9 +139,31 @@ typedef struct cli_data_opts {
     const char *val_rows; /* --val-window-rows: the validation file's column of window ends (default win.rows) */
     int inputs_only; /* prediction: target columns are not needed */
     int want_names;  /* through a table, for the input names (importance groups) */
+    int learn_classes; /* training data: a new model takes its class labels (nmz_dataset_match_classes) */
+    const char *window_option; /* the first window option given (--series, --stride, ...): each needs --window */
+    int resize; /* --resize: an image model's images of another size fitted, not refused */
+    double noise;        /* --noise N: an image-output model's inputs, its images with noise of sigma N (0..255) */
+    uint64_t noise_seed; /* the noise's generator: the command's --seed */
+    int diffusion;       /* a server's diffusion model: its data's draws come from noise_seed too */
 } cli_data_opts;
+/* an image-output model's input image C x H x W: 1, or 0 */
+int cli_image_output_input(nmz_net *net, int *c, int *h, int *w);
+/* generate's options for an image-output model: --image FILE --out FILE.png [--resize] [--seed N, no effect]; 1 = bad
+ * (said) */
+int cli_gen_image_args(int argc, char **argv, const char **in, const char **out, int *resize);
+/* generate's options for a diffusion model: "TEXT" --out FILE.png [--steps N] [--guidance G] [--seed N] [--count N, {n}
+ * in --out]; o->seed drawn when not given; 1 = bad (said) */
+int cli_gen_diffuse_args(int argc, char **argv, const char **text, const char **out, nmz_diffuse_opts *o, long *count);
+/* a diffusion model's images into --out's files, {n} the image's number: count of C x H x W in px, else PNG files'
+ * bytes (a server's); where: "" or a server's note */
+int cli_gen_write_images(const float *px, const unsigned char *const *png, const size_t *len, long count, int c, int h,
+                         int w, const char *out, const nmz_diffuse_opts *o, const char *where);
 void cli_print_train_head(int cancelled, int converged, int early, long epochs, long best, double loss, double target);
 int cli_groups_arg(const char *spec, char **out);
+/* --checkpoint-every N (epochs) or a time: 30m, 2h (minutes; 0m: none); the other one -1. 1 = bad (said) */
+int cli_checkpoint_arg(const char *v, long *epochs, long *minutes);
+void cli_checkpoint_path(const char *model, char *out, size_t n); /* beside the model's file, else here */
+#define CLI_CHECKPOINT_MINUTES 30 /* a local run's checkpoints, as a server's default (checkpoint_minutes) */
 void cli_sleep_ms(int ms);
 const char *cli_build_id(void); /* this program's build: "SHA DATE" */
 /* the server's program and build ("neuromz-server 2.0.0-dev, build 23ef77c 2026-11-29"), and the
@@ -155,6 +182,7 @@ void cli_stderr_line(const char *line);
 void cli_data_defaults(cli_data_opts *d);
 int cli_data_used(const cli_data_opts *d);
 int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d); /* 1 consumed, 0 not, -1 bad */
+int cli_data_check(const cli_data_opts *d); /* the options together: 1 = refused (said) */
 int cli_is_nmzd(const char *path);
 char *cli_read_file(const char *path, size_t *n); /* the whole file, NUL-terminated; NULL on failure */
 void cli_gen_session_drop(cli_state *st);       /* before the net changes or another command uses it */
@@ -184,6 +212,8 @@ int cli_gen_dest_option(cli_gen_dest *d, const char *opt, const char *val); /* 1
 int cli_gen_dest_check(const cli_gen_dest *d, long count);                    /* 0, or 1 with the error printed */
 int cli_gen_dest_put(cli_gen_dest *d, int n, const char *prime, const char *text); /* 0, or 1: the file failed */
 int cli_gen_dest_end(cli_gen_dest *d); /* --json's "outputs"; 1 when a file or a --run failed */
+void cli_gen_window_note(int window);  /* the text goes past the model's context window (nmz_gen_window): said */
+void cli_gen_stopped(void);            /* after Ctrl-C (cli_ctrl_c): said (--json: "interrupted") */
 /* generation settings stored with a text model: set length N | temperature X | end TEXT */
 typedef struct cli_gen_set {
     int has_length, length, has_temperature, has_end, has_chat_user, has_chat_agent;
@@ -340,28 +370,42 @@ typedef struct cli_prog {
     int every, quiet, tty, max_epochs, ce, has_val;
     int drawn; /* characters of the live line now on screen (0 = none) */
     int width; /* terminal columns */
-    long epoch;
+    long epoch;     /* the epoch running, 1-based: never less than before */
+    double frac;    /* the part of the run done, 0..1: never less than before */
     double t0, last_draw, loss, val;
+    double after;   /* a plan's stages after this run, in seconds (jobs wait MODEL); -1: none */
+    char lead[48];  /* before the line: a plan's "stage 6/87  " */
+    char phase[48]; /* what the epoch is at: "training 45%", "validating 45%", "saving"; "" between epochs */
 } cli_prog;
 void cli_prog_init(cli_prog *p, int max_epochs, int every, int has_val, int ce, int quiet);
 void cli_prog_batch(cli_prog *p, long epoch, long batch, long n_batches);
+/* the passes after an epoch's mini-batches: WHAT (evaluating, validating) done of total samples, or saving (total 0) */
+void cli_prog_phase(cli_prog *p, long epoch, const char *what, long long done, long long total);
 void cli_prog_epoch(cli_prog *p, const nmz_epoch_info *info);
 /* the line as TEXT (a server's job that waits, prepares, or counts rows or passes), with the time since t0 if
  * timed */
 void cli_prog_text(cli_prog *p, const char *text, int timed);
 void cli_prog_end(cli_prog *p);
+/* the run's time left at its pace so far, in seconds; -1 before there is enough to tell */
+double cli_prog_left(const cli_prog *p);
 /* how a training run ended, for its summary line */
 typedef struct cli_train_end {
     int cancelled, converged, early, ce;
     long epochs, best;
     double loss, target, acc, vloss, vacc, secs;
+    double psnr, vpsnr; /* an image output's (NaN otherwise) */
+    int batch, accumulate; /* the mini-batch and the mini-batches an update (> 1: the line says the update's samples) */
     char val_what[410]; /* " (FILES)", " (last 10% of the data)": --verbose's validation line */
     char where[300];    /* --verbose: " (on server ...)" after a remote run, "" */
 } cli_train_end;
 void cli_print_train_summary(const cli_train_end *e);
+#define CLI_SAMPLE_LENGTH 200 /* train --sample: the characters of each sample, unless --sample-length says */
+#define CLI_SAMPLE_MAX 4000 /* (the messages say 4000) */
 /* "  AUC per output (validation): 1 0.93 2 0.71" when any is known; --json "output_auc" */
 void cli_warn_collapse(int bit, int a, int b, int layer, double v, int epoch); /* the collapse warnings */
-void cli_print_output_auc(const double *auc, int n);
+void cli_keep_output_metrics(const nmz_epoch_info *info, double *auc, double *acc, int *n);
+void cli_print_output_accuracy(const char *what, const char *key, const double *acc, int n);
+void cli_print_output_metrics(const double *auc, const double *acc, int n);
 /* cmd_train.c: the epoch line of train (shared with remote training) */
 void cli_print_epoch(const nmz_epoch_info *info, int ce, int has_val, double t0);
 void cli_print_acc(double acc);
@@ -385,8 +429,14 @@ int cli_mkdir(const char *path);                      /* 0 = made or there alrea
 int cli_is_dir(const char *path);                     /* 1: a folder */
 char *cli_edit_line(const char *prompt); /* the shell's line on a terminal: Tab, arrows, history (edit.c) */
 void cli_on_sigint(void (*fn)(int));                  /* SIGINT's handler, kept; NULL = the default */
+/* Ctrl-C that stops the work running (a generation) and comes back to the shell, not the program: on, the first
+ * Ctrl-C sets cli_ctrl_c, the default handler coming back (a second Ctrl-C ends the program, as when the work does
+ * not answer); off: the default handler. Both clear the flag: read it before turning it off */
+extern volatile sig_atomic_t cli_ctrl_c;
+void cli_catch_ctrl_c(int on);
 void cli_print_new_summary(const char *const *descs, const char *const *types, int n, long long params, const char *loss,
                            const char *train); /* two lines */
+void cli_print_net_summary(nmz_net *net); /* as `new` prints it */
 
 /* commands.c */
 /* Run one command (argv[0] is the command name). Returns 0 on success. */

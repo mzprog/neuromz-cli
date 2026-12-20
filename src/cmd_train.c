@@ -30,9 +30,10 @@ void cli_print_epoch(const nmz_epoch_info *info, int ce, int has_val, double t0)
         printf(info->improved ? " *" : "  ");
     }
     printf("  %s ", has_val ? "val" : "train");
-    cli_print_acc(has_val ? info->val_accuracy : info->accuracy);
+    if (!isnan(info->psnr)) printf("PSNR %5.2f dB", has_val ? info->val_psnr : info->psnr); /* an image output's */
+    else cli_print_acc(has_val ? info->val_accuracy : info->accuracy);
     if (info->clipped_batches) printf("  clipped %d", info->clipped_batches);
-    printf("   lr %-8.3g %6.1fs\n", (double)info->learning_rate, cli_now() - t0);
+    printf("   lr %-8.3g %8s\n", (double)info->learning_rate, CLI_DUR(cli_now() - t0));
     fflush(stdout);
 }
 
@@ -56,10 +57,14 @@ void cli_prog_init(cli_prog *p, int max_epochs, int every, int has_val, int ce, 
     p->width = p->tty ? cli_term_width() : 80;
     p->t0 = cli_now();
     p->loss = p->val = NAN;
+    p->after = -1;
 }
 
 static void prog_clear(cli_prog *p) {
-    if (p->tty && p->drawn > 0) printf("\r%*s\r", p->drawn, "");
+    if (p->tty && p->drawn > 0) {
+        printf("\r%*s\r", p->drawn, "");
+        fflush(stdout); /* before a warning on stderr */
+    }
     p->drawn = 0;
 }
 
@@ -74,36 +79,81 @@ static void prog_put(cli_prog *p, char *line) {
     fflush(stdout);
 }
 
-static void prog_draw(cli_prog *p, int pct) {
-    char line[256];
-    int n;
-    double now = cli_now();
+/* the time left at the pace so far: once a little of the run is done (none before: a guess) */
+double cli_prog_left(const cli_prog *p) {
+    double el = cli_now() - p->t0;
+    return p->frac >= 0.02 && p->frac < 1 && el >= 0.5 ? el * (1 - p->frac) / p->frac : -1;
+}
+
+/* the line: how much of the run is done (it never goes back), the epoch, what it is at (its phase, with its own
+ * percentage), the losses, the time and the time left; at most 10 a second, but every change of phase at once */
+static void prog_draw(cli_prog *p, int now_) {
+    char line[320];
+    int n = 0;
+    double now = cli_now(), left = cli_prog_left(p);
     if (p->quiet || !p->tty) return;
-    if (pct >= 0 && pct < 100 && now - p->last_draw < 0.1) return;
+    if (!now_ && now - p->last_draw < 0.1) return;
     p->last_draw = now;
-    n = snprintf(line, sizeof line, "  epoch %ld/%d", p->epoch, p->max_epochs);
-    if (pct >= 0 && pct < 100) n += snprintf(line + n, sizeof line - (size_t)n, " %3d%%", pct);
-    if (!isnan(p->loss)) n += snprintf(line + n, sizeof line - (size_t)n, "  loss %.5g", p->loss);
-    if (!isnan(p->val)) n += snprintf(line + n, sizeof line - (size_t)n, "  val %.5g", p->val);
-    if (n < (int)sizeof line) snprintf(line + n, sizeof line - (size_t)n, "  %.1fs", now - p->t0);
+    n += snprintf(line + n, sizeof line - (size_t)n, "  %s", p->lead);
+    if (p->max_epochs > 0) n += snprintf(line + n, sizeof line - (size_t)n, "%d%%  epoch %ld/%d", (int)(100 * p->frac),
+                                         p->epoch, p->max_epochs);
+    else n += snprintf(line + n, sizeof line - (size_t)n, "epoch %ld", p->epoch);
+    if (p->phase[0]) n += snprintf(line + n, sizeof line - (size_t)n, "  %s", p->phase);
+    if (p->lead[0] && left >= 0) { /* a plan's stage: its time left, then the plan's (before the losses, which its
+                                    * stage's own line gives too, so a narrow terminal cuts those) */
+        n += snprintf(line + n, sizeof line - (size_t)n, "  %s left", CLI_DUR(left));
+        if (p->after >= 0) n += snprintf(line + n, sizeof line - (size_t)n, ", plan %s", CLI_DUR(left + p->after));
+    }
+    if (!isnan(p->loss) && n < (int)sizeof line) n += snprintf(line + n, sizeof line - (size_t)n, "  loss %.5g", p->loss);
+    if (!isnan(p->val) && n < (int)sizeof line) n += snprintf(line + n, sizeof line - (size_t)n, "  val %.5g", p->val);
+    if (!p->lead[0] && n < (int)sizeof line) { /* the run's time so far and left */
+        n += snprintf(line + n, sizeof line - (size_t)n, "  %s", CLI_DUR(now - p->t0));
+        if (left >= 0 && n < (int)sizeof line) snprintf(line + n, sizeof line - (size_t)n, ", %s left", CLI_DUR(left));
+    }
     prog_put(p, line);
 }
 
 void cli_prog_text(cli_prog *p, const char *text, int timed) {
-    char line[256];
+    char line[320];
     if (p->quiet || !p->tty) return;
-    if (timed) snprintf(line, sizeof line, "  %s  %.1fs", text, cli_now() - p->t0);
-    else snprintf(line, sizeof line, "  %s", text);
+    if (timed) snprintf(line, sizeof line, "  %s%s  %s", p->lead, text, CLI_DUR(cli_now() - p->t0));
+    else snprintf(line, sizeof line, "  %s%s", p->lead, text);
     prog_put(p, line);
 }
 
+/* where the run is: EPOCH (the one running, 1-based) and the part F of it done; neither goes back (a status or an
+ * event late, or a replayed one, never moves the line backwards) */
+static void prog_at(cli_prog *p, long epoch, double f) {
+    double frac;
+    if (p->max_epochs > 0 && epoch > p->max_epochs) epoch = p->max_epochs;
+    if (epoch > p->epoch) p->epoch = epoch;
+    if (p->max_epochs > 0) {
+        frac = ((double)(epoch - 1) + (f < 0 ? 0 : f > 1 ? 1 : f)) / p->max_epochs;
+        if (frac > p->frac) p->frac = frac;
+    }
+}
+
 void cli_prog_batch(cli_prog *p, long epoch, long batch, long n_batches) {
-    p->epoch = epoch;
-    prog_draw(p, n_batches > 0 ? (int)(100 * batch / n_batches) : -1);
+    if (epoch < p->epoch) return; /* (an epoch done already) */
+    prog_at(p, epoch, n_batches > 0 ? (double)batch / (double)n_batches : 0);
+    if (n_batches > 0) snprintf(p->phase, sizeof p->phase, "training %d%%", (int)(100 * batch / n_batches));
+    else snprintf(p->phase, sizeof p->phase, "training");
+    prog_draw(p, 0);
+}
+
+void cli_prog_phase(cli_prog *p, long epoch, const char *what, long long done, long long total) {
+    char was[sizeof p->phase];
+    if (epoch < p->epoch) return;
+    snprintf(was, sizeof was, "%s", p->phase);
+    prog_at(p, epoch, 1); /* the epoch's mini-batches are done */
+    if (total > 0) snprintf(p->phase, sizeof p->phase, "%s %d%%", what, (int)(100 * done / total));
+    else snprintf(p->phase, sizeof p->phase, "%s", what);
+    prog_draw(p, strncmp(was, p->phase, strlen(what)) != 0); /* a new phase: drawn at once */
 }
 
 void cli_prog_epoch(cli_prog *p, const nmz_epoch_info *info) {
-    p->epoch = info->epoch;
+    if (info->epoch < p->epoch) return; /* (replayed) */
+    prog_at(p, info->epoch, 1);
     p->loss = info->loss;
     p->val = p->has_val ? info->val_loss : NAN;
     if (p->quiet) return;
@@ -112,38 +162,55 @@ void cli_prog_epoch(cli_prog *p, const nmz_epoch_info *info) {
         prog_clear(p);
         cli_print_epoch(info, p->ce, p->has_val, p->t0);
     }
-    prog_draw(p, 100);
+    p->phase[0] = '\0';
+    prog_draw(p, 1);
 }
 
 void cli_prog_end(cli_prog *p) { prog_clear(p); }
 
 /* the summary in one line: how it ended, the losses, the accuracy, the time; --verbose: today's lines */
+/* --accumulate: the samples of an update, the batch it acts as */
+static void print_update(const cli_train_end *e) {
+    if (e->accumulate > 1 && e->batch > 0)
+        printf(", batch %d x %d = %ld an update", e->batch, e->accumulate, (long)e->batch * e->accumulate);
+}
+
 void cli_print_train_summary(const cli_train_end *e) {
+    if (e->accumulate > 1 && e->batch > 0) { /* --json: the effective batch */
+        cli_json_int("batch", e->batch);
+        cli_json_int("accumulate", e->accumulate);
+    }
     if (cli_verbose()) {
         cli_print_train_head(e->cancelled, e->converged, e->early, e->epochs, e->best, e->loss, e->target);
-        print_acc(e->acc);
-        printf(" on the training set%s, %.1fs%s\n",
-               e->best > 0 && e->best < e->epochs ? " (re-evaluated with the kept weights)" : "", e->secs, e->where);
+        if (!isnan(e->psnr)) printf("PSNR %.2f dB", e->psnr);
+        else print_acc(e->acc);
+        printf(" on the training set%s", e->best > 0 && e->best < e->epochs ? " (as at that epoch)" : "");
+        print_update(e);
+        printf(", %s%s\n", CLI_DUR(e->secs), e->where);
         if (!isnan(e->vloss)) {
             printf("  validation%s: loss %.6g", e->val_what, e->vloss);
             if (e->ce) printf(", perplexity %.3f", exp(e->vloss));
             if (!isnan(e->vacc)) printf(", accuracy %.1f%%", 100.0 * e->vacc);
+            if (!isnan(e->vpsnr)) printf(", PSNR %.2f dB", e->vpsnr);
             printf("\n");
         }
     } else {
-        if (e->cancelled) printf("Cancelled after %ld epoch%s: ", e->epochs, CLI_S(e->epochs));
-        else if (e->converged) printf("Converged after %ld epoch%s: ", e->epochs, CLI_S(e->epochs));
-        else if (e->early) printf("Early stop after %ld epochs (kept epoch %ld): ", e->epochs, e->best);
-        else if (e->best > 0 && e->best < e->epochs) printf("Trained %ld epochs (kept epoch %ld): ", e->epochs, e->best);
-        else printf("Trained %ld epoch%s: ", e->epochs, CLI_S(e->epochs));
+        char kept[48] = ""; /* a validation set: the epoch whose weights the model has (the best validation loss's) */
+        if (e->best > 0) snprintf(kept, sizeof kept, " (kept epoch %ld)", e->best);
+        if (e->cancelled) printf("Cancelled after %ld epoch%s%s: ", e->epochs, CLI_S(e->epochs), kept);
+        else if (e->converged) printf("Converged after %ld epoch%s%s: ", e->epochs, CLI_S(e->epochs), kept);
+        else if (e->early) printf("Early stop after %ld epochs%s: ", e->epochs, kept);
+        else printf("Trained %ld epoch%s%s: ", e->epochs, CLI_S(e->epochs), kept);
         printf("loss %.6g", e->loss);
         if (e->converged && e->target > 0) printf(" <= %g", e->target);
-        else if (!e->cancelled && !e->early && e->target > 0 && !(e->best > 0 && e->best < e->epochs))
-            printf(" (target %g not reached)", e->target);
+        else if (!e->cancelled && !e->early && e->target > 0 && !kept[0]) printf(" (target %g not reached)", e->target);
         if (!isnan(e->vloss)) printf(", val %.6g", e->vloss);
+        if (!isnan(e->psnr)) printf(", PSNR %.2f dB", e->psnr);
+        if (!isnan(e->vloss) && !isnan(e->vpsnr)) printf(", val PSNR %.2f dB", e->vpsnr);
         if (!isnan(e->vloss) && !isnan(e->vacc)) printf(", val accuracy %.1f%%", 100.0 * e->vacc);
         else if (!isnan(e->acc)) printf(", accuracy %.1f%%", 100.0 * e->acc);
-        printf(", %.1fs\n", e->secs);
+        print_update(e);
+        printf(", %s\n", CLI_DUR(e->secs));
     }
     if (cli_explain() && !e->converged && !e->cancelled && e->target > 0)
         printf("  Not at the target loss: more epochs (--epochs), another learning rate (--lr), more hidden units, or "
@@ -152,13 +219,37 @@ void cli_print_train_summary(const cli_train_end *e) {
 
 typedef struct progress {
     cli_prog line;
-    double auc[64]; /* the last epoch's AUC per output */
+    cli_state *st;          /* the checkpoints: the session's net */
+    char ckpt[1100];        /* their file ("" = none) */
+    long ckpt_epochs;       /* every N epochs (0 = none) */
+    double ckpt_minutes;    /* and every N minutes, within an epoch too (0 = none) */
+    double ckpt_t;          /* the last one (or the start) */
+    int ckpt_said;          /* the first one was said */
+    double auc[64], acc[64]; /* the kept epoch's AUC and accuracy per output (validation) */
     int n_auc;
     int n_batches;  /* an epoch's (the batch callback's) */
     nmz_net *net;          /* the health checks (NULL: none) */
     const nmz_dataset *ds; /* their rows: the first ones of the training data */
     int rows, every, warned;
+    const char *sample; /* --sample TEXT: its continuation after each epoch (NULL: none) */
+    long sample_length;
 } progress;
+
+/* --sample: the model's continuation of the text now, after an epoch (the same draw each time: seed 1) */
+static void print_sample(progress *p, int epoch) {
+    nmz_gen_opts g = nmz_net_gen_opts(p->st->net);
+    char *text = NULL;
+    g.prime = p->sample;
+    g.length = (int)p->sample_length;
+    g.seed = 1;
+    if (nmz_net_generate(p->st->net, &g, &text, NULL) != NMZ_OK) {
+        fprintf(stderr, "warning: --sample after epoch %d: %s\n", epoch, nmz_last_error());
+        return;
+    }
+    if (!cli_json_enabled()) printf("  sample after epoch %d: %s%s\n", epoch, p->sample, text);
+    free(text);
+    fflush(stdout);
+}
 
 /* one collapse warning on stderr (local training, and a server job's): bit 1 dead units (a of b, from
  * layer), 2 a constant output, 4 a pre-activation of v (layer); layer is 1-based */
@@ -209,10 +300,49 @@ static void train_on_int(int sig) {
     signal(sig, SIG_DFL);
 }
 
+/* the net as it is now to the checkpoint file (written beside it, then put in its place: a crash while it is written
+ * leaves the one before); said once */
+static void checkpoint(progress *p, int epoch, int batch, int n_batches) {
+    char tmp[1200];
+    p->ckpt_t = cli_now();
+    snprintf(tmp, sizeof tmp, "%s.tmp", p->ckpt);
+    if (nmz_net_save(p->st->net, tmp) != NMZ_OK || cli_replace_file(tmp, p->ckpt)) {
+        cli_prog_end(&p->line);
+        fprintf(stderr, "warning: the checkpoint %s was not written: %s (training goes on)\n", p->ckpt, nmz_last_error());
+        remove(tmp);
+        return;
+    }
+    if (!p->ckpt_said) {
+        char every[64] = "";
+        cli_prog_end(&p->line);
+        if (p->ckpt_epochs > 0) snprintf(every, sizeof every, "%ld epoch%s", p->ckpt_epochs, p->ckpt_epochs == 1 ? "" : "s");
+        if (p->ckpt_minutes > 0)
+            snprintf(every + strlen(every), sizeof every - strlen(every), "%s%g minute%s", every[0] ? " and " : "",
+                     p->ckpt_minutes, p->ckpt_minutes == 1 ? "" : "s");
+        printf("  checkpoint: %s, the model at batch %d of %d in epoch %d (written again every %s; --checkpoint-every)\n",
+               p->ckpt, batch, n_batches, epoch, every);
+        p->ckpt_said = 1;
+    }
+}
+
+static int checkpoint_due(const progress *p) {
+    return p->ckpt[0] && p->ckpt_minutes > 0 && cli_now() - p->ckpt_t >= p->ckpt_minutes * 60.0;
+}
+
 static int on_batch(const nmz_batch_info *b, void *user) {
     progress *p = user;
     p->n_batches = b->n_batches;
     cli_prog_batch(&p->line, b->epoch, b->batch, b->n_batches);
+    if (!g_train_stop && checkpoint_due(p) && b->batch < b->n_batches) /* (an epoch's last: at its end) */
+        checkpoint(p, b->epoch, b->batch, b->n_batches);
+    return g_train_stop != 0;
+}
+
+/* the passes that measure an epoch, on the progress line */
+static int on_phase(const nmz_phase_info *ph, void *user) {
+    progress *p = user;
+    cli_prog_phase(&p->line, ph->epoch, ph->phase == NMZ_PHASE_VALIDATING ? "validating" : "evaluating", ph->done,
+                   ph->total);
     return g_train_stop != 0;
 }
 
@@ -221,22 +351,24 @@ static int on_epoch(const nmz_epoch_info *info, void *user) {
     cli_json_epoch(info);
     cli_prog_epoch(&p->line, info);
     health_check(p, info->epoch); /* the collapse warnings */
-    if (info->val_auc && info->n_val_auc > 0) { /* the epoch's AUC per bce output */
-        p->n_auc = info->n_val_auc < 64 ? info->n_val_auc : 64;
-        memcpy(p->auc, info->val_auc, (size_t)p->n_auc * sizeof *p->auc);
-    }
+    cli_keep_output_metrics(info, p->auc, p->acc, &p->n_auc);
+    if (!g_train_stop && p->ckpt[0] && ((p->ckpt_epochs > 0 && info->epoch % p->ckpt_epochs == 0) || checkpoint_due(p)))
+        checkpoint(p, info->epoch, p->n_batches, p->n_batches);
+    if (!g_train_stop && p->sample) print_sample(p, info->epoch);
     return g_train_stop != 0;
 }
 
 /* a run stopped by Ctrl-C after `steps` batches: where, and the model as it is: saved to -o FILE (one command), or
  * kept in the shell's session; one line. 0, or 1 when the save failed */
-static int stopped_by_ctrl_c(cli_state *st, long steps, int n_batches) {
-    char where[96];
+static int stopped_by_ctrl_c(cli_state *st, long steps, int n_batches, int best) {
+    char where[160];
     if (n_batches > 0 && steps > 0)
         snprintf(where, sizeof where, "after batch %ld of %d in epoch %ld", (steps - 1) % n_batches + 1, n_batches,
                  (steps - 1) / n_batches + 1);
     else
         snprintf(where, sizeof where, "after %ld batch%s", steps, steps == 1 ? "" : "es");
+    if (best > 0) /* a validation set: the weights of its best epoch, not the stopped batch's */
+        snprintf(where + strlen(where), sizeof where - strlen(where), " (kept epoch %d, the best validation loss)", best);
     cli_json_bool("interrupted", 1);
     if (st->oneshot && st->output) { /* saved here, so that one line says so */
         if (nmz_net_save(st->net, st->output) != NMZ_OK) return lib_fail("save");
@@ -253,8 +385,35 @@ static int stopped_by_ctrl_c(cli_state *st, long steps, int n_batches) {
     return 0;
 }
 
-void cli_print_output_auc(const double *auc, int n) {
+/* the bce outputs' validation AUC and accuracy of the epoch whose weights are kept (the best validation loss: the
+ * last epoch that improved), as the history has them */
+void cli_keep_output_metrics(const nmz_epoch_info *info, double *auc, double *acc, int *n) {
+    int k;
+    if (!info->val_auc || info->n_val_auc < 1 || !info->improved) return;
+    *n = info->n_val_auc < 64 ? info->n_val_auc : 64;
+    for (k = 0; k < *n; k++) {
+        auc[k] = info->val_auc[k];
+        acc[k] = info->val_output_accuracy ? info->val_output_accuracy[k] : NAN;
+    }
+}
+
+/* several bce outputs each decide: their accuracy one by one (`what`: the data), the accuracy shown is their mean */
+void cli_print_output_accuracy(const char *what, const char *key, const double *acc, int n) {
     int q, shown = 0;
+    for (q = 0; q < n; q++) shown += !isnan(acc[q]);
+    if (shown < 2) return;
+    printf("  accuracy per output (p >= 0.5, %s):", what);
+    for (q = 0; q < n; q++)
+        if (!isnan(acc[q])) printf(" %d %.1f%%", q + 1, 100.0 * acc[q]);
+    printf("; their mean is the accuracy\n");
+    cli_json_begin_arr(key);
+    for (q = 0; q < n; q++) cli_json_num(NULL, acc[q]);
+    cli_json_end_arr();
+}
+
+void cli_print_output_metrics(const double *auc, const double *acc, int n) {
+    int q, shown = 0;
+    cli_print_output_accuracy("validation", "val_output_accuracy", acc, n);
     for (q = 0; q < n; q++) shown += !isnan(auc[q]);
     if (!shown) return;
     printf("  AUC per output (validation):");
@@ -287,11 +446,13 @@ int cmd_train(cli_state *st, int argc, char **argv) {
     if (!(av = calloc((size_t)argc + 1, sizeof *av))) return fail("out of memory%s", NULL);
     for (i = 0; i < argc; i++) {
         int r = i ? device_option(argc, argv, &i, &device) : 0;
-        if (i && (!strcmp(argv[i], "--checkpoint-every") || !strcmp(argv[i], "--as"))) { /* server options */
+        if (i && (!strcmp(argv[i], "--as") || !strcmp(argv[i], "--label"))) { /* server options */
             free(av);
-            return fail("%s is for training on a server (it saves a version there, MODEL@LABEL); here, `save FILE` "
-                        "keeps the model",
-                        argv[i]);
+            return fail(!strcmp(argv[i], "--as") ? "--as NAME trains a copy of a server's model, named NAME; here, -o "
+                                                   "FILE (or `save FILE` after) writes the trained model to FILE%s"
+                                                 : "--label saves a read-only version on a server, MODEL@LABEL; here, "
+                                                   "`save FILE` keeps the model%s",
+                        "");
         }
         if (r < 0) {
             free(av);
@@ -329,7 +490,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
     unsigned mask = 0;
     int i, k, n_specs = 0, n_files = 0, fitted_before = 0, fitted_after = 0, rc = 1, total = 0, quiet = 0, verbose;
     int interrupted = 0;
-    long every = 0, step0 = 0;
+    long every = 0, step0 = 0, ckpt_minutes = CLI_CHECKPOINT_MINUTES;
     uint64_t seed = 1;
     nmz_status s;
     memset(&pr, 0, sizeof pr);
@@ -388,10 +549,24 @@ static int train_body(cli_state *st, int argc, char **argv) {
                     if (v) fail("--seed needs a whole number >= 0, got '%s'", v);
                     goto out;
                 }
+            } else if (!strcmp(argv[i], "--checkpoint-every")) {
+                const char *v = cli_opt_value(argc, argv, &i);
+                long ep, mins;
+                if (!v || cli_checkpoint_arg(v, &ep, &mins)) goto out;
+                if (ep >= 0) pr.ckpt_epochs = ep;
+                if (mins >= 0) ckpt_minutes = mins;
             } else if (!strcmp(argv[i], "--every")) {
                 const char *v = cli_opt_value(argc, argv, &i);
                 if (!v || !cli_parse_int(v, 1, 1000000000L, &every)) {
                     if (v) fail("--every needs a positive integer, got '%s'", v);
+                    goto out;
+                }
+            } else if (!strcmp(argv[i], "--sample")) {
+                if (!(pr.sample = cli_opt_value(argc, argv, &i))) goto out;
+            } else if (!strcmp(argv[i], "--sample-length")) {
+                const char *v = cli_opt_value(argc, argv, &i);
+                if (!v || !cli_parse_int(v, 1, CLI_SAMPLE_MAX, &pr.sample_length)) {
+                    if (v) fail("--sample-length needs 1 to 4000 characters, got '%s'", v);
                     goto out;
                 }
             } else {
@@ -410,6 +585,19 @@ static int train_body(cli_state *st, int argc, char **argv) {
     if (cli_expand_files(n_specs, specs, &files, &n_files)) goto out;
     spec = files[0];
     po.seed = seed;
+    if (pr.sample_length && !pr.sample) {
+        fail("--sample-length goes with --sample TEXT (the text it continues)%s", NULL);
+        goto out;
+    }
+    if (!pr.sample_length) pr.sample_length = CLI_SAMPLE_LENGTH;
+    if (pr.sample && (!nmz_net_is_sequence(st->net) || (!nmz_net_vocab(st->net) && !nmz_net_tokenizer(st->net)))) {
+        fail("--sample: this is not a text model (it has no vocabulary to write with)%s", NULL);
+        goto out;
+    }
+    if (pr.sample && nmz_net_generate_check(st->net) != NMZ_OK) {
+        fail("--sample: %s", nmz_last_error());
+        goto out;
+    }
     if (groups && nmz_net_set_normalization_groups(st->net, !strcmp(groups, "feature") ? NMZ_NORM_GROUPS_FEATURE
                                                                                        : NMZ_NORM_GROUPS_CHANNEL) != NMZ_OK) {
         lib_fail("--normalize-groups");
@@ -419,7 +607,14 @@ static int train_body(cli_state *st, int argc, char **argv) {
         fail("out of memory%s", NULL);
         goto out;
     }
+    if (nmz_net_image_output(st->net, NULL, NULL, NULL) && !nmz_net_diffusion(st->net, NULL) && !(d.noise > 0)) {
+        fail("an image-output model trains on noisy copies of its images: give --noise N (sigma on 0..255, e.g. 25)%s",
+             "");
+        goto out;
+    }
+    d.noise_seed = seed;
     d.seq_len = o.seq_len;
+    d.learn_classes = 1; /* the training files: a new model takes their labels as its classes, in the files' order */
     for (k = 0; k < n_files; k++) {
         if (cli_load_data_ex(st, files[k], 0, &d, &parts[k])) goto out;
         cli_timing("%s: read and parsed (%d sample%s)", files[k], parts[k]->n_samples, CLI_S(parts[k]->n_samples));
@@ -429,13 +624,11 @@ static int train_body(cli_state *st, int argc, char **argv) {
         fail("--val-window-rows is for the validation file: give it with --val-file FILE (it may be the same file)%s", NULL);
         goto out;
     }
-    if (d.val_rows && !d.windowed) {
-        fail("--val-window-rows is for windows: give --window N too%s", NULL);
-        goto out;
-    }
     if (val_file) {
         cli_data_opts dv = d;
         dv.limit = 0;
+        dv.noise_seed = seed ^ 0x76616cULL; /* ("val") its own noise */
+        dv.learn_classes = 0; /* a label the training files did not have: an error */
         if (d.val_rows) dv.win.rows = d.val_rows; /* the validation file's own window ends */
         if (n_val_files == 1) {
             if (cli_load_data_ex(st, val_file, 1, &dv, &vds)) goto out;
@@ -457,6 +650,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
         nmz_dataset *nd = NULL;
         cli_data_opts dn = d;
         dn.limit = 0;
+        dn.learn_classes = 0; /* its inputs fit the normalization: not training data */
         if (nmz_net_normalization(st->net, NULL, NULL, NULL, NULL) == NMZ_NORM_NONE) {
             fail("--normalize-from: this model has no input normalization (set normalize zscore or minmax)%s", NULL);
             goto out;
@@ -478,7 +672,12 @@ static int train_body(cli_state *st, int argc, char **argv) {
                   o.val_fraction > 0 || vds, nmz_net_loss_kind(st->net) == NMZ_LOSS_CROSS_ENTROPY, quiet);
     o.on_epoch = on_epoch;
     o.on_batch = on_batch;
+    o.on_phase = on_phase;
     o.user = &pr;
+    pr.st = st;
+    pr.ckpt_minutes = (double)ckpt_minutes;
+    if (pr.ckpt_epochs > 0 || ckpt_minutes > 0) /* beside the file the model goes to (-o, else its own), else here */
+        cli_checkpoint_path(st->oneshot && st->output ? st->output : st->path, pr.ckpt, sizeof pr.ckpt);
     o.output_metrics = 1; /* the bce outputs' AUC on the validation split (nothing for other losses) */
     if (n_files == 1 && parts[0]->time_steps == 0 && !nmz_net_is_sequence(st->net)) { /* the collapse checks */
         pr.net = st->net;
@@ -549,6 +748,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
     cli_json_begin_arr("history"); /* --json: every epoch (on_epoch) */
     step0 = nmz_net_step(st->net);
     g_train_stop = 0;
+    pr.ckpt_t = cli_now(); /* the checkpoints' minutes count from here */
     cli_on_sigint(train_on_int); /* Ctrl-C: stop after the batch (a second one: the program ends) */
     cli_timing("training starts");
     if (n_files == 1 && !po.shuffle_parts)
@@ -578,7 +778,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
         goto out;
     }
     if (interrupted) {
-        rc = stopped_by_ctrl_c(st, nmz_net_step(st->net) - step0, pr.n_batches);
+        rc = stopped_by_ctrl_c(st, nmz_net_step(st->net) - step0, pr.n_batches, res.best_epoch);
         goto out;
     }
     {
@@ -593,8 +793,12 @@ static int train_body(cli_state *st, int argc, char **argv) {
         e.acc = res.accuracy;
         e.vloss = vds || o.val_fraction > 0 ? res.val_loss : NAN;
         e.vacc = res.val_accuracy;
+        e.psnr = res.psnr;
+        e.vpsnr = vds || o.val_fraction > 0 ? res.val_psnr : NAN;
         e.ce = pr.line.ce;
         e.secs = cli_now() - pr.line.t0;
+        e.batch = o.batch_size;
+        e.accumulate = o.accumulate;
         if (vds) snprintf(e.val_what, sizeof e.val_what, " (%s)", val_file);
         else if (res.val_random) snprintf(e.val_what, sizeof e.val_what, " (%d %s taken at random)", res.n_val,
                                           cli_is_csv(files[0]) ? "rows" : "lines");
@@ -604,19 +808,10 @@ static int train_body(cli_state *st, int argc, char **argv) {
     }
     { /* a bce head's outputs each decide: their accuracy one by one (the summary's is their mean) */
         double acc[64];
-        int q, n = n_files == 1 ? nmz_net_output_accuracy(st->net, parts[0], acc, 64) : 0, shown = 0;
-        for (q = 0; q < n && q < 64; q++) shown += !isnan(acc[q]);
-        if (shown > 1) {
-            printf("  accuracy per output (p >= 0.5):");
-            for (q = 0; q < n && q < 64; q++)
-                if (!isnan(acc[q])) printf(" %d %.1f%%", q + 1, 100.0 * acc[q]);
-            printf("\n");
-            cli_json_begin_arr("output_accuracy");
-            for (q = 0; q < n && q < 64; q++) cli_json_num(NULL, acc[q]);
-            cli_json_end_arr();
-        }
+        int n = n_files == 1 ? nmz_net_output_accuracy(st->net, parts[0], acc, 64) : 0;
+        cli_print_output_accuracy("training set", "output_accuracy", acc, n < 64 ? n : 64);
     }
-    cli_print_output_auc(pr.auc, pr.n_auc);
+    cli_print_output_metrics(pr.auc, pr.acc, pr.n_auc);
     cli_device_memory_report();
     cli_json_train(&res, n_files, total);
     rc = 0;
@@ -695,6 +890,47 @@ int cli_write_predictions(cli_state *st, const char *path, const nmz_dataset *ds
     return 0;
 }
 
+/* test of an image-output model: --noise's noisy images in, the clean ones the targets */
+static int test_images(cli_state *st, const char *spec, cli_data_opts *d, int batch, int out_path_given) {
+    nmz_dataset *ds = NULL;
+    double loss, psnr, in_psnr, t0;
+    if (out_path_given) return fail("--out: test of an image-output model gives its metrics; generate --image writes an image%s", "");
+    if (!(d->noise > 0)) return fail("test of an image-output model needs --noise N, the noise it removes (sigma on 0..255)%s", "");
+    if (cli_load_data_ex(st, spec, 1, d, &ds)) return 1;
+    t0 = cli_now();
+    if (nmz_net_evaluate_image(st->net, ds, batch, &loss, &psnr, &in_psnr) != NMZ_OK) {
+        nmz_dataset_free(ds);
+        return lib_fail("test");
+    }
+    printf("Tested on %s: %d image%s, noise %g (%s)\n  L1 %.6g   PSNR %.2f dB (the noisy input: %.2f dB)\n", spec,
+           ds->n_samples, CLI_S(ds->n_samples), d->noise, CLI_DUR(cli_now() - t0), loss, psnr, in_psnr);
+    cli_json_int("samples", ds->n_samples);
+    cli_json_num("loss", loss);
+    cli_json_num("psnr", psnr);
+    cli_json_num("input_psnr", in_psnr);
+    nmz_dataset_free(ds);
+    return 0;
+}
+
+/* test of a diffusion model: the mse of the noise it predicts, each row at its own fixed timestep and noise (--seed) */
+static int test_diffusion(cli_state *st, const char *spec, cli_data_opts *d, int batch, int out_path_given) {
+    nmz_dataset *ds = NULL;
+    double loss, acc, t0;
+    if (out_path_given) return fail("--out: test of a diffusion model gives its mse; generate \"TEXT\" --out FILE.png writes an image%s", "");
+    if (cli_load_data_ex(st, spec, 1, d, &ds)) return 1;
+    t0 = cli_now();
+    if (nmz_net_evaluate_batch(st->net, ds, batch, &loss, &acc, NULL, NULL) != NMZ_OK) {
+        nmz_dataset_free(ds);
+        return lib_fail("test");
+    }
+    printf("Tested on %s: %d image%s (%s)\n  mse %.6g (the predicted noise, seed %llu)\n", spec, ds->n_samples,
+           CLI_S(ds->n_samples), CLI_DUR(cli_now() - t0), loss, (unsigned long long)d->noise_seed);
+    cli_json_int("samples", ds->n_samples);
+    cli_json_num("loss", loss);
+    nmz_dataset_free(ds);
+    return 0;
+}
+
 static int is_forecast_loss(const nmz_net *net) {
     nmz_loss k = nmz_net_loss_kind(net);
     return k == NMZ_LOSS_HUBER || k == NMZ_LOSS_GAUSSIAN_NLL || k == NMZ_LOSS_HEADS;
@@ -705,6 +941,7 @@ int cmd_test(cli_state *st, int argc, char **argv) {
     const char *spec = NULL, *out_path = NULL;
     double loss, acc, t0;
     int i, n_out, n_cls, rc = 1;
+    long batch = 0; /* --batch N: the rows (sequences) of a pass; 0 = the library's */
     float *y = NULL;
     cli_data_opts d;
     cli_data_defaults(&d);
@@ -712,12 +949,23 @@ int cmd_test(cli_state *st, int argc, char **argv) {
     for (i = 1; i < argc; i++) {
         int r;
         if (parse_header_opt(argv[i], &d.header)) continue;
+        if (!strcmp(argv[i], "--batch")) {
+            const char *v = cli_opt_value(argc, argv, &i);
+            if (!v || !cli_parse_int(v, 1, 1000000, &batch))
+                return v ? fail("--batch needs 1 to 1000000 rows (sequences) a pass, got '%s'", v) : 1;
+            continue;
+        }
         if (!strcmp(argv[i], "--limit")) {
             if (!parse_limit(argc, argv, &i, &d.limit)) return 1;
             continue;
         }
         if (!strcmp(argv[i], "--out")) {
             if (!(out_path = cli_opt_value(argc, argv, &i))) return 1;
+            continue;
+        }
+        if (!strcmp(argv[i], "--seed")) { /* --noise's */
+            const char *v = cli_opt_value(argc, argv, &i);
+            if (!v || !cli_parse_u64(v, &d.noise_seed)) return v ? fail("--seed needs a whole number >= 0, got '%s'", v) : 1;
             continue;
         }
         if (cli_is_option(argv[i])) {
@@ -729,15 +977,18 @@ int cmd_test(cli_state *st, int argc, char **argv) {
         spec = argv[i];
     }
     if (!spec)
-        return fail("usage: test DATA [--limit N] [--out FILE.csv]   DATA = FILE.csv, FILE.nmzd, mnist (= test set), or "
-                    "an IDX file%s", NULL);
+        return fail("usage: test DATA [--limit N] [--batch N] [--out FILE.csv]   DATA = FILE.csv, FILE.nmzd, mnist (= test "
+                    "set), or an IDX file%s", NULL);
+    if (nmz_net_diffusion(st->net, NULL)) return test_diffusion(st, spec, &d, (int)batch, out_path != NULL);
+    if (nmz_net_image_output(st->net, NULL, NULL, NULL)) return test_images(st, spec, &d, (int)batch, out_path != NULL);
     if (cli_load_data_ex(st, spec, 1, &d, &ds)) return 1;
     t0 = cli_now();
-    if (nmz_net_evaluate(st->net, ds, &loss, &acc) != NMZ_OK) {
+    if (nmz_net_evaluate_batch(st->net, ds, (int)batch, &loss, &acc, NULL, NULL) != NMZ_OK) {
         nmz_dataset_free(ds);
         return lib_fail("test");
     }
-    printf("Tested on %s: %d sample%s (%.1fs)\n  loss %.6g   ", spec, ds->n_samples, CLI_S(ds->n_samples), cli_now() - t0, loss);
+    printf("Tested on %s: %d sample%s (%s)\n  loss %.6g   ", spec, ds->n_samples, CLI_S(ds->n_samples), CLI_DUR(cli_now() - t0),
+           loss);
     if (nmz_net_loss_kind(st->net) == NMZ_LOSS_CROSS_ENTROPY && ds->time_steps)
         printf("perplexity %.3f (per character)   ", exp(loss));
     print_acc(acc);
@@ -751,7 +1002,7 @@ int cmd_test(cli_state *st, int argc, char **argv) {
     if (nmz_net_loss_kind(st->net) == NMZ_LOSS_HEADS) { /* each head on its own: accuracy and metrics per head */
         int nh = nmz_net_loss_head_count(st->net), h;
         double hl[NMZ_MAX_LOSS_HEADS], ha[NMZ_MAX_LOSS_HEADS], L, A;
-        if (nmz_net_evaluate_heads(st->net, ds, &L, &A, hl, ha) == NMZ_OK) {
+        if (nmz_net_evaluate_batch(st->net, ds, (int)batch, &L, &A, hl, ha) == NMZ_OK) {
             cli_json_begin_arr("heads");
             for (h = 0; h < nh; h++) {
                 nmz_loss_head hd;
@@ -770,6 +1021,11 @@ int cmd_test(cli_state *st, int argc, char **argv) {
                 cli_json_end_obj();
             }
             cli_json_end_arr();
+        }
+        {
+            double oa[64];
+            int no = nmz_net_output_accuracy(st->net, ds, oa, 64);
+            cli_print_output_accuracy(spec, "output_accuracy", oa, no < 64 ? no : 64);
         }
     } else if (!is_forecast_loss(st->net) && n_out > 1 && n_out <= 20 && isfinite(acc) && ds->n_outputs == n_out &&
                (y = malloc(sizeof(float) * (size_t)n_out)) != NULL) {
@@ -866,7 +1122,7 @@ int predict_file(cli_state *st, int argc, char **argv) {
     if (cli_write_predictions(st, out_path ? out_path : "-", ds, y, header, 0)) goto out; /* targets: test --out */
     if (out_path && cli_verbose()) {
         double dt = cli_now() - t0;
-        printf("Predicted %d row%s of %s into %s (%.2fs, %.0f rows/s)\n", ds->n_samples, CLI_S(ds->n_samples), data, out_path, dt,
+        printf("Predicted %d row%s of %s into %s (%s, %.0f rows/s)\n", ds->n_samples, CLI_S(ds->n_samples), data, out_path, CLI_DUR(dt),
                dt > 0 ? ds->n_samples / dt : 0.0);
         cli_json_file(out_path);
     } else if (out_path) {

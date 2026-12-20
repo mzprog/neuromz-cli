@@ -1,6 +1,7 @@
 /* util.c — helpers shared by the CLI commands: errors, number parsing,
  * training options, and dataset resolution (CSV, IDX, "mnist"). */
 #include "cli.h"
+#include "neuromz_layer.h" /* an image model's input shape */
 
 #include <errno.h>
 #include <math.h>
@@ -137,7 +138,10 @@ static int file_exists(const char *p) {
     return f != NULL;
 }
 
-static int check_fit(cli_state *st, const char *spec, int inputs_only, nmz_dataset **out);
+static int check_fit(cli_state *st, const char *spec, int inputs_only, int learn, nmz_dataset **out);
+static int load_diffusion(cli_state *st, const char *spec, const cli_data_opts *d, nmz_dataset **out);
+static int load_data(cli_state *st, const char *spec, int want_test, int limit, int header, int seq_len, int learn,
+                     nmz_dataset **out);
 
 int cli_is_csv(const char *path) {
     size_t n = strlen(path);
@@ -148,7 +152,7 @@ int cli_is_csv(const char *path) {
  * "input" and "output"), a one-item-per-line text (a sequence per line) or running text (windows of
  * seq_len); rows and items are limited to the model's context window */
 static int load_text(cli_state *st, const char *spec, int limit, int seq_len, const char *in_col, const char *out_col,
-                     nmz_dataset **out) {
+                     int resize, nmz_dataset **out) {
     nmz_text_opts to = nmz_text_defaults();
     const nmz_vocab *v = nmz_net_vocab(st->net);
     int csv = cli_is_csv(spec);
@@ -162,6 +166,10 @@ static int load_text(cli_state *st, const char *spec, int limit, int seq_len, co
     to.max_len = nmz_net_context_length(st->net) > 0 ? nmz_net_context_length(st->net) : 0;
     to.input_column = in_col;
     to.output_column = out_col;
+    if (nmz_net_image_input(st->net, &to.image[0], &to.image[1], &to.image[2], &to.image_steps) && !csv)
+        return cli_fail("an image model reads a CSV of image,text rows; '%s' is not a .csv", spec);
+    if (resize && !to.image[0]) return cli_fail("--resize is for an image model's images%s", "");
+    to.image_resize = resize;
     if ((csv ? nmz_dataset_load_text_csv(out, spec, &to) : nmz_dataset_load_text(out, spec, &to)) != NMZ_OK)
         return cli_lib_fail("cannot read text");
     if ((*out)->invalid_utf8)
@@ -174,12 +182,25 @@ static int load_text(cli_state *st, const char *spec, int limit, int seq_len, co
  * "cifar10:test", an IDX image file (labels found by name), or a CSV file. */
 int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int header, int seq_len,
                   nmz_dataset **out) {
+    return load_data(st, spec, want_test, limit, header, seq_len, 0, out);
+}
+
+/* learn: training data, whose class labels a new model takes as its classes */
+static int load_data(cli_state *st, const char *spec, int want_test, int limit, int header, int seq_len, int learn,
+                     nmz_dataset **out) {
     nmz_status s;
     *out = NULL;
+    if (st->net && nmz_net_diffusion(st->net, NULL)) { /* text,image rows */
+        cli_data_opts d;
+        cli_data_defaults(&d);
+        d.limit = limit;
+        return load_diffusion(st, spec, &d, out);
+    }
     if (st->net && nmz_net_is_sequence(st->net)) { /* text: the model's vocabulary (or tokenizer) and item mode */
         nmz_text_opts to = nmz_text_defaults();
         const nmz_vocab *v = nmz_net_vocab(st->net);
-        if (cli_is_csv(spec)) return load_text(st, spec, limit, seq_len, NULL, NULL, out);
+        if (cli_is_csv(spec) || nmz_net_image_input(st->net, NULL, NULL, NULL, NULL))
+            return load_text(st, spec, limit, seq_len, NULL, NULL, 0, out);
         to.bpe = nmz_net_tokenizer(st->net);
         if (!v && !to.bpe) return cli_fail("this sequence model has no vocabulary or tokenizer%s", NULL);
         to.vocab = v;
@@ -256,11 +277,19 @@ int cli_load_data(cli_state *st, const char *spec, int want_test, int limit, int
         if (s == NMZ_OK && limit > 0) nmz_dataset_truncate(*out, limit);
     }
     if (s != NMZ_OK) return cli_lib_fail("cannot read data");
-    return check_fit(st, spec, 0, out);
+    return check_fit(st, spec, 0, learn, out);
 }
 
-/* the data fits the network: its inputs, and the targets its loss reads */
-static int check_fit(cli_state *st, const char *spec, int inputs_only, nmz_dataset **out) {
+/* the data fits the network: its class labels matched by name to the model's classes (learn: training data, a
+ * new model takes them), its inputs, and the targets its loss reads */
+static int check_fit(cli_state *st, const char *spec, int inputs_only, int learn, nmz_dataset **out) {
+    /* (a prediction that ignores the other columns has no labels to match) */
+    if (st->net && !inputs_only && nmz_dataset_match_classes(*out, st->net, learn) != NMZ_OK) {
+        fprintf(stderr, "error: %s: %s\n", spec, nmz_last_error());
+        nmz_dataset_free(*out);
+        *out = NULL;
+        return 1;
+    }
     if (st->net && ((*out)->n_inputs != nmz_net_input_size(st->net) ||
                     (!inputs_only && (*out)->n_outputs != nmz_net_target_size(st->net)))) {
         if (nmz_net_target_size(st->net) != nmz_net_output_size(st->net))
@@ -284,21 +313,44 @@ static int check_fit(cli_state *st, const char *spec, int inputs_only, nmz_datas
  *: "Early stop" only when patience ended the run before the epoch
  * limit; a run that reaches the limit says so, with the epoch it kept.
  * target: the loss target (NaN: not known, 0: none). */
+/* best > 0 (a validation set): the epoch whose weights the model has, the best validation loss's */
 void cli_print_train_head(int cancelled, int converged, int early, long epochs, long best, double loss, double target) {
+    char kept[96] = "";
+    if (best > 0) snprintf(kept, sizeof kept, ": kept the weights of epoch %ld (best validation loss)", best);
     if (cancelled)
-        printf("Cancelled after %ld epoch(s): loss %.6g, ", epochs, loss);
+        printf("Cancelled after %ld epoch(s)%s, loss %.6g, ", epochs, kept, loss);
     else if (converged)
-        printf("Converged after %ld epoch(s): loss %.6g <= target %g, ", epochs, loss, target);
+        printf("Converged after %ld epoch(s)%s, loss %.6g <= target %g, ", epochs, kept, loss, target);
     else if (early)
-        printf("Early stop after %ld epoch(s) (no better validation loss since epoch %ld): kept the weights of epoch %ld, "
-               "loss %.6g, ", epochs, best, best, loss);
-    else if (best > 0 && best < epochs)
-        printf("Finished %ld epoch(s) (the epoch limit): kept the weights of epoch %ld (best validation loss), loss %.6g, ",
-               epochs, best, loss);
+        printf("Early stop after %ld epoch(s) (no better validation loss since epoch %ld)%s, loss %.6g, ", epochs, best,
+               kept, loss);
+    else if (best > 0)
+        printf("Finished %ld epoch(s) (the epoch limit)%s, loss %.6g, ", epochs, kept, loss);
     else if (target > 0)
         printf("Stopped at the epoch limit (%ld): loss %.6g > target %g, ", epochs, loss, target);
     else
         printf("Finished %ld epoch(s): loss %.6g, ", epochs, loss);
+}
+
+/* a local run's checkpoint file: beside the model's (dir/m.nmz: dir/m.checkpoint.nmz), else here */
+void cli_checkpoint_path(const char *model, char *out, size_t n) {
+    size_t len = model ? strlen(model) : 0;
+    if (!len) snprintf(out, n, "neuromz-checkpoint.nmz");
+    else if (len > 4 && !strcmp(model + len - 4, ".nmz")) snprintf(out, n, "%.*s.checkpoint.nmz", (int)(len - 4), model);
+    else snprintf(out, n, "%s.checkpoint.nmz", model);
+}
+
+int cli_checkpoint_arg(const char *v, long *epochs, long *minutes) {
+    char *end;
+    long n = strtol(v, &end, 10);
+    *epochs = *minutes = -1;
+    if (end != v && n >= 0 && n <= 100000) {
+        if (!*end) *epochs = n;
+        else if (!strcmp(end, "m") || !strcmp(end, "min")) *minutes = n;
+        else if (!strcmp(end, "h") && n <= 100000 / 60) *minutes = n * 60;
+    }
+    if (*epochs >= 0 || *minutes >= 0) return 0;
+    return cli_fail("--checkpoint-every takes epochs (N, 0 = none) or a time (30m, 2h; 0m = none), not '%s'", v);
 }
 
 /* --groups SPEC or @FILE (one NAME=COLUMNS per line; blank lines and
@@ -415,10 +467,21 @@ void cli_data_defaults(cli_data_opts *d) {
 
 int cli_data_used(const cli_data_opts *d) { return d->inputs || d->targets || d->windowed; }
 
+int cli_data_check(const cli_data_opts *d) {
+    if (d->window_option && !d->windowed) return cli_fail("%s needs --window N", d->window_option);
+    return 0;
+}
+
 /* 1 consumed, 0 not a data option, -1 a bad value */
 int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
+    static const char *const window_options[] = {"--scale-columns", "--scale-ref", "--series", "--scale-only", "--window-rows",
+                                                 "--val-window-rows", "--stride", "--horizon", "--window-scale",
+                                                 "--scale-targets", NULL};
     const char *a = argv[*i], *v;
     long n;
+    int k;
+    for (k = 0; window_options[k] && !d->window_option; k++)
+        if (!strcmp(a, window_options[k])) d->window_option = window_options[k];
     if (!strcmp(a, "--inputs") || !strcmp(a, "--targets") || !strcmp(a, "--scale-columns") || !strcmp(a, "--scale-ref") ||
         !strcmp(a, "--series") || !strcmp(a, "--scale-only") || !strcmp(a, "--window-rows") || !strcmp(a, "--val-window-rows")) {
         if (!(v = cli_opt_value(argc, argv, i))) return -1;
@@ -430,6 +493,18 @@ int cli_data_option(int argc, char **argv, int *i, cli_data_opts *d) {
         else if (!strcmp(a, "--window-rows")) d->win.rows = v;      /* the rows that end a window */
         else if (!strcmp(a, "--val-window-rows")) d->val_rows = v;  /* those of the validation file */
         else d->win.series = v;
+        return 1;
+    }
+    if (!strcmp(a, "--resize")) {
+        d->resize = 1;
+        return 1;
+    }
+    if (!strcmp(a, "--noise")) {
+        if (!(v = cli_opt_value(argc, argv, i))) return -1;
+        if (!cli_parse_double(v, &d->noise) || !(d->noise > 0 && d->noise <= 255)) {
+            cli_fail("--noise needs the noise's sigma on the 0..255 scale, e.g. 25, got '%s'", v);
+            return -1;
+        }
         return 1;
     }
     if (!strcmp(a, "--window") || !strcmp(a, "--stride") || !strcmp(a, "--horizon")) {
@@ -532,6 +607,50 @@ int cli_nmzd_version(const char *path) {
     return (int)((unsigned)b[8] | (unsigned)b[9] << 8 | (unsigned)b[10] << 16 | (unsigned)b[11] << 24);
 }
 
+int cli_image_output_input(nmz_net *net, int *c, int *h, int *w) {
+    const nmz_layer *l0 = net && nmz_net_layer_count(net) ? nmz_net_layer(net, 0) : NULL;
+    if (!nmz_net_image_output(net, NULL, NULL, NULL) || !l0 || l0->in_rank != 3) return 0;
+    *c = l0->in_shape[0];
+    *h = l0->in_shape[1];
+    *w = l0->in_shape[2];
+    return 1;
+}
+
+/* an image-output model's data: a CSV with an image column (the images the inputs and the targets), with
+ * --noise the inputs noisy */
+static int load_images(cli_state *st, const char *spec, const cli_data_opts *d, nmz_dataset **out) {
+    nmz_text_opts to = nmz_text_defaults();
+    int c, h, w;
+    if (!cli_is_csv(spec)) return cli_fail("an image-output model reads a CSV with an image column; '%s' is not a .csv", spec);
+    if (d->targets) return cli_fail("--targets: an image-output model's targets are its images%s", "");
+    if (d->noise > 0 && !(cli_image_output_input(st->net, &to.image[0], &to.image[1], &to.image[2]) &&
+                          nmz_net_image_output(st->net, &c, &h, &w) && c == to.image[0] && h == to.image[1] &&
+                          w == to.image[2]))
+        return cli_fail("--noise needs a model whose output image has its input's shape%s", "");
+    cli_image_output_input(st->net, &to.image[0], &to.image[1], &to.image[2]);
+    to.image_resize = d->resize;
+    to.input_column = d->inputs;
+    if (nmz_dataset_load_images(out, spec, &to) != NMZ_OK) return cli_lib_fail("cannot read data");
+    if (d->limit > 0) nmz_dataset_truncate(*out, d->limit);
+    if (d->noise > 0 && nmz_dataset_set_noise(*out, d->noise, d->noise_seed) != NMZ_OK) return cli_lib_fail("--noise");
+    return 0;
+}
+
+/* a diffusion model's data: a CSV with a text and an image column; each read of a row draws its timestep and noise
+ * from d->noise_seed (the command's --seed) */
+static int load_diffusion(cli_state *st, const char *spec, const cli_data_opts *d, nmz_dataset **out) {
+    nmz_text_opts to = nmz_text_defaults();
+    if (!cli_is_csv(spec)) return cli_fail("a diffusion model reads a CSV of text,image rows; '%s' is not a .csv", spec);
+    if (d->noise > 0) return cli_fail("--noise: a diffusion model draws its own noise (--seed N picks it)%s", "");
+    if (cli_data_used(d)) return cli_fail("--inputs, --targets and --window: a diffusion model reads a CSV's text and image columns%s", "");
+    to.image_resize = d->resize;
+    if (nmz_dataset_load_diffusion(out, spec, st->net, &to, d->noise_seed) != NMZ_OK) return cli_lib_fail("cannot read data");
+    if ((*out)->invalid_utf8)
+        fprintf(stderr, "warning: %s: %zu invalid UTF-8 byte(s) were read as U+FFFD\n", spec, (*out)->invalid_utf8);
+    if (d->limit > 0) nmz_dataset_truncate(*out, d->limit);
+    return 0;
+}
+
 int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_data_opts *d, nmz_dataset **out) {
     nmz_table *t = NULL;
     nmz_select sel = nmz_select_defaults();
@@ -539,17 +658,22 @@ int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_d
     nmz_status s;
     int special = st->net && nmz_net_is_sequence(st->net);
     *out = NULL;
+    if (cli_data_check(d)) return 1;
     if (!strcmp(spec, "mnist") || !strncmp(spec, "mnist:", 6) || !strcmp(spec, "cifar10") || !strncmp(spec, "cifar10:", 8) ||
         ends_with(spec, "idx3-ubyte"))
         special = 1;
+    if (st->net && nmz_net_diffusion(st->net, NULL)) return load_diffusion(st, spec, d, out);
+    if (st->net && nmz_net_image_output(st->net, NULL, NULL, NULL)) return load_images(st, spec, d, out);
+    if (d->noise > 0) return cli_fail("--noise is for an image-output model (C:out)%s", "");
     if (st->net && nmz_net_is_sequence(st->net) && cli_is_csv(spec)) { /* rows of a text model */
         if (d->windowed) return cli_fail("--window is for series of numbers, not the rows of a text model%s", NULL);
-        return load_text(st, spec, d->limit, d->seq_len, d->inputs, d->targets, out);
+        return load_text(st, spec, d->limit, d->seq_len, d->inputs, d->targets, d->resize, out);
     }
+    if (d->resize) return cli_fail("--resize is for an image model's images%s", "");
     if (special || (!cli_data_used(d) && !d->inputs_only && !d->want_names && !cli_is_nmzd(spec))) { /* as before */
         if (special && cli_data_used(d))
             return cli_fail("--inputs, --targets and --window are for CSV and .nmzd files, not '%s'", spec);
-        return cli_load_data(st, spec, want_test, d->limit, d->header, d->seq_len, out);
+        return load_data(st, spec, want_test, d->limit, d->header, d->seq_len, d->learn_classes, out);
     }
     if (d->windowed && !d->targets && !d->inputs)
         return cli_fail("--window needs the columns: --inputs (the features of each row) and --targets%s", NULL);
@@ -570,7 +694,7 @@ int cli_load_data_ex(cli_state *st, const char *spec, int want_test, const cli_d
     if (s != NMZ_OK) return cli_lib_fail("cannot read data");
     if (d->limit > 0) nmz_dataset_truncate(*out, d->limit);
     /* predict without --targets reads the inputs; the other columns are not targets to check */
-    return check_fit(st, spec, d->inputs_only && ((*out)->n_outputs == 0 || !d->targets), out);
+    return check_fit(st, spec, d->inputs_only && ((*out)->n_outputs == 0 || !d->targets), d->learn_classes, out);
 }
 
 /* the files of DATA arguments: FILE, a glob pattern, or @LIST (a file of
@@ -587,6 +711,12 @@ static int add_file(char ***v, int *n, int *cap, const char *s) {
 }
 
 static int add_spec(char ***v, int *n, int *cap, const char *a, int depth) {
+    char *home = cli_home_path(a); /* ~/x.csv, @~/list.txt (a list's lines too) */
+    if (home) {
+        int r = add_spec(v, n, cap, home, depth);
+        free(home);
+        return r;
+    }
     if (a[0] == '@' && a[1]) {
         FILE *f = cli_fopen(a + 1, "rb");
         char *line;
@@ -610,6 +740,22 @@ static int add_spec(char ***v, int *n, int *cap, const char *a, int depth) {
         }
         fclose(f);
         return 0;
+    }
+    if (cli_is_dir(a)) { /* a folder: its files, in the order of their names (not the files in its folders) */
+        size_t len = strlen(a);
+        char *pat = malloc(len + 3), **m = NULL;
+        int k, nm = 0, r = 0;
+        if (!pat) return cli_fail("out of memory%s", NULL);
+        snprintf(pat, len + 3, "%s%s*", a, len && (a[len - 1] == '/' || a[len - 1] == '\\') ? "" : "/");
+        r = cli_glob(pat, &m, &nm) ? cli_fail("cannot list the folder '%s'", a) : 0;
+        free(pat);
+        if (!r && nm == 0) r = cli_fail("the folder %s has no files", a);
+        for (k = 0; k < nm; k++) {
+            if (!r) r = add_file(v, n, cap, m[k]);
+            free(m[k]);
+        }
+        free(m);
+        return r;
     }
     if (cli_has_wildcard(a) && !cli_file_exists(a)) {
         char **m = NULL;

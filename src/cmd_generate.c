@@ -132,6 +132,27 @@ static int print_piece(void *user, const char *p, size_t n) {
     return 0;
 }
 
+/* the generation stops at its next step after Ctrl-C (cli_catch_ctrl_c) */
+static int gen_stop(void *user) {
+    (void)user;
+    return cli_ctrl_c != 0;
+}
+
+void cli_gen_window_note(int window) {
+    cli_json_int("window", window);
+    if (!cli_json_enabled())
+        fprintf(stderr,
+                "note: the text goes past the model's context window (%d positions): from there on the model sees only "
+                "the newest %d, so it may lose the thread\n",
+                window, window / 2 > 0 ? window / 2 : 1);
+    fflush(stderr);
+}
+
+void cli_gen_stopped(void) {
+    cli_json_bool("interrupted", 1);
+    if (!cli_json_enabled()) printf("Stopped (Ctrl-C)\n");
+}
+
 /* ------------------------------------------------------------ --out, --run */
 
 int cli_gen_dest_option(cli_gen_dest *d, const char *opt, const char *val) {
@@ -265,7 +286,7 @@ int cli_generate_text(int argc, char **argv, const char **text, char **owned) {
             continue;
         }
         if (a[0] == '-' && a[1] == '-') { /* an option: its value is the next argument unless it is a flag */
-            static const char *const flags[] = {"--new-only", "--no-cache", "--continuation", "--escape", NULL};
+            static const char *const flags[] = {"--new-only", "--no-cache", "--continuation", "--escape", "--resize", NULL};
             int k, flag = 0;
             for (k = 0; flags[k]; k++) flag |= !strcmp(a, flags[k]);
             if (!flag && !strchr(a, '=')) i++;
@@ -282,6 +303,144 @@ int cli_generate_text(int argc, char **argv, const char **text, char **owned) {
     return 0;
 }
 
+uint64_t cli_gen_seed(void) { return 1 + nmz_random_seed() % 999999999u; }
+
+int cli_gen_image_args(int argc, char **argv, const char **in, const char **out, int *resize) {
+    const char *val;
+    uint64_t seed;
+    int i;
+    *in = *out = NULL;
+    *resize = 0;
+    for (i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "--resize")) {
+            *resize = 1;
+            continue;
+        }
+        if (strcmp(a, "--image") && strcmp(a, "--out") && strcmp(a, "--seed"))
+            return fail("'%s': an image-output model's generate takes --image FILE --out FILE.png [--resize]", a);
+        if (!(val = cli_opt_value(argc, argv, &i))) return 1;
+        if (!strcmp(a, "--image")) *in = val;
+        else if (!strcmp(a, "--out")) *out = val;
+        else if (!cli_parse_u64(val, &seed)) return fail("--seed needs a non-negative integer, got '%s'", val);
+    }
+    if (!*in || !*out || !**out) return fail("an image-output model's generate needs --image FILE and --out FILE.png%s", "");
+    return 0;
+}
+
+int cli_gen_diffuse_args(int argc, char **argv, const char **text, const char **out, nmz_diffuse_opts *o, long *count) {
+    char *owned = NULL;
+    const char *val;
+    double g;
+    long n;
+    int i;
+    *out = NULL;
+    *count = 1;
+    *o = nmz_diffuse_defaults();
+    o->seed = cli_gen_seed();
+    for (i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--file")) return cli_fail("a diffusion model's generate takes its text as \"TEXT\"%s", "");
+    if (cli_generate_text(argc, argv, text, &owned)) return 1;
+    for (i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (a[0] != '-' || a[1] != '-') continue; /* the text */
+        if (strcmp(a, "--out") && strcmp(a, "--steps") && strcmp(a, "--guidance") && strcmp(a, "--seed") && strcmp(a, "--count"))
+            return cli_fail("'%s': a diffusion model's generate takes \"TEXT\" --out FILE.png [--steps N] [--guidance G] "
+                            "[--seed N] [--count N]", a);
+        if (!(val = cli_opt_value(argc, argv, &i))) return 1;
+        if (!strcmp(a, "--out")) *out = val;
+        else if (!strcmp(a, "--steps") && !cli_parse_int(val, 1, 100000, &n)) return cli_fail("--steps needs a positive integer, got '%s'", val);
+        else if (!strcmp(a, "--steps")) o->steps = (int)n;
+        else if (!strcmp(a, "--guidance") && (!cli_parse_double(val, &g) || g < 0 || g > 100))
+            return cli_fail("--guidance is 0 to 100 (1: none), got '%s'", val);
+        else if (!strcmp(a, "--guidance")) o->guidance = g;
+        else if (!strcmp(a, "--seed") && !cli_parse_u64(val, &o->seed)) return cli_fail("--seed needs a non-negative integer, got '%s'", val);
+        else if (!strcmp(a, "--count") && !cli_parse_int(val, 1, 1024, count)) return cli_fail("--count needs 1 to 1024 images, got '%s'", val);
+    }
+    if (!*out || !**out) return cli_fail("a diffusion model's generate writes a PNG: generate \"TEXT\" --out FILE.png%s", "");
+    if (*count > 1 && !strstr(*out, "{n}"))
+        return cli_fail("--count above 1 writes a file per image: put {n} (the image's number, 1..N) in --out, e.g. --out %s",
+                        "img-{n}.png");
+    if (!*text) *text = "";
+    return 0;
+}
+
+int cli_gen_write_images(const float *px, const unsigned char *const *png, const size_t *len, long count, int c, int h,
+                         int w, const char *out, const nmz_diffuse_opts *o, const char *where) {
+    long k;
+    cli_json_int("seed", (long long)o->seed);
+    cli_json_begin_arr("files");
+    for (k = 0; k < count; k++) {
+        char *file = fill(out, (int)k + 1, NULL);
+        FILE *f = NULL;
+        int bad;
+        if (!file) return cli_fail("out of memory%s", "");
+        if (px) bad = cli_make_parents(file) || nmz_image_save(file, px + (size_t)k * c * h * w, c, h, w) != NMZ_OK;
+        else bad = cli_make_parents(file) || !(f = cli_fopen(file, "wb")) || fwrite(png[k], 1, len[k], f) != len[k];
+        if (f && fclose(f)) bad = 1;
+        if (bad) {
+            cli_fail("--out: cannot write %s", file);
+            free(file);
+            return 1;
+        }
+        printf("Wrote %s (%dx%dx%d, seed %llu, %d steps, guidance %g)%s\n", file, c, h, w, (unsigned long long)o->seed,
+               o->steps, o->guidance, where);
+        cli_json_str(NULL, file);
+        free(file);
+    }
+    cli_json_end_arr();
+    return 0;
+}
+
+/* a diffusion model's generate: "TEXT" to --out FILE.png by DDIM (--steps, --guidance, --seed, --count) */
+static int generate_diffusion(cli_state *st, int argc, char **argv) {
+    nmz_diffuse_opts o;
+    const char *text, *out;
+    long count;
+    int c, h, w, rc = 1;
+    float *y = NULL;
+    if (cli_gen_diffuse_args(argc, argv, &text, &out, &o, &count)) return 1;
+    nmz_net_image_output(st->net, &c, &h, &w);
+    if (!(y = malloc((size_t)count * c * h * w * sizeof *y))) return fail("out of memory%s", "");
+    if (nmz_net_diffuse(st->net, text, (int)count, &o, y) != NMZ_OK) lib_fail("generate");
+    else rc = cli_gen_write_images(y, NULL, NULL, count, c, h, w, out, &o, "");
+    free(y);
+    return rc;
+}
+
+/* an image-output model's generate: --image FILE in, --out FILE.png the image it gives (--seed: nothing to draw) */
+static int generate_image(cli_state *st, int argc, char **argv) {
+    const char *in, *out;
+    int c, h, w, oc, oh, ow, resize, rc = 1;
+    float *x = NULL, *y = NULL;
+    if (cli_gen_image_args(argc, argv, &in, &out, &resize)) return 1;
+    cli_image_output_input(st->net, &c, &h, &w);
+    nmz_net_image_output(st->net, &oc, &oh, &ow);
+    if (!(x = malloc((size_t)c * h * w * sizeof *x)) || !(y = malloc((size_t)oc * oh * ow * sizeof *y))) {
+        fail("out of memory%s", "");
+        goto out;
+    }
+    if (nmz_image_load(in, c, h, w, resize, x) != NMZ_OK) {
+        lib_fail("--image");
+        goto out;
+    }
+    if (nmz_net_predict(st->net, x, y) != NMZ_OK) {
+        lib_fail("generate");
+        goto out;
+    }
+    if (cli_make_parents(out) || nmz_image_save(out, y, oc, oh, ow) != NMZ_OK) {
+        fail("--out: cannot write %s", out);
+        goto out;
+    }
+    printf("Wrote %s (%dx%dx%d)\n", out, oc, oh, ow);
+    cli_json_file(out);
+    rc = 0;
+out:
+    free(x);
+    free(y);
+    return rc;
+}
+
 int cmd_generate(cli_state *st, int argc, char **argv) {
     nmz_gen_opts g;
     const nmz_vocab *v;
@@ -290,17 +449,23 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
     long count = 0, n;
     int i, new_only = 0, made = 0, attempts = 0, continuation = 0, rc = 0;
     double d;
-    uint64_t seed = 1;
+    uint64_t seed = cli_gen_seed(); /* --seed N: the same text again */
     char **seen = NULL, *stops[NMZ_GEN_MAX_STOPS], *prime_buf = NULL;
+    float *image = NULL; /* --image FILE: a join model's (--resize: of another size, fitted) */
+    const char *image_file = NULL;
+    int resize = 0;
     const char *prime_pending = NULL; /* printed with the first generated piece */
     int n_stops = 0;
     cli_gen_dest dest;
     memset(&dest, 0, sizeof dest);
     if (!need_net(st)) return 1;
+    if (nmz_net_diffusion(st->net, NULL)) return generate_diffusion(st, argc, argv);
+    if (nmz_net_image_output(st->net, NULL, NULL, NULL)) return generate_image(st, argc, argv);
     v = nmz_net_vocab(st->net);
     tk = nmz_net_tokenizer(st->net);
     if ((!v && !tk) || !nmz_net_is_sequence(st->net))
         return fail("generate needs a text model (see `new --preset names-lstm`)%s", NULL);
+    if (nmz_net_generate_check(st->net) != NMZ_OK) return fail("%s", nmz_last_error());
     g = nmz_net_gen_opts(st->net); /* the model's length, temperature and end */
     if (cli_generate_text(argc, argv, &g.prime, &prime_buf)) return 1;
     for (i = 1; i < argc; i++) {
@@ -316,6 +481,10 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
         }
         if (!strcmp(a, "--no-cache")) {
             g.no_cache = 1;
+            continue;
+        }
+        if (!strcmp(a, "--resize")) {
+            resize = 1;
             continue;
         }
         if (!strcmp(a, "--continuation")) { /* the generated text only, not the prime */
@@ -376,6 +545,8 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
             }
         } else if (!strcmp(a, "--data")) {
             data = val;
+        } else if (!strcmp(a, "--image")) { /* the text written about it */
+            image_file = val;
         } else if (!strcmp(a, "--stop")) { /* repeatable: the output ends before the first of them (\\n escapes) */
             if (n_stops == NMZ_GEN_MAX_STOPS) {
                 rc = fail("at most 16 --stop texts (NMZ_GEN_MAX_STOPS)%s", "");
@@ -396,6 +567,26 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
             rc = fail("unknown option '%s' for generate (see `help generate`)", a);
             goto out;
         }
+    }
+    if (image_file || resize) {
+        int c, h, w;
+        if (!image_file) {
+            rc = fail("--resize is for the image of --image FILE%s", "");
+            goto out;
+        }
+        if (!nmz_net_image_input(st->net, &c, &h, &w, NULL)) {
+            rc = fail("--image: this model reads no image (new join( image ... + text ... ) makes one)%s", "");
+            goto out;
+        }
+        if (!(image = malloc((size_t)c * h * w * sizeof *image))) {
+            rc = fail("out of memory%s", "");
+            goto out;
+        }
+        if (nmz_image_load(image_file, c, h, w, resize, image) != NMZ_OK) {
+            rc = lib_fail("--image");
+            goto out;
+        }
+        g.image = image;
     }
     g.stops = (const char *const *)stops;
     g.n_stops = n_stops;
@@ -422,6 +613,11 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
                   "not trained on a file); give --data FILE%s", NULL);
         goto out;
     }
+    if (nmz_gen_window(st->net, &g)) cli_gen_window_note(nmz_gen_window(st->net, &g)); /* said before the text */
+    g.on_step = gen_stop;
+    if (cli_verbose() && !cli_json_enabled()) printf("(seed %llu)\n", (unsigned long long)seed); /* --seed N repeats it */
+    cli_json_int("seed", (long long)seed);
+    cli_catch_ctrl_c(1); /* Ctrl-C stops the generation, not the program */
     if ((!v || !v->items) && count <= 1) { /* one running text: streamed as it comes, the model's cache kept */
         char *out = NULL;
         nmz_status s;
@@ -503,7 +699,7 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
         rc = fail("out of memory%s", NULL);
         goto out;
     }
-    while (made < count && attempts < count * 50) {
+    while (made < count && attempts < count * 50 && !cli_ctrl_c) {
         int need = (int)count - made, rows = need, k, r; /* repeated rounds replace duplicates */
         char **outs;
         if (rows > 1024) rows = 1024;
@@ -516,6 +712,11 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
             rc = outs ? lib_fail("generate") : fail("out of memory%s", NULL);
             free(outs);
             goto out;
+        }
+        if (cli_ctrl_c) { /* stopped: this round's items are cut short */
+            for (r = 0; r < rows; r++) free(outs[r]);
+            free(outs);
+            break;
         }
         for (r = 0; r < rows; r++) {
             char *out = outs[r];
@@ -550,12 +751,15 @@ int cmd_generate(cli_state *st, int argc, char **argv) {
         free(outs);
     }
     if (made > 0) cli_json_end_arr();
-    if (made < count) printf("(only %d distinct item(s) after %d attempts)\n", made, attempts);
+    if (made < count && !cli_ctrl_c) printf("(only %d distinct item(s) after %d attempts)\n", made, attempts);
     for (i = 0; i < made; i++) free(seen[i]);
     free(seen);
 out:
+    if (cli_ctrl_c) cli_gen_stopped();
+    cli_catch_ctrl_c(0);
     if (cli_gen_dest_end(&dest)) rc = 1;
     for (i = 0; i < n_stops; i++) free(stops[i]);
     free(prime_buf);
+    free(image);
     return rc;
 }

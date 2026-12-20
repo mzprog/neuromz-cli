@@ -75,9 +75,16 @@ if [ $# -ge 1 ] && [ -f "$1" ] && command -v objdump >/dev/null 2>&1; then
     printf 'UNICODE LICENSE V3\n' >>"$P/THIRD-PARTY-NOTICES.md"
     desc="... and pass again with it"; yes_ run
     echo x >"$P/libneuromz_cuda.so"
-    desc="a module in a package built without CUDA fails"; no_ run
-    desc="a package without its module (NMZ_PKG_NO_CUDA unset) fails"
+    desc="a module in the CPU package fails"; no_ run
     rm "$P/libneuromz_cuda.so"
+    echo x >"$P/LICENSE-NVIDIA-CUDA.txt"
+    desc="NVIDIA's EULA in the CPU package fails"; no_ run
+    rm "$P/LICENSE-NVIDIA-CUDA.txt"
+    cp "$P/THIRD-PARTY-NOTICES.md" "$T/n"
+    echo "| NVIDIA's cuBLAS | libcublas.so.13 | LICENSE-NVIDIA-CUDA.txt |" >>"$P/THIRD-PARTY-NOTICES.md"
+    desc="NVIDIA's notice in the CPU package fails"; no_ run
+    cp "$T/n" "$P/THIRD-PARTY-NOTICES.md"
+    desc="a -cuda package without its module (NMZ_PKG_NO_CUDA unset) fails"
     if NMZ_PKG_GLIBC_MAX=$g sh "$here/../dist/check-linux-package.sh" "$P" >"$T/out" 2>&1; then bad "$desc"; else ok "$desc"; fi
 else echo "     (no program given, or no objdump: the checks on real files are not run)"; fi
 

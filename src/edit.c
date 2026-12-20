@@ -300,13 +300,15 @@ static void set_line(buf *b, const char *s) {
 
 /* ------------------------------------------------------------ completion */
 
-/* the word the cursor ends: from the last unquoted space before it (a quote opens a word) */
+/* the word the cursor ends: from the last unquoted, unescaped space before it (a quote opens a word) */
 static size_t word_start(const buf *b, int *quoted) {
     size_t i, start = 0;
     char q = 0;
     for (i = 0; i < b->cur; i++) {
         char c = b->s[i];
-        if (q) {
+        if (c == '\\' && q != '\'' && i + 1 < b->cur) { /* an escaped character (`help quoting`) */
+            i++;
+        } else if (q) {
             if (c == q) q = 0;
         } else if (c == '"' || c == '\'') {
             q = c;

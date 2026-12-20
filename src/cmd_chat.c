@@ -124,6 +124,7 @@ int cmd_chat(cli_state *st, int argc, char **argv) {
     b = nmz_net_tokenizer(st->net);
     if ((!b && !nmz_net_vocab(st->net)) || !nmz_net_is_sequence(st->net))
         return cli_fail("chat needs a text model (new text ..., or an imported model)%s", NULL);
+    if (nmz_net_generate_check(st->net) != NMZ_OK) return cli_fail("%s", nmz_last_error());
     f.user = nmz_net_chat_user(st->net);
     f.agent = nmz_net_chat_agent(st->net);
     if (!f.user || !f.agent)

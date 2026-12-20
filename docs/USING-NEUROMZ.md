@@ -3,7 +3,7 @@
 A practical guide for another project — or an AI agent — that wants to
 train and use small neural networks through the `neuromz` program, locally
 or on a remote GPU server. It describes the program as it is in
-release 2.1.0 (`neuromz --version`: `neuromz 2.1.0`; `--version --full`
+release 2.2.0 (`neuromz --version`: `neuromz 2.2.0`; `--version --full`
 names the library, the protocol and the builds); everything below was
 checked against that code. NeuroMZ is a neural network manager system in
 C: it explains its defaults and can print every number of a forward and
@@ -20,7 +20,7 @@ Contents: [build](#1-build-on-linux) · [remote server](#2-a-remote-gpu-server)
 
 ```sh
 sudo apt install build-essential cmake git          # Debian/Ubuntu; CMake >= 3.21, a C11 compiler
-git clone -b v2.1.0 https://github.com/mzprog/neuromz-cli.git
+git clone -b v2.2.0 https://github.com/mzprog/neuromz-cli.git
 cd neuromz-cli
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release      # fetches the library and the protocol at pinned commits
 cmake --build build -j
@@ -99,9 +99,11 @@ How remote work is organised:
 * `save=client` (profile or server default): `new` and `train` keep the
   result only for this client to download (`save FILE`), until its
   retention deletes it (by default 24 hours unused; it survives a restart
-  of the server; `retention show`); training a stored model with
-  `save=client` gives the result a new name, `NAME.jID`, and leaves the
-  stored one unchanged. `save=server` keeps models in the server's store.
+  of the server; `retention show`). `save=server` keeps models in the
+  server's store. Training always updates the model it trains, as a new
+  version, wherever it is kept (a stored model stays stored); `train --as
+  NAME` trains a copy instead, the new model NAME (kept as `save` says),
+  and leaves the model as it was.
 * `save FILE` downloads the current model, written to `FILE.part` as it
   arrives and named `FILE` once whole (a broken download goes on from there,
   also in a later `save`): the same `.nmz` works locally on
@@ -160,9 +162,10 @@ neuromz --profile work token create ci --scope read   # an API token for scripts
 | `show server` | the server's limits, its model cache, authentication, the settings that apply to you, capabilities |
 | `show progress-status` | one line per batch and job: id, state, done/total batches |
 | `jobs list [--state S] [--queue-batch B] [--all-projects] [--limit N]` | the queue, newest first, read page by page |
-| `jobs show ID` / `jobs cancel ID` / `jobs retry ID` | one job; retry runs a failed, cancelled or interrupted job again (`jobs wait\|output\|delete`, `batch ...`: section 7) |
+| `jobs show ID` / `jobs cancel ID...` / `jobs retry ID...` | one job (cancel, retry: each one given); retry runs a failed, cancelled or interrupted job again (`jobs wait\|output\|delete`, `batch ...`: section 7) |
 | `datasets list` / `datasets upload FILE...` / `datasets delete NAME...` | the project's datasets (`upload [--format csv\|nmzd\|text]`: section 7) |
 | `datasets derive NEW --from OLD --columns-file FILE` | a new dataset on the server: OLD (CSV) with FILE's columns replacing those of the same names or added; OLD unchanged |
+| `models grow [NAME] --add N [--as NEW]` | N Transformer blocks added after the last, each passing its input through: the same outputs, and training goes on from there; a new version, or the new model NEW (locally NAME is a file, default `-m`) |
 | `models list` / `models rename OLD NEW` / `models delete [--latest] NAME...` | the project's models; `rename` gives a model and its saved versions a new name (`OLD@stage1` becomes `NEW@stage1`) and keeps them in the server's store; `delete NAME` removes it with its saved versions, `NAME@LABEL` one version, `--latest NAME` goes back to the newest version; `new ... --overwrite` replaces one |
 | `project create\|list\|show\|delete\|use` | projects (`create NAME --owner USER`; `delete --force` with their contents; `use -` forgets the choice) |
 | `grant USER ROLE` / `revoke USER` | members of the current (or `--project`) project |
@@ -207,9 +210,13 @@ These need a server; in local mode they say so.
   - several numeric target columns: used as they are (one-hot class
     columns, or several regression outputs);
   - one target column with **any non-number** (e.g. `setosa`, `up`): class
-    labels, one-hot encoded; classes are numbered **in order of first
-    appearance** in the file and stored in the model (`predict` prints their
-    names); at most 10 000 classes;
+    labels, one-hot encoded; at most 10 000 classes. A new model takes its
+    classes from its training files, **in order of first appearance** (file
+    by file), and stores them (`predict` prints their names). Every file
+    after that — test, predict, validation, more training — is matched to
+    the model's classes **by name**, whatever order its labels first appear
+    in, and may hold fewer of them; a label the model does not know is an
+    error naming it;
   - one **numeric** target column: a single regression output. Numeric class
     ids (`0`, `1`, `2`) are *not* one-hot encoded — write them as labels
     (`c0`, `c1`) or as one-hot columns.
@@ -318,7 +325,9 @@ in remote mode:
 Windows are not built in memory: the program (and the server) keep one
 copy of the columns the windows read, and cut each mini-batch's windows
 when it is needed, with the same numbers as
-windows made at once. Memory is the series plus one batch: a 5-minute series of
+windows made at once. `show sample N --data FILE` with the same window
+options prints window N as the net sees it: the file's rows, after the
+window's scaling, and after the model's input normalization. Memory is the series plus one batch: a 5-minute series of
 2,000,000 bars × 72 features is about 549 MiB, where its 200-bar windows
 would take 107 GiB. The series and targets are measured before they are
 made, against the memory available (`show server` says how much).
@@ -329,6 +338,86 @@ IDX: the MNIST format (`idx3-ubyte` images, `idx1-ubyte` labels; 0..255
 pixels, labels one-hot with the class names `0`..`9`). Models for images
 take a shape as input: `new 1x28x28 8:conv:k=3:relu 8:pool:k=2 ...`; CIFAR-10 is
 `3x32x32`. Use `--normalize zscore` (or a preset, which does).
+
+### Images out: denoising
+
+A model whose last layer gives an image ends with `C:out` (§4) and trains on a
+CSV with an `image` column of clean PNGs (read as in *Images with text*,
+`--resize` too; other columns are ignored). `--noise N` is needed for `train`
+and `test` (and their `--val-file`): every time an image is used it gets new
+Gaussian noise of sigma N on the 0..255 scale, clipped to 0..255; the noisy
+image is the input, the clean one the target. The noise comes from `--seed`
+(the same seed, the same noise). The loss is `l1`, the mean absolute error of
+the pixels (0..1); training prints it and the PSNR in dB, for the training and
+the validation set:
+
+```sh
+neuromz new 3x64x64 'res( 64:conv:k=3 64:conv:k=3 64:conv:k=3 3:conv:k=3 )' 3:out --name den
+neuromz -m den train photos.csv --val-file photos-val.csv --noise 25 --epochs 20
+neuromz -m den test photos-test.csv --noise 25    # L1, PSNR, and the noisy input's PSNR
+neuromz -m den generate --image noisy.png --out clean.png
+```
+
+(In a shell, quote the residual, as here; neuromz's own shell takes it
+unquoted.) `generate --image IN --out OUT.png` writes the image the model gives (8-bit
+PNG); `--out` is needed. On a server the images go as in *Images with
+text*, the noise is drawn there from the same seed, and `generate` brings
+back the PNG.
+
+### Text to image: diffusion
+
+A `--diffusion` model (§4) reads a text and an image and writes the image
+(`C:unpatch:k=K C:out`); its blocks are `D:attn=full`, so that every
+position sees the text, the image and the step. It trains on a CSV with a `text` and an `image`
+column (as in *Images with text*): every time a row is used it gets a random
+step t of 1000 and noise of that step, and the model learns to predict the
+noise (loss `mse`); a tenth of the training rows read an empty text, so that
+`generate` can guide. `test` (and the validation) gives the mse with noise
+fixed by `--seed`, the same every time.
+
+```sh
+neuromz new "join( text 40 256:embed + image 3x32x32 256:patch:k=4 )" 256:attn=full 256:attn=full 256:attn=full 256:attn=full 256:attn=full 256:attn=full 3:unpatch:k=4 3:out --diffusion --name shapes-gen
+neuromz -m shapes-gen train shapes/train.csv --val-file shapes/val.csv --epochs 20
+neuromz -m shapes-gen test shapes/test.csv
+neuromz -m shapes-gen generate "red circle left" --out img.png --steps 50 --guidance 3 --seed 1
+```
+
+`generate "TEXT" --out FILE.png` starts from noise and removes it in
+`--steps` steps (DDIM, default 50); the same `--seed`, the same image.
+`--guidance G` (default 3) pushes the image towards the text: each step
+runs the model with the text and with an empty one and takes
+empty + G·(text − empty); `--guidance 1` uses the text's pass alone.
+`--count N` writes N images, `{n}` in `--out` their number
+(`--out img-{n}.png`). On a server the images go as in *Images with text*
+and `generate` brings back the PNGs.
+
+### Images with text
+
+A `join( image ... + text ... )` model (§4) trains on a CSV with an
+`image` column and a `text` column (other columns are ignored):
+
+```text
+image,text
+train/000000.png,a large red square in the middle
+train/000001.png,a small blue circle on the left
+```
+
+An image is a PNG file (any colour type and depth), its path relative to
+the CSV's folder (as in an HTML `img src`) or absolute. Its size must be
+the model's (another size is refused, with the row and the file), or with
+`--resize` (`train`, `test`, `--val-file`, `generate --image`) it is scaled
+to fit: its aspect ratio kept, centred, the rest filled with the mean of its
+edge pixels (its background, as a rule); a triangle filter, every pixel
+counting when it shrinks;
+grey and colour are converted into each other (RGB to grey by
+luminance), an alpha channel is dropped; pixels become 0..1. Each text
+starts and ends with the end of a text (a newline, or `<|endoftext|>` with
+a tokenizer), and only the text counts in the loss. `train`, `test` and
+`--val-file` read it; on a server the CSV is uploaded with every image it
+names that the server does not hold yet (by content: a second run sends
+none). `generate --image FILE [TEXT]` writes the text about FILE (from
+TEXT if given) and stops at the end of a text; `trace --image FILE --text
+TEXT` traces it.
 
 ### Text
 
@@ -422,19 +511,24 @@ taken is refused unless `--overwrite`.
 | layer | syntax |
 |---|---|
 | dense | `N[:ACT][:INIT]` — `64:relu`, `10:softmax`, `1:linear`, `4:tanh:xavier` |
-| convolution | `F:conv:k=K[:stride=S][:pad=P\|same][:ACT][:INIT]` — F filters of K×K, or `KxL` (`16:conv:k=3x5`) |
+| convolution | `F:conv:k=K[:stride=S][:pad=P\|same][:ACT][:INIT]` — F filters of K×K, or `KxL` (`16:conv:k=3x5`); a stride-1 conv with an odd K×K pads by default (`pad=same`: zeros around, H and W kept), `pad=0` shrinks the image by K−1 |
 | pooling | `C:pool:k=K[xL][:stride=S[xT]][:avg\|:max]` — C, the channels it receives (max by default; the stride is the window unless given) |
 | `W:bn`, `W:dropout:rate=R` | batch normalisation (`W:bn[:momentum=M][:eps=E]`) and dropout; W is the width (channels) they receive. A flatten is inserted automatically before a dense layer after maps |
-| residual | `'W:res(LAYER,LAYER,...)'`: y = x + f(x), f the layers in order, W the width it keeps (quote it in a shell) |
+| residual | `res( LAYER LAYER ... )`: y = x + f(x), f the layers in order (spaces between them, as in `join( ... )`); it keeps the width and shape it receives; the last layer is linear unless written (in a shell, quote it: `'res( 16:relu 16 )'`) |
+| image output | `C:out`, last: the image the layer before gives (C its channels; no weights), with the loss `l1` (`--loss mse`: the squared error); `new 3x64x64 res( 64:conv:k=3 64:conv:k=3 64:conv:k=3 3:conv:k=3 ) 3:out`; data and `--noise`: §3, *Images out* |
+| text to image | `new join( text LENGTH D:embed + image CxHxW D:patch:k=K ) LAYER... C:unpatch:k=K C:out --diffusion`: `unpatch` lays the join's image positions back out as the image (the image's shape and K; the other positions are dropped); `--diffusion` adds the timestep to the join and stores the diffusion settings (1000 steps, cosine schedule, the noise predicted, loss `mse`). Data and `generate "TEXT" --out`: §3, *Text to image* |
+| image squares | `D:patch:k=K[:pos=learned\|sin\|none][:ACT]`, first: the image's K×K squares (H and W multiples of K), each to D numbers with a learned position, then blocks of D, as in time series; the mean over the squares before the output unless `D:mean` or `D:last` is written (then dense layers may follow). `new 3x32x32 256:patch:k=16 256 256 10:softmax`; `256:attn=full` lets every square see every square (a block's default, causal, lets each see only the squares before it) |
 | time series | input `STEPSxFEATURES` (`32x4`): `D:proj[:pos=learned\|sin\|none][:ACT]` (first, optional: each step's features to the width D, with positions), `W` blocks, `W:rnn`/`W:lstm`/`W:gru`, then `W:last` or `W:mean` ([T, W] → [W]) and the dense head |
-| text models | `new text LENGTH WIDTH:embed[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`, e.g. `new text 320 64:embed 64 64 96:out --length 120 --end "_agent_done_"`: the length (the context), embed (the width, with positions), a plain number a Transformer block of that width (`:heads=H`, `:ff=F`, `:head_dim=K`, `:gelu\|gelu_tanh\|relu`, `:dropout=R`), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `W:dropout:rate=R`, and the output, whose number is the vocabulary's size; `--vocab ascii\|FILE`, `--bpe N` (learn a tokenizer from `--vocab FILE`) or `--tokenizer DIR\|FILE.nmz`; `--length`, `--temperature`, `--end` stored for `generate` |
-| Transformer blocks (time series) | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|gelu_tanh\|relu][:dropout=R]`, as in text models: one head per 64 of width by default, `:heads=H` alone H heads of width/H, `:head_dim=K` alone width/K heads of K (K must divide the width), both as written, after `D:proj` (e.g. `new 64x4 32:proj 32:heads=4 32:last 1`) |
+| text models | `new text LENGTH WIDTH:embed[:pos=learned\|sin] LAYER... SIZE:out[:untied\|:nobias]`, e.g. `new text 320 64:embed 64 64 96:out --length 120 --end "_agent_done_"`: the length (the context), embed (the width, with positions), a plain number a Transformer block of that width (`:heads=H`, `:ff=F`, `:head_dim=K`, `:gelu\|gelu_tanh\|relu`, `:dropout=R`, `:attn=causal\|full\|prefix`: which positions each one sees, below), `W:rnn`, `W:lstm[:forget_bias=F]`, `W:gru`, `W:dropout:rate=R`, and the output, whose number is the vocabulary's size; `--vocab ascii\|FILE`, `--bpe N` (learn a tokenizer from `--vocab FILE`) or `--tokenizer DIR\|FILE.nmz`; `--length`, `--temperature`, `--end` stored for `generate` |
+| attention modes | a block's `:attn=`: `causal`, the default, each position sees itself and the positions before it (a text model predicts the next character); `full`, every position sees every position (an image's squares; such a model cannot `generate` or `train --sample`); `prefix`, the sequence's prefix (an image's squares) sees all of itself and a later position the prefix and the positions before it; in a text model it is causal, in an image model full. Shown in the model's summary (`block 64 attn=full`) and in `new --explain`; saved with the model |
+| text about an image | `new join( image CxHxW D:patch:k=K LAYER... + text LENGTH D:embed ) LAYER... SIZE:out`: the image's squares, then the text, in one sequence (the squares first: the prefix). The image branch is `CxHxW` (channels x height x width, `1x...` grey), `D:patch` and blocks that read the image alone; the text branch its length and `D:embed`; every branch ends at the same width. The blocks after `)` read both: write `:attn=prefix` so that the text sees every square (they stay causal otherwise). `new join( image 3x64x64 512:patch:k=8 512:attn=full + text 1024 512:embed ) 512:attn=prefix 512:attn=prefix 96:out` (in a shell, quote the join: `neuromz new 'join( image ... )' 512:attn=prefix ...`). Data and `generate --image`: §3, *Images with text* |
+| Transformer blocks (time series) | `W[:heads=H][:head_dim=K][:ff=F][:gelu\|gelu_tanh\|relu][:dropout=R][:attn=MODE]`, as in text models: one head per 64 of width by default, `:heads=H` alone H heads of width/H, `:head_dim=K` alone width/K heads of K (K must divide the width), both as written, after `D:proj` (e.g. `new 64x4 32:proj 32:heads=4 32:last 1`) |
 
 Activations: `linear sigmoid tanh relu leaky_relu[=ALPHA] softmax` (and
 `gelu`, `gelu_tanh` in Transformer blocks). Inits: `auto xavier he`
 `orthogonal` (`auto`: He before relu, Xavier otherwise; orthogonal recurrent
 weights). The whole grammar: the library's
-[DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/DESIGN.md).
+[DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.2.0/docs/DESIGN.md).
 
 **Presets** are files of `new`'s arguments, one per line (`#` lines are
 comments: what the preset is for and the reason for each choice), in the
@@ -449,7 +543,8 @@ ships another version. `new --preset NAME [options]` builds one; options after i
 or change it. With a server, the program sends the preset's arguments.
 
 **Options of `new`** (stored in the model as its training configuration):
-`--loss mse|ce|huber[:delta=D]|gauss|bce` or heads over output ranges
+`--loss mse|ce|huber[:delta=D]|gauss|bce` or heads over output ranges (an image output: `l1`, the default, or
+`mse`; a diffusion model's default `mse`), `--diffusion` (a text-to-image model, §3)
 (`--loss "mse:0-1,bce:2"`, section 9), `--normalize none|minmax|zscore` (fitted on the training
 data at the first `train`, then applied by every command, `predict`
 included), `--optimizer sgd|adam|adamw`, `--lr X`, `--momentum X`,
@@ -578,6 +673,7 @@ command that computes (a server with the capability `gpu-driver`), and
 
 ```sh
 neuromz -m iris.nmz test iris.csv                 # loss, accuracy, confusion matrix
+neuromz -m big.nmz test notes.txt --batch 4       # 4 sequences a pass (without it: as many as fit the memory)
 neuromz -m iris.nmz predict 5.1 3.5 1.4 0.2       # one sample, raw values (the model normalises)
 neuromz -m m.nmz predict --sample 3 --data mnist:test
 neuromz -m story.nmz generate --length 200 --temperature 0.8 --top-k 40 --seed 1
@@ -638,6 +734,16 @@ adds stop texts. `chat` and a server's `generate` follow the same rules.
 In the shell, `! COMMAND` runs COMMAND through the system's shell (sh; cmd.exe
 on Windows) on this machine, never on a server: `! ls data/generated`.
 Its output shows as it comes, then its exit code when it is not 0.
+
+The shell splits a line into words at spaces (`help quoting`). `"double
+quotes"` and `'single quotes'` group words; in double quotes `\"` is a
+double quote, in single quotes everything is as written up to the next
+`'`. Outside quotes `\"`, `\'`, `\#` and a backslash before a space are
+that character, and `#` starts a comment. Every other backslash goes to the
+command as written, so a text's `\n` (a newline) and `\\` (a backslash) are
+the command's own escapes, and Windows paths keep theirs:
+`generate "\"Where are you going?\" asked the old woman."`. The same with a
+server: the shell is this program's.
 
 In the shell the model stays loaded, and a Transformer's cache is kept
 between `generate`s: a text that extends the previous one (its text and
@@ -711,7 +817,10 @@ pass; a group without inputs is an error. Repeat r uses seed `--seed` + r
 every group, so the groups are compared on the same draws and a repeat can
 be run alone. With several targets a table shows the increase of **each
 target's own loss term** (they add up to the group's increase): which
-output a group matters for. Remotely it is a job too.
+output a group matters for. Remotely it is a job too. The groups are
+measured one after the other, each with all its repeats: Ctrl-C (or `jobs
+cancel`) keeps the groups finished by then, and while a job runs `jobs
+show ID` lists the groups finished so far and `jobs output ID` ranks them.
 
 ## 7. What runs remotely
 
@@ -777,8 +886,11 @@ show` and `jobs list` show the time so far), then `running`, then
 `succeeded`, `failed` or `cancelled`. Progress counts mini-batches for
 training, rows for predict jobs and passes over the data for importance
 jobs. `jobs delete ID...` and `batch delete B` forget finished jobs (a
-running one is refused: `jobs cancel` it first); a project's trainers
-delete their own jobs, its owners every job, readers none. `help jobs`,
+running one is refused: `jobs cancel` it first); `jobs prune` deletes every
+finished (succeeded, failed, cancelled) job now, with the batches it leaves
+empty — `--older-than 3d`, `--model M`, `--tag T` and `--state S` choose,
+`--dry-run` only lists; a project's trainers delete their own jobs, its
+owners every job, readers none. `help jobs`,
 `help batch`. (`--batch N` is something else: the mini-batch size.)
 
 **Uploads survive a dropped link.** Against a server with `upload-resume`
@@ -984,13 +1096,13 @@ beside regression outputs with heads, e.g. `--loss "mse:0-1,bce:2"`
 
 ## Limitations
 
-Stated as they are in 2.1.0:
+Stated as they are in 2.2.0:
 
 * **Numbers in sequence** (`new 32x4 16:lstm 16:last 1`) feed recurrent and
   Transformer layers (with `D:proj` before the blocks); text models
   still take token ids. On a GPU the new layers (`pool2d`, `W:bn`,
-  `W:res(...)`, `W:last`, `W:mean`) have device kernels; the losses (`huber`,
-  `gauss`, heads) compute on the host (measured: the transfer is small
+  `res( ... )`, `W:last`, `W:mean`) have device kernels; the losses (`huber`,
+  `gauss`, `l1`, heads) compute on the host (measured: the transfer is small
   beside the step).
 * **`--val F` takes the last fraction of the file, unshuffled.** Shuffle the
   rows first (sorted data gives a meaningless validation set), or pass

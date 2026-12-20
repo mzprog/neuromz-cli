@@ -104,7 +104,7 @@ per event, in logfmt:
 ```
 ts=2026-12-12T13:16:09Z level=info event=accounts mode=tokens users=0 tokens=0 projects=1 file=/home/me/nmz-test/state/accounts.json
 ts=2026-12-12T13:16:09Z level=info event=store models=0 datasets=0 models_dir=/home/me/nmz-test/state/models datasets_dir=/home/me/nmz-test/state/datasets
-ts=2026-12-12T13:16:09Z level=info event=start version=2.1.0 build="9ee39b9 2026-12-12" protocol=1.1 library=2.1.0 library_build="81b9660 2026-12-12" device=cpu cuda="no CUDA module: libneuromz_cuda.so is not next to the program (/usr/local/bin); the NeuroMZ package has it there (from source: configure with -DNMZ_CUDA=ON), or set cuda_module to its folder" auth=tokens tokens=1 max_concurrent=1 config=/home/me/nmz-test/server.conf
+ts=2026-12-12T13:16:09Z level=info event=start version=2.1.0 build="9ee39b9 2026-12-12" protocol=1.1 library=2.1.0 library_build="81b9660 2026-12-12" device=cpu cuda="no CUDA module: libneuromz_cuda.so is not next to the program (/usr/local/bin); the NeuroMZ CUDA package has it there (from source: configure with -DNMZ_CUDA=ON), or set cuda_module to its folder" auth=tokens tokens=1 max_concurrent=1 config=/home/me/nmz-test/server.conf
 ts=2026-12-12T13:16:09Z level=info event=listen address=127.0.0.1 port=6769 protocol=1.0
 ```
 
@@ -288,8 +288,9 @@ The keys you are most likely to change (defaults from `--print-config`):
 | `[storage] default_save`, `allowed_save` | `server`, `server,client` | where a trained model goes when the request does not say; what clients may choose |
 | `[storage] quota_per_user_mb` | 0 | storage per user (and, as `quota_mb`, per project): the only limit on what is stored, everything counted (models with every version, datasets, jobs, unfinished uploads, files kept for an import); 0 = the disk is the limit |
 | `[jobs] max_concurrent`, `queue_size`, `max_held`, `max_held_per_user` | 2, 16, 1000, 100 | jobs at once; jobs waiting; batch jobs held past the queue's limits, server-wide and per user |
-| `[jobs] keep_finished_hours`, `dir` | 0, state path | how long finished jobs stay listed (0: until `jobs delete`); the queue on disk |
+| `[jobs] keep_finished_hours`, `dir` | 0, state path | how long finished jobs stay listed (0: until `jobs delete` or `jobs prune`); the queue on disk |
 | `[limits] max_epochs` | 10000 | the epochs of one job |
+| `[limits] max_generate_count` | 64 | the texts or images of one `generate` (`--count`); more are refused at once, saying the limit |
 | `[limits] max_frame_mb`, `max_message_mb` | 4, 256 | the largest frame a client sends; the largest request or answer that goes as a stream when it does not fit a frame (a long text, a large sample or answer; 0 = none) |
 | `[logging] level`, `file`, `audit_file` | `info`, stderr, state path | the log; logins and admin actions |
 
@@ -528,11 +529,11 @@ Job j4 (train) is queued on server 127.0.0.1:6769; detached: `jobs wait j4` foll
 $ neuromz jobs list
 => server 127.0.0.1:6769 (test)
 Jobs on server 127.0.0.1:6769 (4 in all, newest first):
-  job      type        state       progress                       model              dataset            created
-  j4       train       queued      0/? mini-batches               iris               iris-train-csv-c62f436bfe 2026-12-12 13:16
-  j3       train       running     5/292 mini-batches (2%)        names              names-en-txt-ee168df922 2026-12-12 13:16
-  j2       train       succeeded   4/20 mini-batches (20%)        iris               iris-train-csv-c62f436bfe 2026-12-12 13:16
-  j1       train       succeeded   2372/20000 mini-batches (12%)  iris               iris-train-csv-c62f436bfe 2026-12-12 13:16
+  job     type       state       progress               model              dataset                  created
+  j4      train      queued      next                   iris               iris-train-csv-c62f436bf 12-12 13:16
+  j3      train      running     2%, 1m 52s left        names              names-en-txt-ee168df922  12-12 13:16
+  j2      train      succeeded   done in 0.4s           iris               iris-train-csv-c62f436bf 12-12 13:16
+  j1      train      succeeded   done in 3.1s           iris               iris-train-csv-c62f436bf 12-12 13:16
 
 $ neuromz jobs wait j3 j4
 => server 127.0.0.1:6769 (test)
@@ -556,14 +557,30 @@ $ neuromz -m iris train wide.csv --inputs 0-3 --targets 4 --detach
 error: job j5 (train) failed on server 127.0.0.1:6769: wide.csv has 4 input(s) and 1 target value(s) per sample, but the model has 4 input(s) and 3 output(s)
 ```
 
-Progress counts mini-batches of the job's maximum (a run that converges
-early, as j1, ends below 100%). `jobs show ID` prints one job with its
-setup time and result; `jobs wait ID…` follows each job to its end and
+The list has one line a job: a running job's part done and time left, a
+finished one's time, a waiting one's reason (`after j7`: the earlier job
+on its model). `jobs show ID` prints one job with what it waits for, its
+error, batch, tags, setup time and result; `jobs wait ID…` follows each job to its end and
 exits with 0 only when all succeeded. On a terminal it shows the job's
 progress line while it waits, updated in place, as an attached `train`
 does: a training job's epoch (and how far into it), loss, validation loss
 and time; a predict job's rows; an importance job's passes; while the job
 is queued, why. `jobs show ID --follow` does the same for one job.
+
+`jobs wait MODEL` follows a model's plan (`train ... --stages`, or data
+the server cut into parts) in one live line, and prints a line a stage as
+it ends:
+
+```
+$ neuromz jobs wait pw
+Plan of model pw on server 127.0.0.1:6769: 6 stages (batch b4), 0 done
+  stage 1/6  j25     @stage1    succeeded  loss 0.205504  val 0.197076  2.2s
+  stage 2/6  j26     @stage2    succeeded  loss 0.195751  val 0.197076  2.3s
+  stage 3/6  42%  epoch 3/6  training 53%  1.1s left, plan 9.9s  loss 0.21959
+```
+
+The plan's time left is the stage's and the stages after it at the pace
+of those done.
 
 ### Batches
 
@@ -588,10 +605,10 @@ $ neuromz show progress-status
 Progress on server 127.0.0.1:6769:
   batch b2     running     jobs 0/3 finished, 627/1200+ mini-batches  three seeds
 Jobs on server 127.0.0.1:6769 (7 in all, newest first):
-  job      type        state       progress                       model              dataset            created
-  j10      train       queued      0/? mini-batches               iris-s3            iris-train-csv-c62f436bfe 2026-12-01 06:14  in batch b2
-  j9       train       queued      0/? mini-batches               iris-s2            iris-train-csv-c62f436bfe 2026-12-01 06:14  in batch b2
-  j8       train       running     627/1200 mini-batches (52%)    iris-s1            iris-train-csv-c62f436bfe 2026-12-01 06:14  in batch b2
+  job     type       state       progress               model              dataset                  created
+  j10     train      queued      waiting                iris-s3            iris-train-csv-c62f436bf 12-01 06:14
+  j9      train      queued      waiting                iris-s2            iris-train-csv-c62f436bf 12-01 06:14
+  j8      train      running     52%, 41s left          iris-s1            iris-train-csv-c62f436bf 12-01 06:14
   …
 
 $ neuromz jobs wait j8 j9 j10
@@ -649,8 +666,10 @@ p_setosa,p_versicolor,p_virginica
 ```
 
 (This small job had finished before the command printed its state.)
-Finished jobs stay listed until `jobs delete ID…` or `batch delete B`
-forgets them, or for `keep_finished_hours` when that is set above 0.
+Finished jobs stay listed until `jobs delete ID…`, `batch delete B` or
+`jobs prune` (every finished job at once, or those `--older-than AGE`,
+`--model M`, `--tag T`, `--state S` choose) forgets them, or for
+`keep_finished_hours` when that is set above 0.
 
 ### Cancelling, and later jobs on the same model
 
@@ -662,22 +681,23 @@ reason:
 $ neuromz jobs cancel j15
 => server 127.0.0.1:6769 (test)
 Cancelling job j15:
-  j15      train       cancelling  320/384 mini-batches (83%)     names              names-en-txt-ee168df922 2026-12-12 13:16
+  j15     train      cancelling  83%, 4.1s left         names              names-en-txt-ee168df922  12-12 13:16
            attempt 1, project default, owner admin
 
 $ neuromz jobs list --limit 3
 => server 127.0.0.1:6769 (test)
 Jobs on server 127.0.0.1:6769 (7 in all, newest first):
-  job      type        state       progress                       model              dataset            created
-  j17      train       cancelled   0/? mini-batches               names              names-en-txt-ee168df922 2026-12-01 06:14  in batch b1
-           cancelled: job j16, ahead of it on model names, was cancelled
-  j16      train       cancelled   0/? mini-batches               names              names-en-txt-ee168df922 2026-12-01 06:14
-           cancelled: job j15, ahead of it on model names, was cancelled
-  j15      train       cancelled   320/384 mini-batches (83%)     names              names-en-txt-ee168df922 2026-12-01 06:14
+  job     type       state       progress               model              dataset                  created
+  j17     train      cancelled   -                      names              names-en-txt-ee168df922  12-01 06:14
+  j16     train      cancelled   -                      names              names-en-txt-ee168df922  12-01 06:14
+  j15     train      cancelled   stopped at 83%         names              names-en-txt-ee168df922  12-01 06:14
   ... more: --limit N shows more
 ```
 
-`jobs retry ID` runs a failed, cancelled or interrupted job again.
+`jobs retry ID...` runs a failed, cancelled or interrupted job again. `jobs cancel`, `jobs retry`
+and `batch show|cancel|delete` act on every id given, each reported in turn; a job
+already cancelled (cancelling the job ahead of it on its model cancels it too) counts
+as cancelled.
 
 ### The queue survives a restart
 
@@ -963,7 +983,7 @@ error: server 127.0.0.1:6769: unavailable: this server has no usable GPU: nothin
 
 $ neuromz --device cuda -m iris predict 5.1 3.5 1.4 0.2
 => server 127.0.0.1:6769 (test)
-error: server 127.0.0.1:6769: unavailable: the cuda device is not available on this server: no CUDA module: libneuromz_cuda.so is not next to the program (/usr/local/bin); the NeuroMZ package has it there (from source: configure with -DNMZ_CUDA=ON), or set cuda_module to its folder
+error: server 127.0.0.1:6769: unavailable: the cuda device is not available on this server: no CUDA module: libneuromz_cuda.so is not next to the program (/usr/local/bin); the NeuroMZ CUDA package has it there (from source: configure with -DNMZ_CUDA=ON), or set cuda_module to its folder
 ```
 
 ## 11. As a service

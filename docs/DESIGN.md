@@ -149,8 +149,9 @@ The first six rules are the same in every NeuroMZ repository.
   error or note names its build (asked once, `server.capabilities`) and everything it lacks.
 - **A remote `train` is a job with the program's own option arguments,** parsed by the server with
   the library's parser, so an option means the same and a bad one gets the same message; its epoch
-  events print as local epoch lines. With `save = client` the result is a new client model
-  (`NAME.jID`) that becomes the current one.
+  events print as local epoch lines. Training always updates the model it trains, as a new version
+  (2.2.0), whatever `save` says: `save` only places a new model (a copy made by `--as NAME`, which
+  becomes the current one); a `--stages` plan therefore always chains.
 - **One connection per run** carries MessagePack requests, files in DATA frames with their SHA-256
   and job subscriptions; the shell reconnects when the server closed it as idle. The token is proved
   in the handshake, never sent; the server's proof is checked, and a program holding a token refuses
@@ -334,7 +335,7 @@ The first six rules are the same in every NeuroMZ repository.
 - **A text model is written layer by layer:** `new text 320 64:embed 64 64 96:out` prints `text 320
   -> embed 64 -> block 64 -> block 64 -> out 96   (126,816 parameters)` (`nmz_net_text_line`, or the
   server's `line`). Every layer is `NUMBER:type:option=value`
-  (`8:conv:k=3`, `8:pool:k=2`, `64:bn`, `64:dropout:rate=0.1`, `16:res(...)`, `64:embed`); older forms
+  (`8:conv:k=3`, `8:pool:k=2`, `64:bn`, `64:dropout:rate=0.1`, `res( 16:relu 16 )`, `64:embed`); older forms
   (`conv:8:3`, `pool:2`, `embed:64 pos:learned:1024 block:heads=4 ln vocab:tied`, ...) are refused
   with the whole command in the current form, and a kept width that differs from the one reaching
   the layer is refused naming the layer that set it. `--vocab ascii` (default, no file) or
@@ -344,7 +345,7 @@ The first six rules are the same in every NeuroMZ repository.
   output. `new --overwrite` replaces a server model.
 - **`new --explain` gives every defaulted choice with the library's one-line reason** (quick and
   advanced use are one command): the LSTM forget-gate bias as the resulting σ(F), a flatten inserted
-  before a dense layer after conv/pool, every part of `W:res(...)` and the inits used inside it, each
+  before a dense layer after conv/pool, every part of `res( ... )` and the inits used inside it, each
   forecasting head on a line (outputs, weight, formula, target columns the data needs), a text
   model's seed (`[random]` when none was given), and the device.
 - **Presets are files the user owns, not code:** `NAME.preset` in `presets/` beside client.conf (so
@@ -388,16 +389,27 @@ The first six rules are the same in every NeuroMZ repository.
 - **The verbose header** shows only the active optimizer's settings and notes that epoch lines
   re-evaluate the whole set after the epoch's updates while the live bar shows the last batch's
   loss; each epoch line labels its accuracy `train` or `val`, so the two are not confused.
-- **bce:** accuracy is right decisions over every output, in history and summary, then per output
-  (`accuracy per output (p >= 0.5): 1 76.0% 2 82.2% 3 81.2%`, JSON `output_accuracy`) and the last
-  epoch's validation AUC (`AUC per output (validation): 1 0.93 2 0.71`, JSON `output_auc`, `val_auc`
-  per history entry), locally and from job events.
+- **bce:** accuracy is right decisions over every output (the mean of the outputs' accuracies), in
+  history and summary, then per output on the training set (`accuracy per output (p >= 0.5, training
+  set): 1 76.0% 2 82.2%`, JSON `output_accuracy`) and the kept epoch's on the validation set
+  (`val_output_accuracy`, also per history entry) and AUC (`AUC per output (validation): 1 0.93 2 0.71`,
+  JSON `output_auc`, `val_auc` per history entry), locally and from job events; `test` prints each
+  output's accuracy too (a server's `models.test` `output_accuracy`), and no confusion matrix.
+- **Class labels by name:** a CSV numbers its labels as they first appear in it; every file is matched
+  to the model's classes by name (`nmz_dataset_match_classes`, in the loaders here and in the server's
+  `work_data_ex`). The training files give a new model its classes (a model with fewer names than
+  outputs takes the next label as its next class); anywhere else an unknown label is an error naming it.
 - **Collapse warnings:** `train` checks after epoch 1 and every tenth of the run on one batch of the
   first rows: dead relu units (at least 2, and half), the same output for every sample (from epoch
   2), a pre-activation above 1000. Each is one stderr line per run with the remedy; a server job's
   warnings print once in the same words (`cli_warn_collapse`), and `jobs show --json` has
   `warnings`.
 - `--checkpoint-every N` and `--as LABEL` are server options, refused locally with `save FILE`.
+- **Accumulation and samples** (here and on a server): `--accumulate N` makes an update the mean
+  gradient of N mini-batches (the result line: `batch B x N = M an update`); `--sample TEXT
+  [--sample-length N]` (text models, default 200 characters) prints the model's continuation of
+  TEXT after each epoch, with seed 1 so the texts differ only by what was learned. `test --batch N`
+  evaluates in passes of N rows (the same loss as one pass).
 
 ## Trace, step and the views
 
@@ -536,7 +548,16 @@ In local mode they say they need a server.
   reason; the job's own elapsed time, so the line is right however late the program comes): the
   subscription pushes only a training job's epochs. Then the subscription for the end. `jobs show ID
   --follow` is `jobs wait ID`. Ctrl-C detaches (`(detached: job j7 goes on on server
-  ...; jobs wait j7 follows it again, ...)`, status 130).
+  ...; jobs wait j7 follows it again, ...)`, status 130). `jobs wait MODEL` (not `jN`) follows the
+  model's plan: the stages of the batch of its oldest unfinished job, else its waiting jobs in turn,
+  each polled every second into one line (`stage 6/87`, the job's line, its time left and the
+  plan's: the stage's plus the stages after it at the mean time of those done, or the stage's own
+  projected time), and a permanent line a stage as it ends (version, loss, val, time).
+- **Durations** have one format (`duration.c`): `3.2s` below 10 s, `42s`, `1m 40s` ... `99m 59s`,
+  `1h 40m 0s` ... `49h 59m 59s`, `2d 2h 0m 0s`; seconds rounded before the range is chosen.
+- **The progress line** keeps the run's part done and the epoch as maxima, so a late status or a
+  replayed event never moves it back; the phase keeps its own percentage (`training 45%`,
+  `validating 30%`, `saving`), and the time left is the pace so far once 2% is done.
 - **Held jobs:** a batch job beyond the queue's limits is `held`, with its `waiting` reason in `jobs
   list|show`; batch lines (`batch list|show`, `show progress-status`) add ", N held for room in the
   queue"; `--detach` says "is held on SERVER ... (for room in the queue ...)" (JSON `state`); a
@@ -547,14 +568,31 @@ In local mode they say they need a server.
 - **Batches:** `batch create LABEL [--jobs N]|list|show|cancel|delete`; with `--jobs N` the server
   refuses a batch it cannot hold whole, saying how many fit, so a sweep is never half submitted.
   `show progress-status`: a line per batch and job (id, state, done/total).
-- **Plans:** `train A B C --stages` submits a job per file, each queued behind the previous on the
-  same model, so they run back to back (followed in turn without `--detach`; each a full job with
-  the command's options; `jobs cancel` cancels a waiting one). `status [MODEL]` lists the model's
-  jobs oldest first (stage, job, type, dataset, state, "saved as MODEL@LABEL", the running one as
-  `300/1000 mini-batches (30%), about 70 s left`, what others wait for) from `jobs.list` (newest
-  1000).
+- **Plans:** with `train-plans` the server makes the plan in one request: `train A B C --stages` (a
+  stage per file, no count limit), or data larger than the server's `split_mb`/`split_rows`, which
+  the server cuts into parts (one file or a folder; `--no-split` and `--limit` send it whole). The
+  summary prints the stages, their versions (`stage61 ... stage64` after a plan that ended at 60)
+  and how each file was cut; the CLI then waits for the plan's jobs (`jobs wait`) unless
+  `--detach`. The stages share one schedule (one warmup, one decay). An older server gets the old
+  loop: a job per file, each queued behind the previous on the same model, followed in turn.
+  `jobs cancel` cancels a waiting stage. `status [MODEL]` lists the model's
+  jobs oldest first (stage `k/n` of its plan, job, type, version `@stageK`, dataset, state, progress:
+  `30%, 1m 10s left`, `done in 2m 0s`, `after j377` for the earlier job on its model the server
+  names as `after`) from `jobs.list` (newest 1000). `jobs list` is one line a job; `jobs show` adds
+  what it waits for, its error, batch and tags.
+- **`generate`'s seed:** a new one each run (1..999999999, sent to a server too, whose own default
+  is fixed); `--verbose` prints it, `--seed N` repeats the text. Training samples keep seed 1.
+- **`models copy SRC DST`:** `models.copy` (capability `model-copy`), a model or `NAME@LABEL` as a
+  new writable model; locally `nmz_file_copy` of the file (DST refused when it exists, unless
+  `--overwrite`).
+- **`models grow [NAME] --add N [--as NEW]`:** `models.grow` (capability `model-grow`); locally
+  `nmz_net_grow` on the file (default `-m`), written in place or to NEW (refused when it exists; a
+  session's model with unsaved changes refused). The new blocks go after the last: the layers below
+  see what they saw, and the new ones start at the top where the output is read. The summary is
+  `new`'s (`cli_print_net_summary`, `remote_print_summary`).
+- **Window options** need `--window` (`cli_data_check`, from the loader and `selection_caps`).
 - **Versions** (`model-versions`): `train --as LABEL` also keeps read-only `MODEL@LABEL`; `--stages`
-  labels each stage (`stage1`, ... or `--as a,b,c`), and an older server gets no labels rather than
+  labels each stage (`stageN`, ... or `--label a,b,c`; one `--label` names the last), and an older server gets no labels rather than
   a refusal, so a plan still runs. `NAME@LABEL` serves test, predict, show, save, generate; train,
   step, set and reinit on it are refused with the command that changes the model.
 - **Models:** `models list` names each model's job. `models delete NAME` removes it and every
@@ -595,14 +633,18 @@ In local mode they say they need a server.
 
 ## Packages
 
-- **One package per system with everything:** a Linux archive and a Windows zip with the programs,
-  docs, examples, configurations, CUDA module, cuBLAS and NVIDIA's EULA (about 425 MiB, mostly
-  cuBLAS), so nobody chooses before knowing the machine and every install prints the same; without a
-  GPU the module's `init` fails and the Devices fallback applies.
+- **Two packages per system (since 2.2.0):** a small CPU package (`neuromz-VERSION-linux-x64.tar.gz`,
+  `neuromz-VERSION-windows-x64.zip`: the programs, docs, examples, configurations) and a full one
+  (`...-cuda.tar.gz`, `...-cuda.zip`: the same, with the CUDA module, cuBLAS and NVIDIA's EULA, about
+  425 MiB, mostly cuBLAS). Both have `neuromz` and `neuromz-server`, the same programs. 2.1.0 had the
+  full one only, so that nobody chose before knowing the machine; most machines have no NVIDIA GPU and
+  paid for cuBLAS. On a machine with NVIDIA's driver (its library present, not loaded) the CPU package
+  says so and names the -cuda package (`auto`'s note, `show device`); without a GPU the -cuda package's
+  module `init` fails and the Devices fallback applies.
 - **Rebuildable from the repository:** `dist/package-linux.sh` builds the program and server once
   (Release, OpenMP, the server at CI's pin, both library pins one commit; CUDA required,
-  `NMZ_PKG_NO_CUDA=1` for local tests only) into `neuromz-VERSION-linux-x64.tar.gz` and
-  `SHA256SUMS`; `packages.yml` runs it on `pre-release`, tags and by hand (artifacts kept 90 days).
+  `NMZ_PKG_NO_CUDA=1` for local tests only: the CPU package alone) into
+  `neuromz-VERSION-linux-x64.tar.gz`, `neuromz-VERSION-linux-x64-cuda.tar.gz` and `SHA256SUMS`; `packages.yml` runs it on `pre-release`, tags and by hand (artifacts kept 90 days).
   `dist/package-windows.sh BUILD OUT` (Git Bash, checkouts side by side, `CUDA_PATH`, Visual
   Studio's redistributable DLLs) refuses a package importing DLLs other than Windows' and its own,
   or whose programs import CUDA.
@@ -612,7 +654,7 @@ In local mode they say they need a server.
   the GCC Runtime Library Exception), found through a RUNPATH of exactly `$ORIGIN/lib`, as CMake's
   build RUNPATH ends with an empty entry, read as the current folder (the script refuses any other).
   A symlink to a program works; a copy of the program alone does not.
-- **GPU parts:** `libneuromz_cuda.so` beside the programs (where the loader looks first), with
+- **GPU parts (the -cuda package):** `libneuromz_cuda.so` beside the programs (where the loader looks first), with
   `libcublas.so.13` and `libcublasLt.so.13` (the module loads cuBLAS from its folder; cuBLAS finds
   cuBLASLt by its own `$ORIGIN` RUNPATH) and `LICENSE-NVIDIA-CUDA.txt`; one module serves both
   programs (the server is built without CUDA); machine code for 7.5 (Turing) to 12.0, PTX of the

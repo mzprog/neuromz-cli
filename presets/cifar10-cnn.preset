@@ -1,12 +1,12 @@
 # the mnist-cnn layers for CIFAR-10's colour images
 # CIFAR-10 images: 3 channels (red, green, blue, 0..255), 32x32 pixels
 3x32x32
-# 8 filters of 3x3 over the three colour planes: edges and colour blobs; relu + He init
-8:conv:k=3:relu
+# 8 filters of 3x3 over the three colour planes: edges and colour blobs; relu + He init; pad=0: 32 -> 30
+8:conv:k=3:pad=0:relu
 # 2x2 max-pool keeps the strongest response and halves the map (30 -> 15)
 8:pool:k=2
 # 16 filters combine them into textures and parts (15 -> 13)
-16:conv:k=3:relu
+16:conv:k=3:pad=0:relu
 # halves again (13 -> 6): 16x6x6 = 576 features
 16:pool:k=2
 # 64 hidden units combine the 576 features (flatten is inserted automatically)

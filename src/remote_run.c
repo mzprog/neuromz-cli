@@ -14,29 +14,48 @@
 
 int r_test(cli_state *st, int argc, char **argv) {
     const char *spec = NULL, *out_path = NULL;
-    long limit = 0;
-    int i, header = -1, seq;
+    long limit = 0, batch = 0;
+    int i, header = -1, kind, img_out;
     char ds[96];
     req r;
     reply info, rp;
     cli_data_opts d;
     cli_data_defaults(&d);
     if (!need_model(st) || model_info(st, &info)) return 1;
-    seq = is_sequence(&info);
+    kind = data_kind(&info);
+    d.diffusion = is_diffusion(&info);
+    img_out = image_output(&info) && !d.diffusion; /* (a denoiser: its noise given) */
     reply_free(&info);
     for (i = 1; i < argc; i++) {
         int dr = cli_is_option(argv[i]) ? cli_data_option(argc, argv, &i, &d) : 0;
         if (dr < 0) return 1;
         if (dr) continue;
         if (!strcmp(argv[i], "--limit") && i + 1 < argc) limit = atol(argv[++i]);
+        else if (!strcmp(argv[i], "--seed")) { /* --noise's draws */
+            const char *v = cli_opt_value(argc, argv, &i);
+            if (!v || !cli_parse_u64(v, &d.noise_seed)) return v ? cli_fail("--seed needs a whole number >= 0, got '%s'", v) : 1;
+        }
         else if (!strcmp(argv[i], "--out") && i + 1 < argc) out_path = argv[++i];
-        else if (!strcmp(argv[i], "--header") || !strcmp(argv[i], "--no-header")) header = !strcmp(argv[i], "--header");
+        else if (!strcmp(argv[i], "--batch")) {
+            const char *v = cli_opt_value(argc, argv, &i);
+            if (!v || !cli_parse_int(v, 1, 1000000, &batch))
+                return v ? cli_fail("--batch needs 1 to 1000000 rows (sequences) a pass, got '%s'", v) : 1;
+        } else if (!strcmp(argv[i], "--header") || !strcmp(argv[i], "--no-header")) header = !strcmp(argv[i], "--header");
         else if (cli_is_option(argv[i])) return cli_fail("unknown option '%s' for test", argv[i]);
         else spec = argv[i];
     }
     d.header = header;
-    if (!spec) return cli_fail("usage: test DATA [--limit N] [--out FILE.csv]%s", NULL);
-    if (selection_caps(st, &d) || remote_data(st, spec, 1, seq, ds, sizeof ds)) return 1;
+    if (!spec) return cli_fail("usage: test DATA [--limit N] [--batch N] [--out FILE.csv]%s", NULL);
+    if (d.diffusion && out_path)
+        return cli_fail("--out: test of a diffusion model gives its mse; generate \"TEXT\" --out FILE.png writes an image%s", "");
+    if (img_out && out_path)
+        return cli_fail("--out: test of an image-output model gives its metrics; generate --image writes an image%s", "");
+    if (img_out && !(d.noise > 0))
+        return cli_fail("test of an image-output model needs --noise N, the noise it removes (sigma on 0..255)%s", "");
+    if (d.noise > 0 && d.diffusion) return cli_fail("--noise: a diffusion model draws its own noise (--seed N picks it)%s", "");
+    if (d.noise > 0 && !img_out) return cli_fail("--noise is for an image-output model (C:out)%s", "");
+    if (batch > 0 && ((remote_client(st) && fetch_caps(st)) || need_cap(st, "test-batch", "test --batch"))) return 1;
+    if (selection_caps(st, &d) || remote_data(st, spec, 1, kind, ds, sizeof ds)) return 1;
     if (out_path || st->remote.detach) { /* the rows as a predict job (with the targets), then the aggregate from its result */
         follow s;
         nmzp_val *res = NULL;
@@ -68,6 +87,7 @@ int r_test(cli_state *st, int argc, char **argv) {
     nmzp_mw_kstr(&r.w, "name", st->remote.model);
     nmzp_mw_kstr(&r.w, "dataset", ds);
     if (limit > 0) nmzp_mw_kint(&r.w, "limit", limit);
+    if (batch > 0) nmzp_mw_kint(&r.w, "batch", batch);
     if (header >= 0) nmzp_mw_kbool(&r.w, "header", header);
     device_arg(st, &r.w);
     if (remote_call(st, &r, &rp) != 0) {
@@ -83,6 +103,27 @@ int r_test(cli_state *st, int argc, char **argv) {
         nmzp_get_int(rp.v, "samples", &n);
         nmzp_get_num(rp.v, "loss", &loss);
         nmzp_get_num(rp.v, "accuracy", &acc);
+        if (d.diffusion) { /* the mse of the predicted noise */
+            printf("Tested on %s: %lld image%s%s\n  mse %.6g (the predicted noise, seed %llu)\n", spec, n, CLI_S(n),
+                   cli_remote_on(st, dev ? dev : NULL), loss, (unsigned long long)d.noise_seed);
+            cli_json_int("samples", n);
+            cli_json_num("loss", loss);
+            reply_free(&rp);
+            return 0;
+        }
+        if (img_out) { /* L1 and PSNR, the noisy inputs' PSNR */
+            double psnr = NAN, in_psnr = NAN;
+            nmzp_get_num(rp.v, "psnr", &psnr);
+            nmzp_get_num(rp.v, "input_psnr", &in_psnr);
+            printf("Tested on %s: %lld image%s, noise %g%s\n  L1 %.6g   PSNR %.2f dB (the noisy input: %.2f dB)\n", spec, n,
+                   CLI_S(n), d.noise, cli_remote_on(st, dev ? dev : NULL), loss, psnr, in_psnr);
+            cli_json_int("samples", n);
+            cli_json_num("loss", loss);
+            cli_json_num("psnr", psnr);
+            cli_json_num("input_psnr", in_psnr);
+            reply_free(&rp);
+            return 0;
+        }
         {
             char dv[80];
             snprintf(dv, sizeof dv, "device %s", dev ? dev : "?");
@@ -97,6 +138,14 @@ int r_test(cli_state *st, int argc, char **argv) {
         }
         cli_print_acc(acc);
         printf("\n");
+        { /* several bce outputs: each one's accuracy */
+            const nmzp_val *oa = nmzp_get(rp.v, "output_accuracy");
+            double a[64];
+            size_t q;
+            for (q = 0; oa && oa->type == NMZP_ARRAY && q < oa->n && q < 64; q++)
+                if (!nmzp_num(oa->items[q], &a[q])) a[q] = NAN;
+            if (oa && oa->type == NMZP_ARRAY) cli_print_output_accuracy(spec, "output_accuracy", a, (int)q);
+        }
         if (cm && cm->type == NMZP_ARRAY && cm->n > 1 && isfinite(acc)) { /* an older server sends one for regression too */
             size_t ri, c, k = cm->n;
             int named = cls && cls->type == NMZP_ARRAY && cls->n == k;
@@ -261,7 +310,7 @@ int r_predict(cli_state *st, int argc, char **argv) {
                 double dt = cli_now() - t0;
                 nmzp_get_int(res, "rows", &rows);
                 if (out_path && cli_verbose()) {
-                    printf("Predicted %lld row%s of %s into %s (%.2fs, %.0f rows/s)%s\n", rows, CLI_S(rows), data, out_path, dt,
+                    printf("Predicted %lld row%s of %s into %s (%s, %.0f rows/s)%s\n", rows, CLI_S(rows), data, out_path, CLI_DUR(dt),
                            dt > 0 ? (double)rows / dt : 0.0, cli_remote_on(st, NULL));
                     cli_json_file(out_path);
                 } else if (out_path) {
@@ -346,9 +395,25 @@ int r_predict(cli_state *st, int argc, char **argv) {
     return 0;
 }
 
-/* a streamed generation's text: printed as it comes */
+/* a streamed generation's text: printed as it comes; first the head's note (its "window") and the prime (so a prime
+ * the model refuses is not printed before the error). Ctrl-C: nothing more (the client sends ABORT) */
+typedef struct {
+    nmzp_val **head; /* the RESPONSE's map: set before the first piece */
+    const char *prime;
+} r_stream;
+
+static void r_stream_begin(r_stream *s) {
+    long long window = 0;
+    if (nmzp_get_int(*s->head, "window", &window) && window > 0) cli_gen_window_note((int)window);
+    if (s->prime) cli_put_text(s->prime, strlen(s->prime));
+    s->prime = NULL;
+}
+
 static int r_piece(void *user, const void *p, size_t n) {
-    (void)user;
+    r_stream *s = (r_stream *)user;
+    if (cli_ctrl_c) return 1;
+    if (s->head) r_stream_begin(s);
+    s->head = NULL;
     cli_put_text((const char *)p, n);
     fflush(stdout);
     return 0;
@@ -362,8 +427,96 @@ static void model_source(const nmzp_val *v, char *out, size_t n) {
     if (!mc) return;
     nmzp_get_num(v, "load_s", &s);
     if (!strcmp(mc, "hit")) snprintf(out, n, "; the model was in the server's memory");
-    else snprintf(out, n, "; the model was read from its file in %.1f s", s);
+    else snprintf(out, n, "; the model was read from its file in %s", CLI_DUR(s));
     cli_timing("model: %s (%.3f s)", !strcmp(mc, "hit") ? "from the server's model cache" : "read from its file", s);
+}
+
+/* an image-output model's: the image's bytes there, the PNG it gives back into --out */
+static int r_generate_image(cli_state *st, int argc, char **argv, const reply *info) {
+    const char *in, *out;
+    const unsigned char *png;
+    const nmzp_val *sh = nmzp_get(info->v, "image_output");
+    long long c = 0, h = 0, w = 0;
+    size_t len = 0, n = 0;
+    char *img;
+    int resize, rc;
+    req r;
+    reply rp;
+    FILE *f;
+    if (cli_gen_image_args(argc, argv, &in, &out, &resize) || need_cap(st, "image-output", "generate of an image")) return 1;
+    if (!(img = cli_read_file(in, &len))) return cli_fail_file("--image", in);
+    begin(&r, "models.generate");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    nmzp_mw_kbin(&r.w, "image", img, len);
+    free(img);
+    if (resize) nmzp_mw_kbool(&r.w, "resize", 1);
+    device_arg(st, &r.w);
+    if (remote_call(st, &r, &rp) != 0) {
+        rc = server_error(st, &rp);
+        reply_free(&rp);
+        return rc;
+    }
+    nmzp_int(nmzp_at(sh, 0), &c);
+    nmzp_int(nmzp_at(sh, 1), &h);
+    nmzp_int(nmzp_at(sh, 2), &w);
+    if (!(png = nmzp_bin(nmzp_get(rp.v, "image"), &n))) {
+        rc = cli_fail("the server sent no image%s", "");
+    } else if (cli_make_parents(out) || !(f = cli_fopen(out, "wb"))) {
+        rc = cli_fail("--out: cannot write %s", out);
+    } else if (fwrite(png, 1, n, f) != n) {
+        fclose(f);
+        rc = cli_fail("--out: cannot write %s", out);
+    } else if (fclose(f)) {
+        rc = cli_fail("--out: cannot write %s", out);
+    } else {
+        printf("Wrote %s (%lldx%lldx%lld)%s\n", out, c, h, w, cli_remote_on(st, NULL));
+        cli_json_file(out);
+        rc = 0;
+    }
+    reply_free(&rp);
+    return rc;
+}
+
+/* a diffusion model's: "TEXT" there, the images it gives back into --out's files */
+static int r_generate_diffusion(cli_state *st, int argc, char **argv, const reply *info) {
+    const nmzp_val *sh = nmzp_get(info->v, "image_output"), *imgs;
+    const char *text, *out;
+    nmz_diffuse_opts o;
+    long count;
+    long long c = 0, h = 0, w = 0;
+    int rc;
+    req r;
+    reply rp;
+    if (cli_gen_diffuse_args(argc, argv, &text, &out, &o, &count) || need_cap(st, "diffusion", "generate of a diffusion model"))
+        return 1;
+    begin(&r, "models.generate");
+    nmzp_mw_kstr(&r.w, "name", st->remote.model);
+    if (*text) nmzp_mw_kstr(&r.w, "prime", text);
+    nmzp_mw_kint(&r.w, "steps", o.steps);
+    nmzp_mw_kfloat(&r.w, "guidance", o.guidance);
+    nmzp_mw_kint(&r.w, "seed", (long long)o.seed);
+    nmzp_mw_kint(&r.w, "count", count);
+    device_arg(st, &r.w);
+    if (remote_call(st, &r, &rp) != 0) {
+        rc = server_error(st, &rp);
+        reply_free(&rp);
+        return rc;
+    }
+    nmzp_int(nmzp_at(sh, 0), &c);
+    nmzp_int(nmzp_at(sh, 1), &h);
+    nmzp_int(nmzp_at(sh, 2), &w);
+    imgs = nmzp_get(rp.v, "images");
+    if (!imgs || imgs->type != NMZP_ARRAY || (long)imgs->n != count) {
+        rc = cli_fail("the server sent no images%s", "");
+    } else {
+        const unsigned char *png[1024];
+        size_t len[1024], k;
+        for (k = 0, rc = 0; k < imgs->n && !rc; k++)
+            if (!(png[k] = nmzp_bin(imgs->items[k], &len[k]))) rc = cli_fail("the server sent no images%s", "");
+        if (!rc) rc = cli_gen_write_images(NULL, png, len, count, (int)c, (int)h, (int)w, out, &o, cli_remote_on(st, nmzp_get_str(rp.v, "device")));
+    }
+    reply_free(&rp);
+    return rc;
 }
 
 int r_generate(cli_state *st, int argc, char **argv) {
@@ -373,25 +526,39 @@ int r_generate(cli_state *st, int argc, char **argv) {
     } map[] = {{"--end", "end", 0},  {"--length", "length", 1},   {"--temperature", "temperature", 3},
                {"--top-k", "top_k", 1},  {"--seed", "seed", 1},       {"--count", "count", 1},
                {"--context", "context", 1}, {"--new-only", "new_only", 2}, {"--no-cache", "no_cache", 2},
-               {"--top-p", "top_p", 3}, {"--repetition-penalty", "repetition_penalty", 3}, {NULL, NULL, 0}};
+               {"--top-p", "top_p", 3}, {"--repetition-penalty", "repetition_penalty", 3}, {"--resize", "resize", 2},
+               {NULL, NULL, 0}};
     req r;
     reply rp;
-    int i, k, continuation = 0, n_stops = 0, count = 0, newer = 0, stream;
-    uint64_t seed = 1; /* the server's passages: one per seed, seed + 1, ... (its default and the program's: 1) */
+    int i, k, continuation = 0, n_stops = 0, count = 0, newer = 0, stream, image = 0, resize = 0;
+    uint64_t seed = cli_gen_seed(); /* the passages: one per seed, seed + 1, ...; --seed N: the same text again */
+    int seed_given = 0;
     char *stops[16], *prime_buf = NULL, how[96] = "";
     const char *prime = NULL;
     cli_gen_dest dest; /* --out and --run: this machine's, never sent */
     memset(&dest, 0, sizeof dest);
     if (!need_model(st) || need_cap(st, "generate-settings", "generate")) return 1; /* the model's length */
+    {
+        reply info;
+        int img_out, rc = 0;
+        if (model_info(st, &info)) return 1;
+        if ((img_out = image_output(&info)))
+            rc = is_diffusion(&info) ? r_generate_diffusion(st, argc, argv, &info) /* "TEXT" to images */
+                                     : r_generate_image(st, argc, argv, &info); /* an image to a file */
+        reply_free(&info);
+        if (img_out) return rc;
+    }
     if (cli_generate_text(argc, argv, &prime, &prime_buf)) return 1; /* the first argument, or --file */
     for (i = 1; i < argc; i++) { /* first: what the request needs from the server */
         if (!strcmp(argv[i], "--top-p") || !strcmp(argv[i], "--repetition-penalty") || !strcmp(argv[i], "--stop"))
             newer = 1;
         if (!strcmp(argv[i], "--count") && i + 1 < argc) count = atoi(argv[i + 1]);
-        if (!strcmp(argv[i], "--seed") && i + 1 < argc) cli_parse_u64(argv[i + 1], &seed);
+        if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed_given = cli_parse_u64(argv[i + 1], &seed);
+        image |= !strcmp(argv[i], "--image");
+        resize |= !strcmp(argv[i], "--resize");
         if (i + 1 < argc && cli_gen_dest_option(&dest, argv[i], argv[i + 1])) i++;
     }
-    if (cli_gen_dest_check(&dest, count) ||
+    if (cli_gen_dest_check(&dest, count) || (resize && !image && cli_fail("--resize is for the image of --image FILE%s", "")) ||
         (newer && need_cap(st, "generate-2", "top-p, several stops or the repetition penalty (generate)"))) {
         free(prime_buf);
         return 1;
@@ -422,6 +589,18 @@ again:
         }
         if (!strcmp(argv[i], "--continuation")) {
             continuation = 1;
+            continue;
+        }
+        if (!strcmp(argv[i], "--image") && i + 1 < argc) { /* the file's bytes: the server reads it */
+            size_t len = 0;
+            char *img = NULL;
+            if (need_cap(st, "image-text", "generate --image") || !(img = cli_read_file(argv[++i], &len))) {
+                nmzp_buf_free(&r.b);
+                if (!strcmp(argv[i - 1], "--image")) cli_fail_file("--image", argv[i]); /* (else: said) */
+                goto fail;
+            }
+            nmzp_mw_kbin(&r.w, "image", img, len);
+            free(img);
             continue;
         }
         if ((!strcmp(argv[i], "--out") || !strcmp(argv[i], "--run")) && i + 1 < argc) { /* taken above */
@@ -475,6 +654,8 @@ again:
             else nmzp_mw_kfloat(&r.w, map[k].key, d);
         }
     }
+    if (!seed_given) nmzp_mw_kint(&r.w, "seed", (long long)seed); /* (the server's own default is fixed) */
+    cli_json_int("seed", (long long)seed);
     if (n_stops) {
         nmzp_mw_key(&r.w, "stop");
         nmzp_mw_arr(&r.w);
@@ -482,19 +663,23 @@ again:
         nmzp_mw_end_arr(&r.w);
     }
     device_arg(st, &r.w);
+    cli_catch_ctrl_c(1); /* Ctrl-C stops the generation (the client sends ABORT), not the program */
+    if (remote_client(st)) remote_client(st)->interrupt = &cli_ctrl_c;
     if (stream) { /* the text as the server produces it, as a download's DATA frames */
         nmzp_client *c = remote_client(st);
         nmzp_val *head = NULL;
         nmzp_error e;
+        r_stream rs;
         int rc2;
         nmzp_mw_end_map(&r.w);
-        if (!continuation && prime) cli_put_text(prime, strlen(prime));
-        fflush(stdout);
+        rs.head = &head;
+        rs.prime = continuation ? NULL : prime;
         memset(&rp, 0, sizeof rp);
         memset(&e, 0, sizeof e); /* no client: e is what rp.e reports below (as remote_call) */
         if (!c) snprintf(e.message, sizeof e.message, "%s", st->remote.no_login ? "" : "out of memory");
-        rc2 = c ? nmzp_call_download(c, &r.b, &head, r_piece, NULL, &e) : -1;
+        rc2 = c ? nmzp_call_download(c, &r.b, &head, r_piece, &rs, &e) : -1;
         nmzp_buf_free(&r.b);
+        if (rc2 == 0 && rs.head) r_stream_begin(&rs); /* nothing generated: the note and the prime still */
         model_source(head, how, sizeof how);
         nmzp_val_free(head);
         if (rc2 == 1 && strstr(e.message, "not a model of items")) { /* an items model: the answer whole */
@@ -502,26 +687,32 @@ again:
             for (k = 0; k < n_stops; k++) free(stops[k]);
             goto again;
         }
-        printf("\n");
+        if (!rs.head || rc2 == 0) printf("\n"); /* after the text */
+        if (rc2 != 0 && cli_ctrl_c) { /* stopped: said below */
+            k = 0;
+            goto done_rc;
+        }
         if (rc2 != 0) {
             rp.status = rc2;
             rp.e = e;
             k = server_error(st, &rp);
             goto done_rc;
         }
-        if (cli_verbose()) printf("(generated on %s%s)\n", cli_remote_where(st), how);
+        if (cli_verbose()) printf("(generated on %s%s, seed %llu)\n", cli_remote_where(st), how, (unsigned long long)seed);
         k = cli_gen_dest_put(&dest, 1, NULL, NULL); /* --run (no --out: the text was the screen's) */
         goto done_rc;
     }
     if (remote_call(st, &r, &rp) != 0) {
-        int rc = server_error(st, &rp);
+        int rc = cli_ctrl_c ? 0 : server_error(st, &rp); /* Ctrl-C: stopped, said below */
         reply_free(&rp);
         k = rc;
         goto done_rc;
     }
     {
         const char *kind = nmzp_get_str(rp.v, "kind");
+        long long window = 0;
         size_t n;
+        if (nmzp_get_int(rp.v, "window", &window) && window > 0) cli_gen_window_note((int)window);
         if (kind && !strcmp(kind, "items")) {
             const nmzp_val *it = nmzp_get(rp.v, "items");
             for (n = 0; it && n < it->n; n++) {
@@ -561,16 +752,21 @@ again:
             }
         }
         model_source(rp.v, how, sizeof how);
-        if (cli_verbose()) printf("(generated on %s%s)\n", cli_remote_where(st), how);
+        if (cli_verbose()) printf("(generated on %s%s, seed %llu)\n", cli_remote_where(st), how, (unsigned long long)seed);
     }
     reply_free(&rp);
     k = 0;
 done_rc:
+    if (cli_ctrl_c) cli_gen_stopped();
+    cli_catch_ctrl_c(0);
+    if (st->remote.client) ((nmzp_client *)st->remote.client)->interrupt = NULL;
     if (cli_gen_dest_end(&dest)) k = 1;
     for (i = 0; i < n_stops; i++) free(stops[i]);
     free(prime_buf);
     return k;
 fail:
+    cli_catch_ctrl_c(0);
+    if (st->remote.client) ((nmzp_client *)st->remote.client)->interrupt = NULL;
     cli_gen_dest_end(&dest);
     for (i = 0; i < n_stops; i++) free(stops[i]);
     free(prime_buf);

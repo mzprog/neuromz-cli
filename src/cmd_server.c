@@ -15,6 +15,7 @@
  * password is never sent: `user create` and `user passwd` compute the
  * verifier (salt, PBKDF2, StoredKey, ServerKey) here, and `token create`
  * draws the token here and sends its SHA-256 (PROTOCOL §6.2, §12.7). */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -36,6 +37,16 @@ static const char *take(int *argc, char **argv, const char *flag, int has_value)
             return v;
         }
     return NULL;
+}
+
+/* models grow [NAME] --add N [--as NEW]: NAME the current model (-m) when left out */
+static int grow_args(int *argc, char **argv, const char *current, const char **name, long *add, const char **as) {
+    const char *n = take(argc, argv, "--add", 1);
+    *as = take(argc, argv, "--as", 1);
+    *name = *argc == 3 ? argv[2] : current && *current ? current : NULL;
+    if (!n || *argc > 3 || !*name) return cli_fail("usage: models grow [NAME] --add N [--as NEW] (NAME: the model, -m)%s", "");
+    if (!cli_parse_int(n, 1, 1000, add)) return cli_fail("--add N: the blocks to add, 1 .. 1000, not '%s'", n);
+    return 0;
 }
 
 static int fail_reply(cli_state *st, reply *rp) {
@@ -605,45 +616,43 @@ static int c_token(cli_state *st, int argc, char **argv) {
 
 /* -------------------------------------------------------------- jobs */
 
-/* the progress unit in words: a training job's mini-batches, a predict
- * job's rows, an importance job's passes over the data */
-static const char *unit_words(const char *unit) {
-    if (!unit || !strcmp(unit, "batches")) return "mini-batches";
-    return unit;
+/* a job's progress in a few words: how far a running one is and its time left, what a waiting one waits for
+ * ("after jN": the earlier job on its model), how long a finished one took (`jobs show` says the rest) */
+static const char *job_progress(const nmzp_val *j, char *out, size_t n) {
+    const char *state = str_or(j, "state", "?");
+    long long done = int_or(j, "done", 0), total = int_or(j, "total", 0);
+    int paused = 0;
+    double el = 0, su = 0;
+    nmzp_get_num(nmzp_get(j, "progress"), "elapsed_s", &el);
+    if (!strcmp(state, "preparing")) {
+        nmzp_get_num(j, "setup_s", &su);
+        snprintf(out, n, "preparing %s", CLI_DUR(su));
+    } else if (!strcmp(state, "running") || !strcmp(state, "cancelling")) {
+        if (total > 0 && done > 0)
+            snprintf(out, n, "%d%%, %s left", (int)(100 * done / total), CLI_DUR(el * (double)(total - done) / (double)done));
+        else snprintf(out, n, "starting");
+    } else if (!strcmp(state, "queued") || !strcmp(state, "held")) {
+        if (nmzp_bool(nmzp_get(j, "paused"), &paused) && paused) snprintf(out, n, "paused");
+        else if (nmzp_get_str(j, "after")) snprintf(out, n, "after %s", nmzp_get_str(j, "after"));
+        else snprintf(out, n, "%s", nmzp_get_str(j, "waiting") ? "waiting" : "next");
+    } else if (!strcmp(state, "succeeded")) {
+        snprintf(out, n, "done in %s", CLI_DUR(el));
+    } else {
+        snprintf(out, n, total > 0 && done > 0 ? "stopped at %d%%" : "-", (int)(total > 0 ? 100 * done / total : 0));
+    }
+    return out;
 }
 
+/* one line a job: id, type, state, progress, model, dataset, created */
 static void job_line(const nmzp_val *j) {
-    char when[32], frac[64], state[32];
-    long long done = int_or(j, "done", 0), total = int_or(j, "total", 0);
-    const char *batch = nmzp_get_str(j, "batch"), *unit = unit_words(nmzp_get_str(j, "unit"));
-    double setup = 0;
+    char when[32], prog[64];
     fmt_time(int_or(j, "created", 0), when, sizeof when);
-    if (total > 0) snprintf(frac, sizeof frac, "%lld/%lld %s (%.0f%%)", done, total, unit, 100.0 * (double)done / (double)total);
-    else if (done == 0) snprintf(frac, sizeof frac, "-"); /* not computing yet: queued, or reading its data */
-    else snprintf(frac, sizeof frac, "%lld/? %s", done, unit);
-    snprintf(state, sizeof state, "%s", str_or(j, "state", "?"));
-    if (!strcmp(state, "preparing") && nmzp_get_num(j, "setup_s", &setup)) /* the setup, visible */
-        snprintf(state, sizeof state, "preparing %.1fs", setup);
-    {
-        char tags[120] = ""; /* the job's tags */
-        const nmzp_val *tv = nmzp_get(j, "tags");
-        size_t t;
-        for (t = 0; tv && t < tv->n; t++)
-            snprintf(tags + strlen(tags), sizeof tags - strlen(tags), "%s%s", t ? "," : "  [", nmzp_str(tv->items[t]) ? nmzp_str(tv->items[t]) : "");
-        if (tags[0]) snprintf(tags + strlen(tags), sizeof tags - strlen(tags), "]");
-        printf("  %-8s %-11s %-11s %-30s %-18s %-18s %s%s%s%s\n", str_or(j, "id", "?"), str_or(j, "type", "train"), state,
-               frac, str_or(j, "model", "?"), str_or(j, "dataset", "?"), when, batch ? "  in batch " : "", batch ? batch : "",
-               tags);
-    }
-    {
-        int paused = 0;
-        if (nmzp_bool(nmzp_get(j, "paused"), &paused) && paused) /* a paused job: how to resume it */
-            printf("           paused: `jobs resume %s` lets it start\n", str_or(j, "id", "?"));
-        else if (nmzp_get_str(j, "waiting")) printf("           waiting %s\n", nmzp_get_str(j, "waiting"));
-    }
-    if (nmzp_get(j, "error") && !nmzp_is_nil(nmzp_get(j, "error")))
-        printf("           %s: %s\n", str_or(nmzp_get(j, "error"), "name", "?"), str_or(nmzp_get(j, "error"), "message", ""));
+    printf("  %-7s %-10s %-11s %-22s %-18s %-24.24s %s\n", str_or(j, "id", "?"), str_or(j, "type", "train"),
+           str_or(j, "state", "?"), job_progress(j, prog, sizeof prog), str_or(j, "model", "?"), str_or(j, "dataset", "?"),
+           strlen(when) > 5 ? when + 5 : when); /* MM-DD HH:MM */
 }
+
+#define JOB_HEAD "  %-7s %-10s %-11s %-22s %-18s %-24s %s\n", "job", "type", "state", "progress", "model", "dataset", "created"
 
 static int list_jobs(cli_state *st, const char *state, const char *batch, const char *tag, int all, long limit,
                      const char *heading) {
@@ -672,8 +681,7 @@ static int list_jobs(cli_state *st, const char *state, const char *batch, const 
             if (tag) snprintf(what + strlen(what), sizeof what - strlen(what), " tagged %s", tag);
             printf("%s on %s (%lld%s, newest first):\n", heading, cli_remote_where(st), int_or(rp.v, "total", 0),
                    what[0] ? what : " in all");
-            printf("  %-8s %-11s %-11s %-30s %-18s %-18s %s\n", "job", "type", "state", "progress", "model", "dataset",
-                   "created");
+            printf(JOB_HEAD);
             first = 0;
         }
         it = nmzp_get(rp.v, "items");
@@ -688,6 +696,36 @@ static int list_jobs(cli_state *st, const char *state, const char *batch, const 
     } while (cursor[0] && shown < limit);
     cli_json_end_arr();
     return 0;
+}
+
+/* a job's newest --sample text on one line (line ends shown as such), at most `max` characters of it */
+static void sample_line(const nmzp_val *j, const char *indent, size_t max) {
+    const nmzp_val *t = nmzp_get(nmzp_get(j, "sample"), "texts");
+    const nmzp_val *last = t && t->type == NMZP_ARRAY && t->n ? nmzp_at(t, t->n - 1) : NULL;
+    const char *p = last ? nmzp_get_str(last, "text") : NULL;
+    size_t k;
+    if (!p) return;
+    printf("%ssample after epoch %lld: %s", indent, int_or(last, "epoch", 0), str_or(nmzp_get(j, "sample"), "prime", ""));
+    for (k = 0; p[k] && k < max; k++) {
+        if (p[k] == '\n') printf("%s", cli_char_label('\n', (char[8]){0}, 8));
+        else if (p[k] == '\r' || p[k] == '\t') putchar(' ');
+        else putchar(p[k]);
+    }
+    printf("%s\n", p[k] ? " ..." : "");
+}
+
+/* how a job was resumed after a restart, and its place in a plan */
+static void plan_lines(const nmzp_val *j, const char *indent) {
+    const nmzp_val *rs = nmzp_get(j, "resumed"), *sg = nmzp_get(j, "stage");
+    if (nmzp_get(sg, "k")) printf("%sstage %lld of %lld of its plan\n", indent, int_or(sg, "k", 0), int_or(sg, "n", 0));
+    if (nmzp_get(rs, "epoch")) {
+        long long b = int_or(rs, "batch", 0), t = int_or(rs, "times", 1);
+        printf("%sresumed after a server restart from its checkpoint: epoch %lld", indent, int_or(rs, "epoch", 0));
+        if (b > 0) printf(" after batch %lld", b);
+        else printf(" from its start");
+        if (t > 1) printf(" (resumed %lld times)", t);
+        printf("\n");
+    }
 }
 
 static int job_op(cli_state *st, const char *op, const char *id, const char *verb) {
@@ -705,31 +743,87 @@ static int job_op(cli_state *st, const char *op, const char *id, const char *ver
     printf("%s %s:\n", verb, id);
     job_line(rp.v);
     remote_json_val("job", rp.v);
+    { /* the details the list leaves out: what it waits for, its error, its batch and tags */
+        const nmzp_val *tv = nmzp_get(rp.v, "tags");
+        int paused = 0;
+        size_t t;
+        if (nmzp_bool(nmzp_get(rp.v, "paused"), &paused) && paused)
+            printf("           paused: `jobs resume %s` lets it start\n", id);
+        else if (nmzp_get_str(rp.v, "waiting")) printf("           waiting %s\n", nmzp_get_str(rp.v, "waiting"));
+        if (nmzp_get(rp.v, "error") && !nmzp_is_nil(nmzp_get(rp.v, "error")))
+            printf("           %s: %s\n", str_or(nmzp_get(rp.v, "error"), "name", "?"),
+                   str_or(nmzp_get(rp.v, "error"), "message", ""));
+        if (nmzp_get_str(rp.v, "batch")) printf("           in batch %s\n", nmzp_get_str(rp.v, "batch"));
+        for (t = 0; tv && t < tv->n; t++)
+            printf("%s%s%s", t ? "," : "           tags: ", nmzp_str(tv->items[t]) ? nmzp_str(tv->items[t]) : "",
+                   t + 1 == tv->n ? "\n" : "");
+    }
     if (!strcmp(op, "jobs.status") && nmzp_get(rp.v, "result") && !nmzp_is_nil(nmzp_get(rp.v, "result"))) {
         const nmzp_val *res = nmzp_get(rp.v, "result");
         double loss = 0, su = 0;
         const char *type = str_or(rp.v, "type", "train");
         nmzp_get_num(res, "loss", &loss);
-        if (!strcmp(type, "train"))
-            printf("           result: %lld epoch%s, loss %g\n", int_or(res, "epochs", 0), CLI_S(int_or(res, "epochs", 0)), loss);
+        if (!strcmp(type, "train")) {
+            long long bs = int_or(res, "batch_size", 0), acc = int_or(res, "accumulate", 1);
+            printf("           result: %lld epoch%s, loss %g", int_or(res, "epochs", 0), CLI_S(int_or(res, "epochs", 0)), loss);
+            if (bs > 0 && acc > 1) printf(", batch %lld x %lld = %lld an update", bs, acc, bs * acc);
+            printf("\n");
+        }
         else if (!strcmp(type, "predict"))
             printf("           result: %lld row%s (`jobs output %s --out FILE` fetches %s)\n", int_or(res, "rows", 0),
                    CLI_S(int_or(res, "rows", 0)), id, int_or(res, "rows", 0) == 1 ? "it" : "them");
-        else
-            printf("           result: %lld group%s (`jobs wait %s` prints the ranking)\n",
-                   (long long)(nmzp_get(res, "groups") ? nmzp_get(res, "groups")->n : 0),
-                   CLI_S(nmzp_get(res, "groups") ? nmzp_get(res, "groups")->n : 0), id);
-        if (nmzp_get_num(rp.v, "setup_s", &su)) printf("           setup (model and data): %.2fs\n", su);
+        else { /* a cancel's: the groups it finished, of groups_total */
+            long long ng = nmzp_get(res, "groups") ? (long long)nmzp_get(res, "groups")->n : 0;
+            long long total = int_or(res, "groups_total", ng);
+            printf("           result: %lld group%s", ng, CLI_S(ng));
+            if (total > ng) printf(" of %lld", total);
+            printf(" (`jobs output %s` ranks them)\n", id);
+        }
+        if (nmzp_get_num(rp.v, "setup_s", &su)) printf("           setup (model and data): %s\n", CLI_DUR(su));
     } else if (!strcmp(op, "jobs.status")) {
         double su = 0;
         if (nmzp_get_num(rp.v, "setup_s", &su))
-            printf("           setup (model and data): %.2fs%s\n", su,
+            printf("           setup (model and data): %s%s\n", CLI_DUR(su),
                    !strcmp(str_or(rp.v, "state", ""), "preparing") ? " so far" : "");
     }
+    { /* a running importance job: the groups finished so far, each final (all its repeats) */
+        const nmzp_val *pv = nmzp_get(rp.v, "partial"), *gv = nmzp_get(pv, "groups");
+        size_t g;
+        if (gv && gv->type == NMZP_ARRAY) {
+            printf("           groups finished: %lu of %lld, loss increase [95%% interval] over %lld repeat%s "
+                   "(`jobs output %s` ranks them):\n",
+                   (unsigned long)gv->n, int_or(pv, "groups_total", 0), int_or(pv, "repeats", 0),
+                   CLI_S(int_or(pv, "repeats", 0)), id);
+            for (g = 0; g < gv->n && g < 40; g++) {
+                double d = NAN, c = NAN;
+                nmzp_get_num(gv->items[g], "delta", &d);
+                nmzp_get_num(gv->items[g], "ci95", &c);
+                if (isnan(c)) printf("             %-24.24s %.4g\n", str_or(gv->items[g], "name", "?"), d);
+                else printf("             %-24.24s %.4g [%.4g, %.4g]\n", str_or(gv->items[g], "name", "?"), d, d - c, d + c);
+            }
+            if (gv->n > 40) printf("             ... (%lu more; --json has them all)\n", (unsigned long)gv->n - 40);
+        }
+    }
     if (nmzp_get_str(rp.v, "output_model")) printf("           trained model: %s\n", nmzp_get_str(rp.v, "output_model"));
+    if (nmzp_get_str(rp.v, "from_model")) /* train --as NAME: a copy of this one */
+        printf("           copied from: %s\n", nmzp_get_str(rp.v, "from_model"));
+    {
+        int gone = 0;
+        if (nmzp_get_bool(rp.v, "model_gone", &gone) && gone) /* status MODEL no longer lists it */
+            printf("           model %s: deleted (or replaced) since; not the model of that name now\n",
+                   str_or(rp.v, "model", "?"));
+    }
     if (nmzp_get_str(nmzp_get(rp.v, "checkpoint"), "model")) /* the checkpoint's name and epoch */
         printf("           checkpoint: %s (epoch %lld)\n", nmzp_get_str(nmzp_get(rp.v, "checkpoint"), "model"),
                int_or(nmzp_get(rp.v, "checkpoint"), "epoch", 0));
+    plan_lines(rp.v, "           ");
+    {
+        const nmzp_val *t = nmzp_get(nmzp_get(rp.v, "sample"), "texts");
+        size_t k;
+        for (k = 0; t && t->type == NMZP_ARRAY && k < t->n; k++) /* every sample it kept, the newest last */
+            printf("           sample after epoch %lld: %s%s\n", int_or(nmzp_at(t, k), "epoch", 0),
+                   str_or(nmzp_get(rp.v, "sample"), "prime", ""), str_or(nmzp_at(t, k), "text", ""));
+    }
     printf("           attempt %lld, project %s, owner %s\n", int_or(rp.v, "attempt", 1), str_or(rp.v, "project", "?"),
            str_or(rp.v, "owner", "?"));
     reply_free(&rp);
@@ -738,7 +832,8 @@ static int job_op(cli_state *st, const char *op, const char *id, const char *ver
 
 #define JOBS_USAGE                                                                                                     \
     "usage: jobs list [--state S] [--queue-batch B] [--tag T] [--all-projects] [--limit N] | jobs show ID [--follow] | "  \
-    "jobs wait|cancel|retry|delete ID... | jobs output ID [--out FILE] | jobs queue | jobs pause|resume ID | "    \
+    "jobs wait ID|MODEL... | jobs cancel|retry|delete ID... | jobs prune [--older-than AGE] [--model M] [--tag T] [--state S] "  \
+    "[--dry-run] | jobs output ID [--out FILE] | jobs queue | jobs pause|resume ID | "                                   \
     "jobs move ID --first|--before ID2"
 
 /* the server can do it, or a clear error (an older server) */
@@ -758,6 +853,82 @@ static int has_cap(cli_state *st, const char *cap, const char *what) {
     return 1;
 }
 
+/* job id's state on the server ("queued", "cancelling", ...) into buf; 0, or 1 (nothing said) when it cannot be read */
+static int job_state(cli_state *st, const char *id, char *buf, size_t n) {
+    req r;
+    reply rp;
+    int rc = 1;
+    begin(&r, "jobs.status");
+    nmzp_mw_kstr(&r.w, "id", id);
+    if (!remote_call(st, &r, &rp) && nmzp_get_str(rp.v, "state")) {
+        snprintf(buf, n, "%s", nmzp_get_str(rp.v, "state"));
+        rc = 0;
+    }
+    reply_free(&rp);
+    return rc;
+}
+
+/* ids (n of them), each by one(st, id) in turn and reported (one the server refuses, with its reason), each in its
+ * own --json block; "K of N WHAT VERB" ("job(s)", "batch(es)") when there are several, and --json's VERB: K and
+ * TOTAL: N; the number done */
+static int each_id(cli_state *st, int n, char **ids, int (*one)(cli_state *, const char *), const char *what,
+                   const char *total, const char *verb) {
+    int k, ok = 0;
+    for (k = 0; k < n; k++) {
+        cli_json_begin_obj(ids[k]);
+        ok += !one(st, ids[k]);
+        cli_json_end_obj();
+    }
+    if (n > 1) printf("%d of %d %s %s\n", ok, n, what, verb);
+    cli_json_int(verb, ok);
+    cli_json_int(total, n);
+    return ok;
+}
+
+/* jobs cancel: a job the server will not cancel because it has ended is reported with its state (cancelled already,
+ * by an earlier job's cancel on its model, counts as cancelled) */
+static int cancel_one(cli_state *st, const char *id) {
+    req r;
+    reply rp;
+    char state[24];
+    begin(&r, "jobs.cancel");
+    nmzp_mw_kstr(&r.w, "id", id);
+    if (!remote_call(st, &r, &rp)) {
+        printf("Cancelling job %s:\n", id);
+        job_line(rp.v);
+        remote_json_val("job", rp.v);
+        reply_free(&rp);
+        return 0;
+    }
+    if (rp.status == 1 && rp.e.code == NMZP_E_CONFLICT && !job_state(st, id, state, sizeof state)) {
+        printf("Job %s has already %s\n", id, !strcmp(state, "interrupted") ? "been interrupted" : state);
+        cli_json_str("state", state);
+        reply_free(&rp);
+        return strcmp(state, "cancelled") != 0;
+    }
+    return fail_reply(st, &rp);
+}
+
+/* jobs cancel ID...: each job cancelled and reported in turn; 0 when afterwards none of them is still queued or
+ * running (being stopped is "cancelling") and each was found */
+static int cancel_jobs(cli_state *st, int n, char **ids) {
+    int k, left = 0;
+    each_id(st, n, ids, cancel_one, "job(s)", "jobs", "cancelled");
+    for (k = 0; k < n; k++) {
+        char state[24];
+        if (job_state(st, ids[k], state, sizeof state)) left++;
+        else if (strcmp(state, "cancelled") && strcmp(state, "cancelling") && strcmp(state, "succeeded") &&
+                 strcmp(state, "failed") && strcmp(state, "interrupted")) {
+            fprintf(stderr, "error: job %s is still %s\n", ids[k], state);
+            left++;
+        }
+    }
+    return left ? 1 : 0;
+}
+
+static int retry_one(cli_state *st, const char *id) { return job_op(st, "jobs.retry", id, "Queued again: job"); }
+
+
 static int delete_jobs(cli_state *st, int n, char **ids, int batches) {
     int k, rc = 0;
     if (!has_cap(st, "jobs-delete", batches ? "batch delete" : "jobs delete")) return 1;
@@ -775,6 +946,42 @@ static int delete_jobs(cli_state *st, int n, char **ids, int batches) {
         reply_free(&rp);
     }
     return rc;
+}
+
+/* jobs prune: the finished jobs (succeeded, failed, cancelled) now, those the filters let through, and the
+ * batches they leave empty; --dry-run lists them only */
+static int prune_jobs(cli_state *st, const char *older, const char *model, const char *tag, const char *state, int all,
+                      int dry) {
+    req r;
+    reply rp;
+    const nmzp_val *d, *b;
+    long long age = older ? cli_parse_duration(older) : 0, followed = 0;
+    size_t k;
+    if (age < 0) return cli_fail("--older-than takes an age: 90m, 72h, 3d (got '%s')", older);
+    if (!has_cap(st, "jobs-prune", "jobs prune")) return 1;
+    begin(&r, "jobs.prune");
+    if (age > 0) nmzp_mw_kint(&r.w, "older_than", age);
+    if (model) nmzp_mw_kstr(&r.w, "model", model);
+    if (tag) nmzp_mw_kstr(&r.w, "tag", tag);
+    if (state) nmzp_mw_kstr(&r.w, "state", state);
+    if (all) nmzp_mw_kbool(&r.w, "all_projects", 1);
+    if (dry) nmzp_mw_kbool(&r.w, "dry_run", 1);
+    if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+    d = nmzp_get(rp.v, "deleted");
+    b = nmzp_get(rp.v, "batches");
+    nmzp_get_int(rp.v, "followed", &followed);
+    printf("%s %lu finished job%s", dry ? "Would delete" : "Deleted", (unsigned long)(d ? d->n : 0),
+           CLI_S(d ? d->n : 0));
+    if (b && b->n) printf(" and %lu empty batch%s", (unsigned long)b->n, b->n == 1 ? "" : "es");
+    printf(" on %s%s\n", cli_remote_where(st), d && d->n ? ":" : ".");
+    for (k = 0; d && k < d->n; k++) printf("%s%s", k % 12 ? " " : "  ", nmzp_str(d->items[k]) ? nmzp_str(d->items[k]) : "?");
+    if (d && d->n) printf("\n");
+    for (k = 0; b && k < b->n; k++) printf("%s%s", k ? " " : "  batches: ", nmzp_str(b->items[k]) ? nmzp_str(b->items[k]) : "?");
+    if (b && b->n) printf("\n");
+    if (followed > 0) printf("  kept %lld being followed right now\n", followed);
+    remote_json_val("pruned", rp.v);
+    reply_free(&rp);
+    return 0;
 }
 
 /* the waiting jobs in the order they start (jobs.list queued + held, by "order") */
@@ -830,8 +1037,10 @@ static int jobs_queue(cli_state *st, const char *tag, int all) {
     qsort(q, n, sizeof *q, cmp_qitem);
     printf("Queue on %s: %zu waiting job%s, in the order they start%s\n", cli_remote_where(st), n, n == 1 ? "" : "s",
            n ? " (each when its model's earlier jobs are done and the limits allow)" : "");
-    if (n) printf("  %-4s %-8s %-11s %-11s %-30s %-18s %-18s %s\n", "#", "job", "type", "state", "progress", "model", "dataset",
-                  "created");
+    if (n) {
+        printf("  %-3s", "#");
+        printf(JOB_HEAD);
+    }
     cli_json_begin_arr("queue");
     for (i = 0; i < n; i++) {
         printf("  %-3zu", i + 1);
@@ -868,18 +1077,23 @@ static int c_jobs(cli_state *st, int argc, char **argv) {
     const char *lim = take(&argc, argv, "--limit", 1), *out = take(&argc, argv, "--out", 1), *tag = take(&argc, argv, "--tag", 1);
     int all = take(&argc, argv, "--all-projects", 0) != NULL, follow = take(&argc, argv, "--follow", 0) != NULL;
     const char *before = take(&argc, argv, "--before", 1);
-    int first = take(&argc, argv, "--first", 0) != NULL;
+    int first = take(&argc, argv, "--first", 0) != NULL, dry = take(&argc, argv, "--dry-run", 0) != NULL;
+    const char *older = take(&argc, argv, "--older-than", 1), *model = take(&argc, argv, "--model", 1);
     const char *sub = argc > 1 ? argv[1] : "list";
     long limit = lim ? atol(lim) : 50;
     if (!batch) batch = take(&argc, argv, "--batch", 1); /* the older spelling: a queue's batch here, never a mini-batch */
     if (limit < 1) limit = 1;
     if (!strcmp(sub, "list")) return list_jobs(st, state, batch, tag, all, limit, "Jobs");
     if (!strcmp(sub, "queue")) return jobs_queue(st, tag, all);
+    if (!strcmp(sub, "prune")) {
+        if (argc > 2) return cli_fail("jobs prune takes options only, got '%s'", argv[2]);
+        return prune_jobs(st, older, model, tag, state, all, dry);
+    }
     if (argc < 3) return cli_fail(JOBS_USAGE "%s", "");
     if (!strcmp(sub, "show") && follow) return remote_jobs_follow(st, argv[2]); /* the progress, live, to the end */
     if (!strcmp(sub, "show")) return job_op(st, "jobs.status", argv[2], "Job");
-    if (!strcmp(sub, "cancel")) return job_op(st, "jobs.cancel", argv[2], "Cancelling job");
-    if (!strcmp(sub, "retry")) return job_op(st, "jobs.retry", argv[2], "Queued again: job");
+    if (!strcmp(sub, "cancel")) return cancel_jobs(st, argc - 2, argv + 2);
+    if (!strcmp(sub, "retry")) return each_id(st, argc - 2, argv + 2, retry_one, "job(s)", "jobs", "retried") == argc - 2 ? 0 : 1;
     if (!strcmp(sub, "pause") || !strcmp(sub, "resume")) {
         if (!has_cap(st, "job-queue", !strcmp(sub, "pause") ? "jobs pause" : "jobs resume")) return 1;
         return job_op(st, !strcmp(sub, "pause") ? "jobs.pause" : "jobs.resume", argv[2],
@@ -908,6 +1122,31 @@ static void batch_line(const nmzp_val *b) {
            str_or(b, "state", "?"), int_or(b, "jobs_finished", 0), int_or(b, "jobs", 0), held_words(b, held, sizeof held),
            done, total, int_or(b, "total_unknown", 0) ? "+" : "", str_or(b, "owner", "?"), when,
            nmzp_get_str(b, "label") ? "  " : "", str_or(b, "label", ""));
+}
+
+/* batch show|cancel B: the batch, then its jobs */
+static int batch_show_one(cli_state *st, const char *id) {
+    req r;
+    reply rp;
+    begin(&r, "batches.status");
+    nmzp_mw_kstr(&r.w, "id", id);
+    if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+    printf("Batch %s on %s:\n", id, cli_remote_where(st));
+    batch_line(rp.v);
+    reply_free(&rp);
+    return list_jobs(st, NULL, id, NULL, 0, 1000, "Its jobs");
+}
+
+static int batch_cancel_one(cli_state *st, const char *id) {
+    req r;
+    reply rp;
+    begin(&r, "batches.cancel");
+    nmzp_mw_kstr(&r.w, "id", id);
+    if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+    printf("Cancelled the queued and running jobs of batch %s on %s:\n", id, cli_remote_where(st));
+    batch_line(rp.v);
+    reply_free(&rp);
+    return list_jobs(st, NULL, id, NULL, 0, 1000, "Its jobs");
 }
 
 #define BATCH_USAGE "usage: batch create [LABEL] | batch list [--limit N] | batch show|cancel|delete B..."
@@ -956,18 +1195,10 @@ static int c_batch(cli_state *st, int argc, char **argv) {
     }
     if (argc < 3) return cli_fail(BATCH_USAGE "%s", "");
     if (!strcmp(sub, "delete")) return delete_jobs(st, argc - 2, argv + 2, 1);
-    if (!strcmp(sub, "show") || !strcmp(sub, "cancel")) {
-        int rc;
-        begin(&r, !strcmp(sub, "show") ? "batches.status" : "batches.cancel");
-        nmzp_mw_kstr(&r.w, "id", argv[2]);
-        if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
-        printf("%s %s on %s:\n", !strcmp(sub, "show") ? "Batch" : "Cancelled the queued and running jobs of batch", argv[2],
-               cli_remote_where(st));
-        batch_line(rp.v);
-        reply_free(&rp);
-        rc = list_jobs(st, NULL, argv[2], NULL, 0, 1000, "Its jobs");
-        return rc;
-    }
+    if (!strcmp(sub, "show"))
+        return each_id(st, argc - 2, argv + 2, batch_show_one, "batch(es)", "batches", "shown") == argc - 2 ? 0 : 1;
+    if (!strcmp(sub, "cancel"))
+        return each_id(st, argc - 2, argv + 2, batch_cancel_one, "batch(es)", "batches", "cancelled") == argc - 2 ? 0 : 1;
     return cli_fail(BATCH_USAGE " (got '%s')", sub);
 }
 
@@ -1044,6 +1275,44 @@ static int c_store(cli_state *st, int argc, char **argv, int models) {
             reply_free(&rp);
         } while (cursor[0]);
         cli_json_end_arr();
+        return 0;
+    }
+    if (models && !strcmp(sub, "copy")) { /* a model or a saved version as a new, writable model */
+        int over = take(&argc, argv, "--overwrite", 0) != NULL;
+        if (argc != 4) return cli_fail("usage: models copy SRC DST [--overwrite] (SRC may be a version, NAME@LABEL)%s", "");
+        if (!has_cap(st, "model-copy", "models copy")) return 1;
+        begin(&r, "models.copy");
+        nmzp_mw_kstr(&r.w, "name", argv[2]);
+        nmzp_mw_kstr(&r.w, "new_name", argv[3]);
+        if (over) nmzp_mw_kbool(&r.w, "overwrite", 1);
+        nmzp_mw_kstr(&r.w, "save", "server"); /* a named model is the server's (save downloads it) */
+        if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+        printf("Copied %s to the new model %s on %s\n", argv[2], argv[3], cli_remote_where(st));
+        cli_json_str("model", argv[3]);
+        cli_json_str("copied_from", argv[2]);
+        reply_free(&rp);
+        return 0;
+    }
+    if (models && !strcmp(sub, "grow")) { /* Transformer blocks added, the outputs unchanged: a new version, or --as NEW */
+        const char *name, *as;
+        long add;
+        if (grow_args(&argc, argv, st->remote.model, &name, &add, &as)) return 1;
+        if (!has_cap(st, "model-grow", "models grow")) return 1;
+        begin(&r, "models.grow");
+        nmzp_mw_kstr(&r.w, "name", name);
+        nmzp_mw_kint(&r.w, "add", add);
+        if (as) {
+            nmzp_mw_kstr(&r.w, "new_name", as);
+            nmzp_mw_kstr(&r.w, "save", "server"); /* a named model is the server's (save downloads it) */
+        }
+        if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
+        if (as) printf("Model %s: %s with %ld block%s added, on %s\n", as, name, add, add == 1 ? "" : "s", cli_remote_where(st));
+        else printf("Model %s: %ld block%s added, version %lld on %s\n", name, add, add == 1 ? "" : "s",
+                    int_or(nmzp_get(rp.v, "model"), "version", 0), cli_remote_where(st));
+        remote_print_summary(rp.v);
+        if (!as && !strcmp(st->remote.model, name)) st->remote.fetched = 0; /* the session's model is the new version */
+        cli_json_str("model", as ? as : name);
+        reply_free(&rp);
         return 0;
     }
     if (models && !strcmp(sub, "rename")) { /* a model with its saved versions; a client model becomes the server's */
@@ -1214,20 +1483,12 @@ static int c_store(cli_state *st, int argc, char **argv, int models) {
         cli_free_files(files, nf);
         return rc;
     }
-    return cli_fail(models ? "usage: models list | models rename OLD NEW | models delete [--latest] NAME...%s"
+    return cli_fail(models ? "usage: models list | models copy SRC DST | models rename OLD NEW | models delete [--latest] NAME...%s"
                            : "usage: datasets list | datasets upload FILE... | datasets derive NEW --from OLD --columns-file FILE | "
                              "datasets delete NAME...%s", "");
 }
 
 /* an uptime for people: 45 s, 12 min, 3 h 5 min, 2 d 4 h */
-static const char *fmt_uptime(long long s, char *b, size_t n) {
-    if (s < 60) snprintf(b, n, "%lld s", s);
-    else if (s < 3600) snprintf(b, n, "%lld min", s / 60);
-    else if (s < 86400) snprintf(b, n, "%lld h %lld min", s / 3600, s / 60 % 60);
-    else snprintf(b, n, "%lld d %lld h", s / 86400, s / 3600 % 24);
-    return b;
-}
-
 /* the limits that bound what this user does: those in force for them, when set */
 static int user_limit(const char *k) {
     static const char *const keys[] = {"quota_mb", "max_concurrent_jobs", "max_queued_jobs", "max_epochs",
@@ -1260,7 +1521,7 @@ static int show_server(cli_state *st) {
         return show_server_full(st);
     }
     printf("%s %s, up %s\n", str_or(rp.v, "name", "?"), str_or(rp.v, "version", "?"),
-           fmt_uptime(int_or(rp.v, "uptime_s", 0), up, sizeof up));
+           cli_fmt_duration((double)int_or(rp.v, "uptime_s", 0), up, sizeof up));
     printf("You: %s", str_or(u, "name", "?"));
     if (nmzp_get_str(u, "role")) printf(", %s in project %s", str_or(u, "role", "?"), str_or(u, "role_project", "?"));
     if (nmzp_get(u, "usage")) {
@@ -1411,39 +1672,33 @@ static int c_status(cli_state *st, int argc, char **argv) {
     nmzp_mw_kint(&r.w, "limit", 1000);
     if (remote_call(st, &r, &rp)) return fail_reply(st, &rp);
     it = nmzp_get(rp.v, "items");
-    for (i = 0; it && i < (int)it->n && n < 256; i++) /* newest first: kept, then printed oldest first */
-        if (!strcmp(str_or(it->items[i], "model", ""), model)) mine[n++] = it->items[i];
+    for (i = 0; it && i < (int)it->n && n < 256; i++) { /* newest first: kept, then printed oldest first */
+        int gone = 0; /* a job of a model of that name deleted (or replaced) since: not this model's */
+        nmzp_get_bool(it->items[i], "model_gone", &gone);
+        if (!gone && !strcmp(str_or(it->items[i], "model", ""), model)) mine[n++] = it->items[i];
+    }
     printf("Model %s on %s: %d job%s\n", model, cli_remote_where(st), n, n == 1 ? "" : "s");
-    if (n) printf("  %-6s %-8s %-9s %-24s %-11s %s\n", "stage", "job", "type", "dataset", "state", "progress");
+    if (n) printf("  %-7s %-7s %-10s %-10s %-24s %-11s %s\n", "stage", "job", "type", "version", "dataset", "state", "progress");
     cli_json_str("model", model);
     cli_json_begin_arr("stages");
     for (i = n - 1; i >= 0; i--) {
-        const nmzp_val *j = mine[i];
-        const char *state = str_or(j, "state", "?"), *type = str_or(j, "type", "train"), *unit = str_or(j, "unit", "batches");
+        const nmzp_val *j = mine[i], *sg = nmzp_get(j, "stage");
+        const char *state = str_or(j, "state", "?"), *type = str_or(j, "type", "train");
+        const char *saved = nmzp_get_str(j, "version_saved"), *at = saved ? strchr(saved, '@') : NULL;
         long long done = int_or(j, "done", 0), total = int_or(j, "total", 0);
         double el = 0;
-        char prog[120] = "", num[16] = "-";
-        if (!strcmp(type, "train")) snprintf(num, sizeof num, "%d", ++stage);
+        char prog[64], num[24] = "-";
+        if (!strcmp(type, "train")) ++stage;
+        if (nmzp_get(sg, "k")) snprintf(num, sizeof num, "%lld/%lld", int_or(sg, "k", 0), int_or(sg, "n", 0)); /* of its plan */
+        else if (!strcmp(type, "train")) snprintf(num, sizeof num, "%d", stage);
         nmzp_get_num(nmzp_get(j, "progress"), "elapsed_s", &el);
-        if (!strcmp(state, "succeeded")) {
-            snprintf(prog, sizeof prog, "done in %.0f s", el);
-        } else if (!strcmp(state, "running") || !strcmp(state, "cancelling") || !strcmp(state, "preparing")) {
-            if (total > 0 && done > 0)
-                snprintf(prog, sizeof prog, "%lld/%lld %s (%.0f%%), about %.0f s left", done, total,
-                         strcmp(unit, "batches") ? unit : "mini-batches", 100.0 * (double)done / (double)total,
-                         el * (double)(total - done) / (double)done);
-            else
-                snprintf(prog, sizeof prog, "starting");
-        } else if (!strcmp(state, "queued") || !strcmp(state, "held")) {
-            snprintf(prog, sizeof prog, "waiting%s%s", nmzp_get_str(j, "waiting") ? ": " : "",
-                     nmzp_get_str(j, "waiting") ? nmzp_get_str(j, "waiting") : "");
-        } else {
-            snprintf(prog, sizeof prog, "%s", nmzp_get_str(nmzp_get(j, "error"), "message")
-                                                  ? nmzp_get_str(nmzp_get(j, "error"), "message") : "");
+        printf("  %-7s %-7s %-10s %-10s %-24.24s %-11s %s\n", num, str_or(j, "id", "?"), type, at ? at : "-",
+               str_or(j, "dataset", "?"), state, job_progress(j, prog, sizeof prog));
+        if (!cli_json_enabled()) {
+            const nmzp_val *rs = nmzp_get(j, "resumed");
+            if (nmzp_get(rs, "epoch")) printf("         resumed at epoch %lld\n", int_or(rs, "epoch", 0));
+            sample_line(j, "         ", 100);
         }
-        printf("  %-6s %-8s %-9s %-24.24s %-11s %s%s%s\n", num, str_or(j, "id", "?"), type, str_or(j, "dataset", "?"), state,
-               prog, nmzp_get_str(j, "version_saved") ? ", saved as " : "",
-               nmzp_get_str(j, "version_saved") ? nmzp_get_str(j, "version_saved") : ""); /* saved as MODEL@LABEL */
         cli_json_begin_obj(NULL);
         if (nmzp_get_str(j, "version_saved")) cli_json_str("version_saved", nmzp_get_str(j, "version_saved"));
         cli_json_str("job", str_or(j, "id", "?"));
@@ -1488,10 +1743,50 @@ int cmd_server_run(cli_state *st, int argc, char **argv, int *handled) {
     return c_store(st, argc, argv, 1);
 }
 
+/* models copy SRC DST, locally: a model file as a new one (its optimizer state too), checked as it is read */
+static int local_models_copy(int argc, char **argv) {
+    int over = take(&argc, argv, "--overwrite", 0) != NULL;
+    long long size, mtime;
+    if (argc != 4) return cli_fail("usage: models copy SRC.nmz DST.nmz [--overwrite]%s", "");
+    if (!over && !cli_file_stamp(argv[3], &size, &mtime))
+        return cli_fail("%s exists (--overwrite replaces it)", argv[3]);
+    if (nmz_file_copy(argv[2], argv[3], 0) != NMZ_OK) return cli_lib_fail("models copy");
+    printf("Copied %s to the new model %s\n", argv[2], argv[3]);
+    cli_json_file(argv[3]);
+    return 0;
+}
+
+/* models grow [FILE] --add N [--as NEW], locally: the file grown in place, or written as NEW (FILE as it was); the
+ * session's model, when it is FILE, is the grown one after */
+static int local_models_grow(cli_state *st, int argc, char **argv) {
+    const char *src, *as;
+    long add;
+    long long size, mtime;
+    int session;
+    nmz_net *net = NULL;
+    if (grow_args(&argc, argv, st->path, &src, &add, &as)) return 1;
+    if (as && !cli_file_stamp(as, &size, &mtime)) return cli_fail("%s exists", as);
+    session = st->net && st->path && !strcmp(src, st->path);
+    if (session && st->dirty) return cli_fail("the model has changes not saved: `save` first%s", "");
+    if (nmz_net_load(&net, src) != NMZ_OK) return cli_lib_fail(src);
+    if (nmz_net_grow(net, (int)add) != NMZ_OK || nmz_net_save(net, as ? as : src) != NMZ_OK) {
+        nmz_net_free(net);
+        return cli_lib_fail("models grow");
+    }
+    if (as) printf("Model %s: %s with %ld block%s added\n", as, src, add, add == 1 ? "" : "s");
+    else printf("Model %s: %ld block%s added\n", src, add, add == 1 ? "" : "s");
+    cli_print_net_summary(net);
+    cli_json_file(as ? as : src);
+    if (session && !as) cli_replace_net(st, net, src);
+    else nmz_net_free(net);
+    return 0;
+}
+
 int cmd_server_local(cli_state *st, int argc, char **argv, int *handled) {
-    (void)st;
     *handled = is_server_word(argc, argv);
     if (!*handled) return 0;
+    if (argc > 1 && !strcmp(argv[0], "models") && !strcmp(argv[1], "copy")) return local_models_copy(argc, argv);
+    if (argc > 1 && !strcmp(argv[0], "models") && !strcmp(argv[1], "grow")) return local_models_grow(st, argc, argv);
     fprintf(stderr,
             "error: `%s%s%s` is a neuromz-server's command; this is local mode\nhint: --profile NAME (a profile with a "
             "host), or --host HOST with --token or --user\n",

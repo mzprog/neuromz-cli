@@ -111,7 +111,7 @@ static int early_fail(const char *fmt, ...) {
 int main(int argc, char **argv) {
     cli_state st;
     const char *model = NULL;
-    char **rest;
+    char **rest, **home = NULL; /* home: the arguments ~ was expanded in (cli_home_path), to free */
     const char *profile = NULL, *host = NULL, *token = NULL, *user = NULL, *project = NULL, *keep_alive = NULL;
     const char *kernels = NULL, *gpu_driver = NULL, *device = NULL;
     int n_rest = 0, i, rc = 0, quiet = 0, ended = 0, verbose = 0, full = 0, explain = 0, version = 0, help = 0;
@@ -121,7 +121,10 @@ int main(int argc, char **argv) {
     cli_timing("main");
     cli_console_init(&argc, &argv);
     rest = calloc((size_t)argc + 2, sizeof *rest);
-    if (!rest) return 2;
+    home = calloc((size_t)argc + 1, sizeof *home);
+    if (!rest || !home) return 2;
+    for (i = 1; i < argc; i++) /* ~/x.csv and @~/list.txt that the shell left (quoted; Windows): as in the shell */
+        if ((home[i] = cli_home_path(argv[i])) != NULL) argv[i] = home[i];
     for (i = 1; i < argc && strcmp(argv[i], "--"); i++) { /* first --json/--jsonl: every error after is in it */
         if (!strcmp(argv[i], "--json")) cli_json_enable(CLI_JSON_ONE);
         if (!strcmp(argv[i], "--jsonl")) cli_json_enable(CLI_JSON_LINES);
@@ -283,6 +286,7 @@ done:
     cli_json_finish(&st, rc);
     cli_remote_free(&st);
     cli_state_free(&st);
+    cli_free_tokens(home, argc);
     free(rest);
     cli_timing("exit %d", rc);
     return rc;

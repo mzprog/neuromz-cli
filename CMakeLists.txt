@@ -12,23 +12,23 @@
 #
 # The library comes from one of three places:
 #   default                    FetchContent from GitHub of the commit NMZ_LIBRARY_REF (a full SHA on
-#                              the library's 2.1.0-dev: update it with a change it needs)
+#                              the library's 2.2.0-dev: update it with a change it needs)
 #   -DNMZ_LOCAL_PATH=../neuromz  a local checkout (for working on both at once)
 #   -DNMZ_USE_INSTALLED=ON     an installed package: find_package(neuromz)
 # The protocol (nmzp) likewise: NMZP_REF, or -DNMZP_LOCAL_PATH=../neuromz-protocol.
 cmake_minimum_required(VERSION 3.21)
-project(neuromz_cli VERSION 2.1.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
+project(neuromz_cli VERSION 2.2.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
 
 # The program's version string: CMake's VERSION holds numbers only, so the
 # whole string (X.Y.Z-dev between releases; 2.0.0-dev until the first release) is here; the
 # program gets it as NMZ_CLI_VERSION. MINOR and PATCH are the program's own.
-set(NMZ_CLI_VERSION_STRING "2.1.0")
+set(NMZ_CLI_VERSION_STRING "2.2.0")
 if(NOT NMZ_CLI_VERSION_STRING MATCHES "^${PROJECT_VERSION}(-|$)")
   message(FATAL_ERROR "NMZ_CLI_VERSION_STRING (${NMZ_CLI_VERSION_STRING}) does not match VERSION ${PROJECT_VERSION}")
 endif()
 
-set(NMZ_LIBRARY_REF "1252ff7c051fbaa5b841060b1f1fb89e75e38483" CACHE STRING
-    "Commit of the NeuroMZ library fetched from GitHub (a full SHA on its 2.1.0-dev; a branch or tag to try one)")
+set(NMZ_LIBRARY_REF "22c0a35adc141b46f2843ec2943b8d989d1a750b" CACHE STRING
+    "Commit of the NeuroMZ library fetched from GitHub (a full SHA on its 2.2.0-dev; a branch or tag to try one)")
 set(NMZ_LIBRARY_REPO "https://github.com/mzprog/neuromz.git" CACHE STRING "Git URL of the NeuroMZ library")
 set(NMZ_LOCAL_PATH "" CACHE PATH "Use a local checkout of the library instead of fetching it (e.g. ../neuromz)")
 option(NMZ_USE_INSTALLED "Use an installed NeuroMZ (find_package) instead of fetching it" OFF)
@@ -36,8 +36,8 @@ option(NMZ_CLI_WERROR "Treat compiler warnings in the CLI as errors" ON)
 option(NMZ_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(NMZ_OPENMP "Multi-threaded CPU kernels in the library (OpenMP, when the compiler has it; the fast kernels' threads)" ON)
 option(NMZ_CUDA "Build the library's CUDA backend: --device cuda trains on an NVIDIA GPU" OFF)
-set(NMZP_REF "58ecd3c08d3c7254b1eda38924e6a51c52c4fbaa" CACHE STRING
-    "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 2.1.0-dev; a branch or tag to try one)")
+set(NMZP_REF "7c1b3a54e4d8b34123ab22d6ac1b2c70af4384b6" CACHE STRING
+    "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 2.2.0-dev; a branch or tag to try one)")
 set(NMZP_REPO "https://github.com/mzprog/neuromz-protocol.git" CACHE STRING "Git URL of neuromz-protocol")
 set(NMZP_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-protocol instead (e.g. ../neuromz-protocol)")
 set(NMZ_SERVER "" CACHE FILEPATH "A neuromz-server program for the smoke test's remote section (else skipped)")
@@ -140,7 +140,7 @@ endforeach()
 string(APPEND _presets_c "    {NULL, NULL}};\n")
 file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shipped_presets.c CONTENT "${_presets_c}" @ONLY)
 add_executable(neuromz_cli
-    src/main.c src/options.c src/commands.c src/cmd_show.c src/cmd_generate.c src/cmd_train.c src/cmd_new.c src/cmd_seq.c src/cmd_chat.c src/device.c src/remote.c src/remote_config.c src/remote_data.c src/remote_run.c src/cmd_server.c src/util.c src/line.c src/edit.c src/platform.c src/json.c
+    src/main.c src/options.c src/commands.c src/cmd_show.c src/cmd_generate.c src/cmd_train.c src/cmd_new.c src/cmd_seq.c src/cmd_chat.c src/device.c src/remote.c src/remote_config.c src/remote_data.c src/remote_run.c src/cmd_server.c src/util.c src/duration.c src/line.c src/edit.c src/platform.c src/json.c
     src/print.c src/build.c ${CMAKE_CURRENT_BINARY_DIR}/shipped_presets.c)
 set_target_properties(neuromz_cli PROPERTIES OUTPUT_NAME neuromz C_STANDARD 11 C_STANDARD_REQUIRED ON
                                              C_EXTENSIONS OFF)
@@ -174,6 +174,9 @@ find_program(NMZ_SH NAMES sh bash)
 add_test(NAME build COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} "$<$<BOOL:$<CONFIG>>:--config;$<CONFIG>>"
          COMMAND_EXPAND_LISTS)
 set_tests_properties(build PROPERTIES FIXTURES_SETUP built)
+add_executable(duration_test tests/duration_test.c src/duration.c)
+target_link_libraries(duration_test PRIVATE cli_flags $<$<NOT:$<C_COMPILER_ID:MSVC>>:m>)
+add_test(NAME duration COMMAND duration_test)
 add_test(NAME version COMMAND neuromz_cli --version)
 set_tests_properties(version PROPERTIES FIXTURES_REQUIRED built PASS_REGULAR_EXPRESSION "^neuromz 2\\.[0-9]+\\.[0-9]+[^ \n]*\n$")
 add_test(NAME version_full COMMAND neuromz_cli --version --full)

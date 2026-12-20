@@ -5,6 +5,239 @@ All notable changes to the `neuromz` program. The library
 `neuromz --version` names the program, the library and the wire protocol.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2.2.0 — 2026-12-20
+
+### Release notes
+
+**New**
+
+- Text to image (diffusion): `new "join( text 40 256:embed + image
+  3x32x32 256:patch:k=4 )" 256:attn=full ... 3:unpatch:k=4 3:out
+  --diffusion`, trained on a CSV of `text` and `image`, and
+  `generate "TEXT" --out img.png` (`help new diffusion`).
+- Image-to-image models (denoising): `C:out`, `--loss l1` or `mse`,
+  `--noise N`, PSNR in training and test, and
+  `generate --image IN --out OUT.png`.
+- Text about an image: `join( image ... + text ... )` with
+  `D:patch:k=K` and a block's attention mode (`attn=causal|full|prefix`);
+  `generate --image FILE`, `trace --image FILE`, and `--resize`.
+- Training plans on a server: data larger than the server's limits is
+  cut into stages with one learning-rate schedule (`help plans`);
+  `train FOLDER`; `jobs wait MODEL` follows the plan in one line.
+- `--accumulate N`, `train --sample TEXT`, `test --batch N`, and
+  checkpoints every 30 minutes by default, also within an epoch and
+  locally.
+- `models grow --add N`, `models copy SRC DST`, `jobs prune` and
+  `help quoting`.
+
+**Changed**
+
+- Two packages per system: a small CPU one and a `-cuda` one with the
+  CUDA module and NVIDIA's cuBLAS. The CPU package on a machine with
+  NVIDIA's driver says which package to take.
+- With validation the best epoch's weights are kept. Class labels are
+  matched by name to the model's classes in every file.
+- One format for every duration; the progress line never goes back and
+  shows its phase; `jobs` lists one line a job, and `status` has a
+  version column.
+- `show importance` works a group at a time: Ctrl-C keeps the groups
+  finished.
+- Training on several files gives each file its own noise draws.
+
+**Fixed**
+
+- `\"` inside double quotes in the shell; `jobs cancel`, `jobs retry` and
+  `batch show|cancel` act on every id given; Ctrl-C during `generate`
+  stops it.
+- A window option without `--window` is an error; `~/` in paths;
+  `predict --inputs` on a server with other columns; the per-output AUC
+  after training is the kept epoch's.
+
+**Upgrading**
+
+- `new`: a stride-1 conv with an odd kernel pads by default
+  (`pad=same`); `pad=0` shrinks as before. The presets keep their sizes.
+- `new`: a residual is `res( LAYER LAYER ... )`; `W:res(...)` is refused
+  with the command in this form.
+- Training a server's model always updates it; `train --as NAME` now
+  trains a copy, the new model NAME, and the read-only version label is
+  `--label`.
+- `generate` without `--seed` uses a new seed each run; `--seed N`
+  repeats a text.
+- A file with a label the model does not know is an error naming it.
+- The protocol is 1.2: 2.2 programs and servers say "1.2" to each other,
+  "1.1" with 2.1 and "1.0" with 2.0; what 2.2 adds is announced as
+  capabilities. `generate --count N` on a server is refused when N is
+  above the server's `max_generate_count` (64 by default).
+- Two packages per system: without an NVIDIA GPU take the small one;
+  with one take the `-cuda` one.
+
+### Every change
+
+#### Changed
+
+- Two packages per system: a small CPU one (`neuromz-2.2.0-linux-x64.tar.gz`,
+  `neuromz-2.2.0-windows-x64.zip`) and a full one with the CUDA module and
+  NVIDIA's cuBLAS (`...-linux-x64-cuda.tar.gz`, `...-windows-x64-cuda.zip`),
+  both with `neuromz` and `neuromz-server`; 2.1.0 had the full one only.
+  `dist/package-linux.sh` makes both Linux archives from one build,
+  `dist/package-windows.sh` both zips; CI tests both Linux packages in clean
+  Ubuntu 22.04 and Debian 12 containers.
+- The CPU package on a machine with NVIDIA's driver says so, and which
+  package to take: `auto: NVIDIA driver found, but this package is
+  CPU-only: download neuromz-2.2.0-linux-x64-cuda.tar.gz to use the GPU`
+  (every training's device note and `show device`).
+- `gradcheck`: an `l1` output whose residual switches sign within ±ε is
+  counted at the kink, as a relu or a max-pool switching is ("skipped N
+  check(s) at kinks (a relu, a max-pool or an l1 residual switching within
+  +-e)"), not as a failure.
+- Training on several files gives each file its own noise draws (`--noise`
+  and a diffusion model's), still reproducible from `--seed`; they were the
+  same in every file. One file draws as before.
+- `generate --count N` on a server is refused at once when N is above the
+  server's `max_generate_count` (64 by default), saying the limit.
+- The protocol is 1.2: 2.2 programs and servers say "1.2" to each other,
+  "1.1" with 2.1 and "1.0" with 2.0.
+- `new`: a stride-1 conv with an odd kernel pads by default (`pad=same`);
+  `pad=0` shrinks as before. The presets keep their sizes (`:pad=0`).
+- `new`: a residual is `res( LAYER LAYER ... )`; `W:res(...)` is refused with
+  the command in this form.
+- `--label` with `--stages`: one label names the plan's last stage; several
+  (commas) one each.
+- Training a server's model always updates it; `train --as NAME` now trains
+  a copy, the new model NAME; the read-only version label is `--label`.
+- With validation the best epoch's weights are kept; the summary says which.
+- One format for every duration: `42s`, `1m 40s`, `1h 40m 0s`, `2d 2h 0m 0s`
+  (tenths below 10 seconds).
+- The progress line never goes back: the run's percentage, the epoch, its
+  phase with its own percentage (`training 45%`, `validating`, `saving`),
+  the losses, the time and the time left.
+- `jobs` lists one line a job (its progress, or what it waits for); `jobs
+  show` has the rest. `status` has a version column (`@stage6`) and short
+  progress (`45%, 1m 20s left`, `done in 2m 0s`, `after j377`).
+- `generate` without `--seed` uses a new seed each run (`--verbose` prints
+  it); `--seed N` repeats a text. Training samples keep their fixed seed.
+- Class labels are matched by name to the model's classes in train, test,
+  predict and validation files, here and on a server: a file whose labels
+  first appear in another order no longer tests or trains the wrong classes,
+  and several files (`@LIST`, `--stages`, a server's split) train together.
+  An unknown label is an error naming it; the training files give a new
+  model its classes, in their order.
+- `show importance` (and its jobs) work a group at a time: Ctrl-C or
+  `jobs cancel` keeps the groups finished, each with all its repeats.
+
+#### Added
+
+- Text to image (diffusion): `new "join( text 40 256:embed + image 3x32x32
+  256:patch:k=4 )" 256:attn=full ... 3:unpatch:k=4 3:out --diffusion` (`help
+  new diffusion`); `train`, `test` and `--val-file` on a CSV of `text` and
+  `image` (the noise drawn for each row from `--seed`; test: the mse of the
+  predicted noise); `generate "TEXT" --out img.png [--steps 50] [--guidance
+  3] [--seed N] [--count N]`; `show` gives its diffusion settings; locally
+  and on a server (capability `diffusion`).
+- `--loss mse` for image outputs (l1 stays their default).
+- Image-to-image models (denoising): `new ... C:out`, `--loss l1`;
+  `train` and `test --noise N` (a CSV of images, Gaussian noise of sigma N on
+  0..255, from `--seed`), PSNR in training and test (and the noisy input's;
+  `train --json` and its history: `psnr` and `val_psnr`);
+  `generate --image IN --out OUT.png`; locally and on a server.
+- Text about an image: `new join( image 3x32x32 64:patch:k=4 + text 40
+  64:embed ) 64:attn=prefix 96:out` (`help new join`); `train`, `test` and
+  `--val-file` on a CSV of `image` (PNG paths from the CSV's folder) and
+  `text`; `generate --image FILE [TEXT]`; `trace --image FILE --text TEXT`
+  and `trace --sample N --data FILE.csv`. On a server the CSV goes with every
+  image it names that the server lacks (hashed here; a second run sends
+  none), and `generate --image` sends the image; `-m MODEL datasets upload
+  FILE.csv` sends an image model's CSV the same way. In a shell, quote the
+  join (`'join( ... )'`): one argument may hold all its words. `--resize`
+  fits an image of another size (aspect ratio kept, the rest its edge
+  colour) instead of refusing it, here and on a server.
+- `help quoting`: the shell's rules for quotes and backslashes.
+- A block's attention mode in `new`: `64:attn=causal` (the default),
+  `64:attn=full` (every position sees every position, e.g. an image's
+  squares after `patch`) and `64:attn=prefix` (an image's squares see one
+  another; the positions after them see them and the positions before
+  them). Saved with the model and shown in its summary (`block 64
+  attn=full`) and in `new --explain`, locally and on a server; a model with
+  full blocks cannot `generate` or `train --sample`, and says so.
+- `models grow [NAME] --add N [--as NEW]`: N Transformer blocks after the
+  last, each passing its input through, so the model computes what it did
+  and training goes on from its level (the old weights keep their optimizer
+  state); a new version, or a new model with `--as`. Locally NAME is a file
+  (default `-m`). The summary shows the new blocks and parameters.
+- `train` on a server cuts data larger than the server's limits into parts
+  and trains them as a plan of stages (`--no-split`: one job as before);
+  `train FOLDER` trains its files; `--stages` has no 64-file limit; the plan
+  summary says how the data was cut. The stages share one learning-rate
+  schedule, and their versions go on from the model's last `@stageN`
+  (`help plans`).
+- `--accumulate N`: an update from N batches; the result line shows the
+  effective batch.
+- `train --sample TEXT [--sample-length N]`: a continuation after each
+  epoch, here and on a server; `jobs show` and `status` show it.
+- `test --batch N`: evaluation in passes of N rows, here and on a server;
+  without it, passes that fit the memory (a large model's test was killed).
+- `D:patch:k=K` in image models: the squares of an image as a sequence for
+  Transformer blocks (`help new image`).
+- `jobs wait MODEL`: the model's plan in one live line (the stage, its
+  progress and loss, the time left for the stage and the plan) and a line a
+  stage as it ends.
+- `models copy SRC DST`: a model or a version (`NAME@stage15`) as a new,
+  trainable model; locally SRC and DST are files.
+- `jobs show` and `status` say when a job resumed after a server restart,
+  and a job's stage in its plan.
+- `--stages` prints the plan when it is queued, and a `--val-file` is every
+  stage's.
+- The progress line shows the phase: training, then validating, then saving.
+- `--checkpoint-every` takes minutes (`30m`, `2h`) and works locally; every
+  30 minutes by default, also within an epoch.
+- `generate` says at the start when the text goes past the context window.
+- `jobs prune [--older-than AGE] [--model M] [--tag T] [--state S]
+  [--dry-run]`: finished jobs deleted now, and the batches they leave empty.
+- `jobs show` lists a running importance job's finished groups; `jobs
+  output ID` prints an importance job's ranking (running or cancelled: of
+  the groups finished).
+- `show sample N --data FILE` takes the column and window options and
+  prints the window raw, scaled and normalized.
+- Several bce outputs: each one's validation accuracy after training (the
+  kept epoch's, in the history too as `val_output_accuracy`) and each one's
+  accuracy in `test`, locally and on a server; the accuracy is their mean.
+
+#### Fixed
+
+- In the shell, `\"` inside double quotes is a double quote:
+  `generate "\"Hi,\" she said."` no longer fails with "generate takes one
+  text to continue". Single quotes keep everything as written.
+- `jobs wait` on a job that has already finished prints the job's own time,
+  not `0.0s`.
+- `jobs cancel A B ...` cancels every job given, not only the first: each
+  one is reported (a refused one with the server's reason), then "N of M
+  job(s) cancelled". A job already cancelled (by an earlier one's cancel on
+  its model, say) is reported so and counts as cancelled; the exit status is
+  non-zero only when a job given is still queued or running afterwards, or
+  not found. `--json`: `jobs`, `cancelled`, and each cancelled job's `job`
+  under its id.
+- `jobs retry A B ...` and `batch show|cancel B1 B2 ...` act on every id
+  given the same way, not only the first: each one reported, then "N of M
+  job(s) retried" or "N of M batch(es) shown|cancelled"; non-zero when one
+  was refused. `--json`: `jobs` or `batches`, and `retried`, `shown` or
+  `cancelled`.
+- The smoke test's random input no longer holds `!`: a line starting with
+  one ran the rest through the system's shell, which could leave an empty
+  file with a random name in the checkout.
+- A window option (`--series`, `--window-scale`, `--scale-columns`,
+  `--scale-only`, `--window-rows`, `--stride`, `--horizon`, `--scale-ref`,
+  `--scale-targets`, `--val-window-rows`) without `--window` is an error
+  naming it; it was ignored without a word.
+- `~/` and `@~/` in paths, also quoted and in list files.
+- `status MODEL` shows only the current model's jobs.
+- Ctrl-C during `generate`, here or on a server, stops the generation and
+  comes back to the shell.
+- `predict --data FILE --inputs SPEC` on a server failed when the file had
+  other columns; they are ignored, as here.
+- The per-output AUC after training was the last epoch's, not the kept
+  epoch's.
+
 ## 2.1.0 — 2026-12-13
 
 ### Release notes

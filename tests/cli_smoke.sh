@@ -102,6 +102,10 @@ stdin_check() { # stdin_check WANT_RC PATTERN INPUT-FILE
     want=$1; pat=$2; in=$3
     check "$want" "$pat" sh -c "\"$B\" < \"$in\""
 }
+quote_check() { # quote_check PATTERN LINE [OPTIONS]: LINE in the shell (started with OPTIONS, default -m the tiny GPT-2)
+    printf '%s\n' "$2" >"$T/q"
+    check 0 "$1" sh -c "\"$B\" ${3:--m '$T/tiny-l.nmz'} < '$T/q'"
+}
 
 # --- basics
 check 0 "^Models$" "$B" --help   # the commands by group, one line each
@@ -190,7 +194,7 @@ if command -v script >/dev/null 2>&1 && script -qec true /dev/null >/dev/null 2>
 else
     echo "     (no script(1) with -e: the prompt's colours are not checked)"
 fi
-check 0 "^step [0-9]* done in [0-9.]* s, loss [0-9.e-]* -> [0-9.e-]*$" "$B" -m "$T/xor.nmz" step 1 1 -t 0 --lr 0.1 --momentum 0   # one line
+check 0 "^step [0-9]* done in [0-9.]*s, loss [0-9.e-]* -> [0-9.e-]*$" "$B" -m "$T/xor.nmz" step 1 1 -t 0 --lr 0.1 --momentum 0   # one line
 check 0 '"update_norm": ' "$B" --json -m "$T/xor.nmz" step 1 1 -t 0 --lr 0.1 --momentum 0
 check 0 "^1$" sh -c "\"$B\" -m \"$T/xor.nmz\" step 1 1 -t 0 | wc -l | tr -d ' '"
 check 0 "Weights updated" "$B" --verbose -m "$T/xor.nmz" step 1 1 -t 0 --lr 0.1 --momentum 0       # the trace: --verbose
@@ -334,6 +338,9 @@ check 0 "in this order for epoch 1, then in a new order every epoch" "$B" --verb
 check 1 "is for jobs on a neuromz-server" "$B" -m "$T/st.nmz" train "$T/m1.csv" --detach
 check 1 "is a neuromz-server.s command" "$B" batch list
 check 1 "^error: .release. is a neuromz-server.s command; this is local mode" "$B" release
+check 1 "^error: .jobs cancel. is a neuromz-server.s command; this is local mode" "$B" jobs cancel j1 j2
+check 1 "^error: .jobs retry. is a neuromz-server.s command; this is local mode" "$B" jobs retry j1 j2
+check 1 "is a neuromz-server.s command" "$B" batch show b1 b2
 check 0 "^usage: neuromz \[OPTIONS\]" "$B" options   # help lists it: a command too
 check 0 "usage: jobs list" "$B" help jobs
 check 0 "usage: batch create" "$B" help batch
@@ -394,13 +401,17 @@ check 0 "^Restored 1 shipped preset in .*: names-lstm$" "$B" preset restore name
 check_not 0 "^# mine$" cat "$PD/names-lstm.preset"
 check 1 "'nope' is not a preset shipped with the program" "$B" preset restore nope
 check 1 "not a preset name" "$B" preset save "a b" 2 1
-# importance on a sample; stopped (Ctrl-C) it keeps the repeats it finished
+# importance on a sample; stopped (Ctrl-C) it keeps the groups it finished
 awk 'BEGIN { for (i = 0; i < 30000; i++) { a = (i * 37 % 1000) / 1000; b = (i * 61 % 1000) / 1000; c = (i * 17 % 1000) / 1000; printf "%f,%f,%f,%f\n", a, b, c, a * 2 + b } }' > "$T/imp.csv"
 "$B" new 3 16:tanh 1 --seed 1 -o "$T/imp.nmz" >/dev/null 2>&1
 check 0 "^Input importance on .*imp.csv: 200 samples" "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --sample 200 --repeats 2
 check 0 '"targets_ci95"' "$B" --json -m "$T/imp.nmz" show importance --data "$T/imp.csv" --sample 200 --repeats 2
 if [ "$can_sigint" = 1 ]; then
-    check 0 "^Stopped (Ctrl-C) after [0-9]* of 1000 repeat" sigint_after 2 "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --repeats 1000
+    G100=$(awk 'BEGIN { for (i = 1; i <= 100; i++) printf "%sg%d=%d", (i > 1 ? ";" : ""), i, (i - 1) % 3 }') # ~8 s, 80 ms a group
+    check 0 "^Stopped (Ctrl-C) after [1-9][0-9]* of 100 group(s), each with all its repeats" \
+        sigint_after 2 "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --groups "$G100" --repeats 20
+    check 1 "error: show importance: stopped before a whole group" \
+        sigint_after 1 "$B" -m "$T/imp.nmz" show importance --data "$T/imp.csv" --repeats 1000
     # training stopped (Ctrl-C): after the batch running, the model as it is saved to -o FILE, exit 0
     check 0 "^Stopped (Ctrl-C) after batch [0-9]* of [0-9]* in epoch [0-9]*: the model as it is saved to $T/int.nmz" \
         sigint_after 2 "$B" -m "$T/imp.nmz" train "$T/imp.csv" --epochs 100000 --device cpu -o "$T/int.nmz"
@@ -483,12 +494,20 @@ check 1 "give it with --val-file" "$B" -m "$T/w.nmz" train "$T/split.csv" --wind
 check 0 "windows of 6 rows x 2 features" "$B" --verbose -m "$T/w.nmz" train "$T/ser.csv" --window 6 --inputs open,close --targets next \
     --series sym --window-scale minmax:-1,1 --scale-columns close --scale-only open --scale-targets diff --epochs 1
 check 1 "LO < HI" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6 --inputs open,close --targets next --window-scale minmax:1,1
+# 2.2: a window option without --window is an error naming it, in every command that reads data
+for o in "--series sym" "--window-scale last" "--scale-columns close" "--scale-only open" "--window-rows tr" "--stride 2" \
+    "--horizon 1" "--scale-ref close" "--scale-targets same" "--val-window-rows va"; do
+    check 1 "^error: ${o%% *} needs --window N$" "$B" -m "$T/w.nmz" train "$T/ser.csv" --inputs open,close --targets next $o --epochs 1
+done
+for c in "test $T/ser.csv" "predict --data $T/ser.csv" "show sample 1 --data $T/ser.csv"; do
+    check 1 "^error: --series needs --window N$" "$B" -m "$T/w.nmz" $c --inputs open,close --targets next --series sym
+done
 check 1 "both a scale column and a scale-only column" "$B" -m "$T/w.nmz" train "$T/ser.csv" --window 6 --inputs open,close \
     --targets next --window-scale minmax --scale-only close --epochs 1
 check 0 "groups" sh -c "\"$B\" --json -m '$T/w.nmz' show importance --data '$T/ser.csv' --window 6 --inputs open,close --targets next --series sym --window-scale last --scale-ref close --scale-targets same --groups features --repeats 2"
 # the losses and layers of this phase, through the program
 check 0 "head 1" sh -c "\"$B\" new 2 6 3 --loss 'mse:0,bce:1,huber:2' -o '$T/h.nmz' && printf 'a,b,y,c,z\n1,0,0.5,1,0.2\n0,1,0.1,0,0.4\n1,1,0.9,1,0.1\n0,0,0.2,0,0.3\n' >'$T/h.csv' && \"$B\" -m '$T/h.nmz' train '$T/h.csv' --epochs 3 >/dev/null && \"$B\" -m '$T/h.nmz' test '$T/h.csv'"
-check 0 "Saved" "$B" new 1x8x4 2:conv:k=3:relu:pad=same 2:pool:k=2x1 2:bn 2:res\(2:conv:k=3:pad=same\) 2:pool:k=2x2:avg 2 -o "$T/cv.nmz"
+check 0 "Saved" "$B" new 1x8x4 2:conv:k=3:relu:pad=same 2:pool:k=2x1 2:bn res\( 2:conv:k=3 \) 2:pool:k=2x2:avg 2 -o "$T/cv.nmz"
 
 # --- image layers on a tiny generated dataset (1x4x4 images, 2 classes)
 awk 'function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647 } BEGIN { seed = 7 + 7; for (i = 0; i < 40; i++) { c = i % 2; s = "";
@@ -511,6 +530,109 @@ check 0 "predicted class" "$B" -m "$T/img.nmz" predict --sample 4 --data "$T/img
 check 0 "^Training: optimizer sgd, schedule step, step-size 2, gamma 0.5 " "$B" -m "$T/img.nmz" set optimizer sgd schedule step step-size 2 gamma 0.5
 check 0 "Saved" "$B" -m "$T/img.nmz" save "$T/img2.nmz" --no-optimizer
 check 0 "accuracy" "$B" -m "$T/img.nmz" test "$T/img.csv" --limit 10
+# an image's squares: patches, Transformer blocks, the mean over the squares
+check 0 "patches 1x4x4->4x4 .* the image cut into 4 squares of 2x2" "$B" new --explain 1x4x4 8:patch:k=2 8 2:softmax --seed 5 -o "$T/pt.nmz"
+check 0 "^  \[layer 4\]  time_mean 4x8->8" "$B" -m "$T/pt.nmz" show
+check 0 "accuracy" "$B" -m "$T/pt.nmz" train "$T/img.csv" --epochs 20 -o "$T/pt.nmz"
+check 0 "Adam state stored" "$B" -m "$T/pt.nmz" show
+check 0 "PASS" "$B" -m "$T/pt.nmz" gradcheck --sample 3 --data "$T/img.csv"
+check 0 "predicted class" "$B" -m "$T/pt.nmz" predict --sample 4 --data "$T/img.csv"
+check 0 "accuracy" "$B" -m "$T/pt.nmz" test "$T/img.csv"
+# attention modes: a block's squares see every square (full), or the prefix's (here all of them)
+check 0 "attention  *full  *\[yours\] *each position sees every position" "$B" new --explain 1x4x4 8:patch:k=2 8:attn=full 8:attn=prefix 2:softmax --seed 5 -o "$T/pf.nmz"
+check 0 "attention  *prefix  *\[yours\] *the 4 squares (the prefix) see one another" "$B" -m "$T/pf.nmz" new --explain 1x4x4 8:patch:k=2 8:attn=prefix 2:softmax --seed 5
+check 0 "block 8 attn=full (1 heads x 8" "$B" -m "$T/pf.nmz" show
+check 0 "accuracy" "$B" -m "$T/pf.nmz" train "$T/img.csv" --epochs 20 -o "$T/pf.nmz"
+check 0 "block 8 attn=prefix (1 heads x 8" "$B" -m "$T/pf.nmz" show
+check 0 "PASS" "$B" -m "$T/pf.nmz" gradcheck --sample 3 --data "$T/img.csv"
+check 0 "predicted class" "$B" -m "$T/pf.nmz" predict --sample 4 --data "$T/img.csv"
+check 0 "accuracy" "$B" -m "$T/pf.nmz" test "$T/img.csv"
+check 0 "attention" "$B" -m "$T/pf.nmz" trace --sample 2 --data "$T/img.csv"
+check 0 "Saved" "$B" -m "$T/pf.nmz" save "$T/pf2.nmz"
+check 0 "block 8 attn=full (1 heads x 8" "$B" -m "$T/pf2.nmz" show
+check 0 "" sh -c "'$B' -m '$T/pf.nmz' predict --sample 4 --data '$T/img.csv' >'$T/pf-a' && '$B' -m '$T/pf2.nmz' predict --sample 4 --data '$T/img.csv' >'$T/pf-b' && cmp '$T/pf-a' '$T/pf-b'"
+check 1 "attn is causal, full or prefix (e.g. 64:attn=full), in '8:attn=all'" "$B" new 1x4x4 8:patch:k=2 8:attn=all 2
+check 0 "^text 16 -> embed 16 -> block 16 attn=full -> out 53" "$B" new text 16 16:embed 16:attn=full 53:out --vocab examples/names_en.txt --seed 1 -o "$T/tf-full.nmz"
+check 1 "attn=full blocks: each position sees the later ones" "$B" -m "$T/tf-full.nmz" generate --count 2
+check 1 "--sample: the model has attn=full blocks" "$B" -m "$T/tf-full.nmz" train examples/names_en.txt --epochs 1 --sample Ma
+check 0 "^text 16 -> embed 16 -> block 16 attn=prefix -> out 53" "$B" new text 16 16:embed 16:attn=prefix 53:out --vocab examples/names_en.txt --seed 1 -o "$T/tf-pre.nmz"
+check 0 "" sh -c "'$B' new text 16 16:embed 16 53:out --vocab examples/names_en.txt --seed 1 -o '$T/tf-cau.nmz' >/dev/null &&
+    '$B' -m '$T/tf-pre.nmz' generate --seed 3 --count 2 --length 12 >'$T/tg-a' && '$B' -m '$T/tf-cau.nmz' generate --seed 3 --count 2 --length 12 >'$T/tg-b' && cmp '$T/tg-a' '$T/tg-b'"
+# text about an image: join( image + text ), a CSV of PNG paths and texts, generate --image
+JN="join( image 3x4x4 16:patch:k=2 + text 12 16:embed ) 16:attn=prefix 96:out"
+check 0 "^join( image 3x4x4 + text 12 ) 16 -> block 16 attn=prefix -> out 96" "$B" new $JN --seed 5 --lr 0.01 -o "$T/jn.nmz"
+check 0 "branch 1  *image  *\[yours\] *image 3x4x4" "$B" new --explain $JN --seed 5
+check 0 "val accuracy 100.0%" "$B" -m "$T/jn.nmz" train tests/data/img/caps.csv --epochs 100 -o "$T/jn.nmz"
+check 0 "accuracy 100.0%" "$B" -m "$T/jn.nmz" test tests/data/img/caps.csv
+check 0 "^blue right$" "$B" -m "$T/jn.nmz" generate --image tests/data/img/blue-right.png --seed 1 --temperature 0.1
+check 0 "^red left$" "$B" -m "$T/jn.nmz" generate --image tests/data/img/red-left.png "red" --seed 1 --temperature 0.1
+check 0 "^TRACE of one image and its text" "$B" -m "$T/jn.nmz" trace --image tests/data/img/red-left.png --text "red"
+check 0 "^TRACE of one image and its text" "$B" -m "$T/jn.nmz" trace --sample 2 --data tests/data/img/caps.csv
+check 0 "Saved" "$B" -m "$T/jn.nmz" save "$T/jn2.nmz"
+check 0 "^red right$" "$B" -m "$T/jn2.nmz" generate --image tests/data/img/red-right.png --seed 1 --temperature 0.1
+check 1 "give one (generate --image FILE)" "$B" -m "$T/jn.nmz" generate "red"
+check 1 "no file .*nope.png" "$B" -m "$T/jn.nmz" generate --image tests/data/img/nope.png
+# images of other sizes (8x8, 2x2, 8x4, 4x8): refused, or with --resize fitted to the model's 4x4
+check 1 "the image is 8x8 (width x height), the model reads 4x4 (--resize fits it)" "$B" -m "$T/jn.nmz" test tests/data/img/sizes/caps.csv
+check 1 "the image is 8x8 (width x height), the model reads 4x4 (--resize fits it)" "$B" -m "$T/jn.nmz" generate --image tests/data/img/sizes/red-left-8x8.png
+check 1 "row 1 .*the image is 8x8" "$B" -m "$T/jn.nmz" train tests/data/img/caps.csv --val-file tests/data/img/sizes/caps.csv --epochs 1
+check 0 "accuracy  *[0-9.]*%" "$B" -m "$T/jn.nmz" test tests/data/img/sizes/caps.csv --resize
+check 0 "^red left$" "$B" -m "$T/jn.nmz" generate --image tests/data/img/sizes/red-left-8x8.png --resize --seed 1 --temperature 0.1
+check 0 "^red left$" "$B" -m "$T/jn.nmz" generate --resize --image tests/data/img/sizes/red-left-8x8.png "red" --seed 1 --temperature 0.1
+check 0 "val accuracy" "$B" -m "$T/jn.nmz" train tests/data/img/caps.csv --val-file tests/data/img/sizes/caps.csv --resize --epochs 1 -o "$T/jn3.nmz"
+check 0 "val accuracy" "$B" -m "$T/jn.nmz" train tests/data/img/sizes/caps.csv --val-file tests/data/img/caps.csv --resize --epochs 1 -o "$T/jn3.nmz"
+check 1 "--resize is for the image of --image FILE" "$B" -m "$T/jn.nmz" generate "red" --resize
+check 1 "--resize is for an image model's images" "$B" -m "$T/xor.nmz" test examples/xor.csv --resize
+printf 'image,text\n%s/tests/data/img/red-left.png,red left\nnope.png,red\n' "$(pwd -W 2>/dev/null || pwd)" >"$T/jn-bad.csv" # Git Bash: C:/..., not /c/...
+check 1 "row 2.*, image 'nope.png': no file " "$B" -m "$T/jn.nmz" test "$T/jn-bad.csv"
+printf 'picture,text\nred-left.png,red left\n' >"$T/jn-col.csv"
+check 1 "no column 'image' (its columns: picture, text)" "$B" -m "$T/jn.nmz" test "$T/jn-col.csv"
+# an image out: res( ... ), C:out, the l1 loss, --noise, PSNR, generate --out (a CSV's image column; text ignored)
+check 0 "^Network: res 3x4x4$" "$B" new 3x4x4 res\( 4:conv:k=3 3:conv:k=3 \) 3:out --seed 1 -o "$T/den.nmz"
+check 0 "out  *image 3x4x4" "$B" new --explain 3x4x4 res\( 4:conv:k=3 3:conv:k=3 \) 3:out
+check 0 "val PSNR  *[0-9.]* dB" "$B" --verbose -m "$T/den.nmz" train tests/data/img/caps.csv --val-file tests/data/img/caps.csv \
+    --noise 25 --epochs 2 --seed 2 -o "$T/den.nmz"
+check 0 "PSNR [0-9.]* dB (the noisy input: [0-9.]* dB)" "$B" -m "$T/den.nmz" test tests/data/img/caps.csv --noise 25 --seed 3
+check 0 '"history": \[{"epoch": 1, [^}]*"psnr": [0-9.]*, "val_psnr": [0-9.]*, .*"val_accuracy": null, "psnr": [0-9.]*, "val_psnr": [0-9.]*, "best_epoch"' \
+    "$B" --json -m "$T/den.nmz" train tests/data/img/caps.csv --val-file tests/data/img/caps.csv --noise 25 --epochs 1 --seed 2
+check_not 0 '"psnr"' "$B" --json -m "$T/xor.nmz" train examples/xor.csv --epochs 1   # other models: no psnr
+check 0 "^Wrote $T/den-out.png (3x4x4)$" "$B" -m "$T/den.nmz" generate --image tests/data/img/red-left.png --out "$T/den-out.png" --seed 4
+check 0 "^Wrote" "$B" -m "$T/den.nmz" generate --image tests/data/img/sizes/red-left-8x8.png --resize --out "$T/den-8.png"
+check 0 "^Wrote" "$B" -m "$T/den.nmz" generate --image "$T/den-out.png" --out "$T/den-again.png"   # its own PNG read back
+check 0 "PSNR" "$B" -m "$T/den.nmz" train tests/data/img/sizes/caps.csv --resize --noise 10 --epochs 1
+check 1 "trains on noisy copies of its images: give --noise N" "$B" -m "$T/den.nmz" train tests/data/img/caps.csv
+check 1 "needs --noise N" "$B" -m "$T/den.nmz" test tests/data/img/caps.csv
+check 1 "needs --image FILE and --out FILE.png" "$B" -m "$T/den.nmz" generate --image tests/data/img/red-left.png
+check 1 "'--length': an image-output model's generate takes" "$B" -m "$T/den.nmz" generate --image tests/data/img/red-left.png --out "$T/x.png" --length 3
+check 1 "--noise needs the noise's sigma" "$B" -m "$T/den.nmz" test tests/data/img/caps.csv --noise 300
+check 1 "--noise is for an image-output model" "$B" -m "$T/img.nmz" test "$T/img.csv" --noise 25
+# text to image: --diffusion, unpatch, the noise drawn for each row, test's mse, generate "TEXT" --out (DDIM)
+check 0 "unpatch 3x4x4" "$B" new "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8:attn=full 3:unpatch:k=2 3:out --diffusion --seed 1 -o "$T/dif.nmz"
+check 0 "diffusion  *1000 steps, cosine" "$B" new --explain "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8:attn=full 3:unpatch:k=2 3:out --diffusion
+check 0 "Trained 2 epochs" "$B" -m "$T/dif.nmz" train tests/data/img/caps.csv --val-file tests/data/img/caps.csv --epochs 2 --seed 2 -o "$T/dif.nmz"
+check 0 "mse [0-9.]* (the predicted noise, seed 3)" "$B" -m "$T/dif.nmz" test tests/data/img/caps.csv --seed 3
+check 0 "^Wrote $T/dif.png (3x4x4, seed 1, 5 steps, guidance 3)$" "$B" -m "$T/dif.nmz" generate "red left" --out "$T/dif.png" --steps 5 --seed 1
+check 0 "^Wrote $T/dif-2.png (3x4x4, seed 1, 5 steps, guidance 3)$" "$B" -m "$T/dif.nmz" generate "red left" --out "$T/dif-{n}.png" --steps 5 --seed 1 --count 2
+check 0 "" cmp "$T/dif.png" "$T/dif-1.png"   # image 1 of 2 is the one image of the seed
+check 0 "guidance 1)" "$B" -m "$T/dif.nmz" generate "" --out "$T/dif-g1.png" --steps 5 --guidance 1
+check 0 "diffusion  *1000 timesteps" "$B" -m "$T/dif.nmz" show
+check 1 "put {n}" "$B" -m "$T/dif.nmz" generate "red left" --out "$T/dif.png" --count 2
+check 1 "generate writes a PNG" "$B" -m "$T/dif.nmz" generate "red left"
+check 1 "'--image': a diffusion model's generate takes" "$B" -m "$T/dif.nmz" generate "red left" --image tests/data/img/red-left.png --out "$T/x.png"
+check 1 "longer than the model's text length of 12" "$B" -m "$T/dif.nmz" generate "a text far too long" --out "$T/x.png"
+check 1 "draws its own noise" "$B" -m "$T/dif.nmz" train tests/data/img/caps.csv --noise 25 --epochs 1
+check 1 "no trace of a text" "$B" -m "$T/dif.nmz" trace --sample 1 --data tests/data/img/caps.csv
+check 1 "write D:attn=full" "$B" new "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8 3:unpatch:k=2 3:out --diffusion -o "$T/x.nmz"
+check 1 "is a diffusion model: add --diffusion" "$B" new "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8:attn=full 3:unpatch:k=2 3:out
+check 1 "unpatch lays out as many" "$B" new "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8:attn=full 3:unpatch:k=4 3:out --diffusion
+check 1 "'3:out': the image reaching it has 4 channels (from 4:conv); write 4:out" "$B" new 3x4x4 4:conv:k=3 3:out
+check 1 "--loss l1 is for an image output" "$B" new 2 4 1 --loss l1
+check 1 "--loss: an image output trains with l1 or mse" "$B" new 3x4x4 res\( 4:conv:k=3 3:conv:k=3 \) 3:out --loss huber
+check 0 "loss  *mse" "$B" new --explain 3x4x4 res\( 4:conv:k=3 3:conv:k=3 \) 3:out --loss mse
+check 1 "res( ... ) is not closed" "$B" new 3x4x4 res\( 4:conv:k=3 3:out
+check 1 "join: the branches end at different widths (image 16, text 8)" "$B" new "join(" image 3x4x4 16:patch:k=2 + text 12 8:embed ")" 8 96:out
+check 1 "'8:patch:k=3': the image is 4x4, not a multiple of k=3" "$B" new 1x4x4 8:patch:k=3 8 2
+check 1 "'8:patch:k=2:frob': patch takes k=K, pos=" "$B" new 1x4x4 8:patch:k=2:frob 8 2
 check 0 "max epochs  *3  *\[yours\]" "$B" new --preset mnist-cnn --explain
 check 0 "^Network: " "$B" new --preset mnist-mlp
 check 1 "no preset named 'imagenet'" "$B" new --preset imagenet
@@ -522,9 +644,12 @@ check 1 "conv needs its kernel size, e.g. 8:conv:k=3" "$B" new 1x4x4 2:conv 2
 check 1 "pool needs its window size" "$B" new 1x4x4 1:pool 2
 check 1 "dropout's rate must be in \[0, 1)" "$B" new 4 4:dropout:rate=1.0 2
 check 1 "^error: 4:pool: the layer keeps the channels it receives, 2 (from 2:conv); write 2:pool$" "$B" new 1x4x4 2:conv:k=3 4:pool:k=2 2
-check 1 "^       new 1x4x4 2:conv:k=3:relu 2:pool:k=2 2:dropout:rate=0.2 2:softmax$" "$B" new 1x4x4 conv:2:3:relu pool:2 flatten dropout:0.2 dense:2:softmax
-check 1 "^       new 4 4:bn 4:res(4:relu,4) 2$" "$B" new 4 bn "res(4:relu,4)" 2
-check 1 "larger than" "$B" new 1x4x4 2:conv:k=7 2
+check 1 "^       new 1x4x4 2:conv:k=3:pad=0:relu 2:pool:k=2 2:dropout:rate=0.2 2:softmax$" "$B" new 1x4x4 conv:2:3:relu pool:2 flatten dropout:0.2 dense:2:softmax
+check 1 "^       new 4 4:bn res( 4:relu 4 ) 2$" "$B" new 4 bn "res(4:relu,4)" 2
+check 1 "^       new 4 res( 4:relu 4 ) 2$" "$B" new 4 "4:res(4:relu,4)" 2
+check 1 "larger than" "$B" new 1x4x4 2:conv:k=7:pad=0 2
+check 0 "conv 1x4x4->2x4x4  *2x 7x7" "$B" new --explain 1x4x4 2:conv:k=7 2   # same: zeros around
+check 0 "conv 1x4x4->2x2x2  *2x 3x3" "$B" new --explain 1x4x4 2:conv:k=3:pad=0 2
 check 1 "pad=same needs" "$B" new 1x4x4 2:conv:k=2:pad=same 2
 check 1 "--at needs" "$B" -m "$T/img.nmz" trace --sample 1 --data "$T/img.csv" --at 0,1
 check 1 "out of range" "$B" -m "$T/img.nmz" trace --sample 99 --data "$T/img.csv"
@@ -540,7 +665,46 @@ check 0 " 5\. " "$B" -m "$T/n.nmz" generate --count 5 --data examples/names_en.t
 "$B" -m "$T/n.nmz" generate --seed 7 --count 3 >"$T/g1" 2>&1
 "$B" -m "$T/n.nmz" generate --seed 7 --count 3 >"$T/g2" 2>&1
 check 0 "" cmp "$T/g1" "$T/g2"                     # same seed, same names
+# 2.2: models grow: Transformer blocks that pass their input through: the same test loss and the same names; a
+# new model with --as, in place without; a model without blocks, --add 0 and a taken --as refused
+check 0 "^text 16 -> embed 16 -> block 16 -> block 16 -> out 53 " "$B" new text 16 16:embed 16 16 53:out --vocab examples/names_en.txt --items --seed 42 -o "$T/gr.nmz"
+check 0 "^Trained" "$B" -m "$T/gr.nmz" train examples/names_en.txt --limit 300 --epochs 2 -o "$T/gr.nmz"
+"$B" -m "$T/gr.nmz" test examples/names_en.txt --limit 300 2>&1 | grep -o "loss [0-9.e-]*" >"$T/gr-t1"
+"$B" -m "$T/gr.nmz" generate --seed 7 --count 3 >"$T/gr-g1" 2>&1
+check 0 "^Model $T/gr2.nmz: $T/gr.nmz with 2 blocks added$" "$B" -m "$T/gr.nmz" models grow --add 2 --as "$T/gr2.nmz" # the paths as given
+cp "$T/out" "$T/gr.out"
+check 0 "^text 16 -> embed 16 -> block 16 x4 -> out 53 " cat "$T/gr.out"
+"$B" -m "$T/gr2.nmz" test examples/names_en.txt --limit 300 2>&1 | grep -o "loss [0-9.e-]*" >"$T/gr-t2"
+"$B" -m "$T/gr2.nmz" generate --seed 7 --count 3 >"$T/gr-g2" 2>&1
+check 0 "" cmp "$T/gr-t1" "$T/gr-t2"
+check 0 "" cmp "$T/gr-g1" "$T/gr-g2"
+check 0 "^  layers  *text 16 -> embed 16 -> block 16 -> block 16 -> out 53$" "$B" -m "$T/gr.nmz" show   # --as: the source as it was
+check 0 "^Model $T/gr.nmz: 1 block added$" "$B" models grow "$T/gr.nmz" --add 1
+cp "$T/out" "$T/gr.out"
+check 0 "block 16 x3 " cat "$T/gr.out"
+check 0 "^Trained" "$B" -m "$T/gr.nmz" train examples/names_en.txt --limit 300 --epochs 1
+check 1 "^error: --add N: the blocks to add, 1 .. 1000, not '0'$" "$B" -m "$T/gr.nmz" models grow --add 0
+check 1 "exists$" "$B" -m "$T/gr.nmz" models grow --add 1 --as "$T/gr2.nmz"
+check 1 "no Transformer blocks" "$B" -m "$T/n.nmz" models grow --add 1
+# 2.2: without --seed a new seed each run (--verbose prints it, and --seed N repeats it)
+"$B" -m "$T/n.nmz" generate --count 4 >"$T/g3" 2>&1
+"$B" -m "$T/n.nmz" generate --count 4 >"$T/g4" 2>&1
+check 1 "" cmp -s "$T/g3" "$T/g4"
+"$B" --verbose -m "$T/n.nmz" generate --count 4 >"$T/g5" 2>&1
+SEED=$(sed -n 's/^(seed \([0-9]*\))$/\1/p' "$T/g5")
+"$B" -m "$T/n.nmz" generate --count 4 --seed "$SEED" >"$T/g6" 2>&1
+check 0 "" sh -c "grep '^ *[0-9]\. ' '$T/g5' | tr -d '\r' >'$T/g5n' && tr -d '\r' <'$T/g6' | cmp - '$T/g5n'" # Git Bash's grep drops the CR
 check 0 "Mar" "$B" -m "$T/n.nmz" generate Mar --count 2 --temperature 0.5 --top-k 3
+# 2.2: train --sample TEXT: the model's continuation after each epoch; test --batch N; --accumulate N
+check 0 "^  sample after epoch 2: Ma" "$B" -m "$T/n.nmz" train examples/names_en.txt --limit 300 --epochs 2 --sample Ma --sample-length 8
+check 1 "goes with --sample" "$B" -m "$T/n.nmz" train examples/names_en.txt --epochs 1 --sample-length 8
+check 1 "not a text model" "$B" -m "$T/xor.nmz" train examples/xor.csv --epochs 1 --sample x
+check 0 "^Tested on examples/names_en.txt" "$B" -m "$T/n.nmz" test examples/names_en.txt --batch 3
+"$B" -m "$T/n.nmz" test examples/names_en.txt >"$T/tb1" 2>&1
+"$B" -m "$T/n.nmz" test examples/names_en.txt --batch 3 >"$T/tb2" 2>&1
+check 0 "^same loss$" sh -c "[ \"\$(grep -o 'loss [0-9.e+-]*' \"$T/tb1\")\" = \"\$(grep -o 'loss [0-9.e+-]*' \"$T/tb2\")\" ] && echo same loss"
+check 1 "--batch needs 1 to" "$B" -m "$T/n.nmz" test examples/names_en.txt --batch 0
+check 0 ", batch 2 x 2 = 4 an update" "$B" -m "$T/xor.nmz" train examples/xor.csv --epochs 2 --batch 2 --accumulate 2
 check 0 "U+000A" "$B" -m "$T/n.nmz" show vocab
 check 0 "perplexity" "$B" -m "$T/n.nmz" test examples/names_en.txt --limit 50
 check 0 "UNROLLED" "$B" -m "$T/n.nmz" trace --text "Anna"
@@ -612,6 +776,48 @@ printf 'a,b,c,d,e\n1,2,3,4,5\n2,3,4,5,6\n' >"$T/f4.csv"
 "$B" new 2 4 1 -o "$T/f4.nmz" >/dev/null 2>&1
 check 0 "^out0$" "$B" -m "$T/f4.nmz" predict --data "$T/f4.csv" --inputs a,b --out -
 check 1 "3 target value" "$B" -m "$T/f4.nmz" test "$T/f4.csv" --inputs a,b   # test needs its targets
+
+# --- class labels by name: each file numbers its labels as they first appear; the model keeps its order
+cls_csv() { # cls_csv FILE "L1 L2 L3": 90 rows, the labels first in that order (cat 1,0; dog 0,1; eel and fox 0,0)
+    awk -v order="$2" 'BEGIN { n = split(order, l, " "); print "x,y,label"
+        for (i = 0; i < 90; i++) { c = l[i % n + 1]; printf "%s,%s\n", c == "cat" ? "1,0" : c == "dog" ? "0,1" : "0,0", c } }' >"$1"
+}
+cls_csv "$T/cls-a.csv" "cat dog eel"
+cls_csv "$T/cls-b.csv" "eel dog cat"
+cls_csv "$T/cls-c.csv" "dog cat"
+cls_csv "$T/cls-f.csv" "fox dog cat"
+"$B" new 2 8:relu 3:softmax --seed 1 -o "$T/cls.nmz" >/dev/null 2>&1
+check 0 "Saved" "$B" -m "$T/cls.nmz" train "$T/cls-a.csv" --epochs 200 -o "$T/cls-t.nmz"
+check 0 "accuracy 100.0%" "$B" -m "$T/cls-t.nmz" test "$T/cls-b.csv"     # another order: matched by name
+check 0 "accuracy 100.0%" "$B" -m "$T/cls-t.nmz" test "$T/cls-c.csv"     # fewer classes
+check 1 "class 'fox' is not one of the model's 3 classes" "$B" -m "$T/cls-t.nmz" test "$T/cls-f.csv"
+check 1 "class 'fox' is not one of the model's 3 classes" "$B" -m "$T/cls-t.nmz" train "$T/cls-a.csv" --val-file "$T/cls-f.csv" --epochs 1
+check 1 "its outputs have no room for another" "$B" -m "$T/cls-t.nmz" train "$T/cls-f.csv" --epochs 1
+check 0 "^out0,out1,out2$\|^p_cat" "$B" -m "$T/cls-t.nmz" predict --data "$T/cls-f.csv" --inputs x,y --out -   # labels ignored
+printf '%s\n%s\n' "$T/cls-c.csv" "$T/cls-b.csv" >"$T/cls-list.txt"
+check 0 "Saved" "$B" -m "$T/cls.nmz" train @"$T/cls-list.txt" --epochs 100 -o "$T/cls-l.nmz"   # dog cat, then eel
+check 0 "classes      1=dog 2=cat 3=eel" "$B" -m "$T/cls-l.nmz" show
+check 0 "accuracy 100.0%" "$B" -m "$T/cls-l.nmz" test "$T/cls-a.csv"
+
+# --- bce outputs: each one's accuracy, validation and test; their mean is the accuracy
+"$B" new 2 4 2:linear --loss bce --seed 1 -o "$T/b2.nmz" >/dev/null 2>&1
+printf 'a,b,y,z\n1,0,1,0\n0,1,0,1\n1,1,1,1\n0,0,0,0\n' >"$T/b2.csv"
+check 0 "^  accuracy per output (p >= 0.5, validation): 1 [0-9.]*% 2 [0-9.]*%; their mean is the accuracy" \
+    "$B" -m "$T/b2.nmz" train "$T/b2.csv" --val-file "$T/b2.csv" --epochs 2
+check 0 "^  accuracy per output (p >= 0.5, .*b2.csv): 1 " "$B" -m "$T/b2.nmz" test "$T/b2.csv"
+check 0 '"val_output_accuracy": \[' "$B" --json -m "$T/b2.nmz" train "$T/b2.csv" --val-file "$T/b2.csv" --epochs 2
+
+# --- show sample of a window: raw, scaled, normalized
+awk 'BEGIN { print "open,close,atr,y"; for (i = 0; i < 40; i++) printf "%d,%d,%d,%d\n", 100 + i % 7, 101 + i % 5, 1 + i % 3, i % 2 }' >"$T/sw.csv"
+SW="--window 4 --inputs open,close,atr --window-scale minmax:-1,1 --scale-columns open,close --scale-only atr"
+check 0 "^  raw (the file's rows):" "$B" show sample 2 --data "$T/sw.csv" $SW
+check 0 "^  scaled (the window's scaling):" "$B" show sample 2 --data "$T/sw.csv" $SW
+check 0 '"raw": \[101, 102, 2, ' "$B" --json show sample 2 --data "$T/sw.csv" $SW
+"$B" new 4x3 8:lstm 8:last 1 --seed 1 -o "$T/sw.nmz" >/dev/null 2>&1
+"$B" -m "$T/sw.nmz" set normalize zscore -o "$T/sw.nmz" >/dev/null 2>&1
+"$B" -m "$T/sw.nmz" train "$T/sw.csv" $SW --targets y --epochs 1 -o "$T/sw.nmz" >/dev/null 2>&1
+check 0 "^  normalized (the model's input normalization" "$B" -m "$T/sw.nmz" show sample 2 --data "$T/sw.csv" $SW
+check 1 "are for .show sample N --data FILE." "$B" -m "$T/sw.nmz" show weights --window 4
 
 # --- a fixed ASCII vocabulary; escapes in text options; generate --escape
 check 0 "embedding 96 tokens" "$B" --verbose -m "$T/agent.nmz" show
@@ -827,7 +1033,9 @@ check 0 "" test "$(grep -c '^<<done>>$' "$T/sh_out")" -eq 3   # a marker after e
 printf 'load %s\ngenerate --file %s --length 6 --seed 1\ngenerate --file %s --length 6 --seed 2\n' \
     "$T/b.nmz" "$T/prime.txt" "$T/prime.txt" | "$B" --json >"$T/sh_json" 2>&1
 check 0 '"cached_tokens": [1-9]' tail -1 "$T/sh_json"            # the second generate took its prime from the cache
-check 0 "" iconv -f UTF-8 -t UTF-8 "$T/sh_json"   # valid UTF-8 (JSON), though the text generated may stop inside a character
+if command -v iconv >/dev/null 2>&1; then # (Git for Windows may come without it)
+    check 0 "" iconv -f UTF-8 -t UTF-8 "$T/sh_json"   # valid UTF-8 (JSON), though the text generated may stop inside a character
+else echo "skip the UTF-8 check of the shell's JSON (no iconv)"; fi
 # GPT-2 (when NEUROMZ_GPT2 names gpt2.nmz): greedy continuations equal PyTorch's (tests/gpt2_greedy.tsv)
 if [ -n "${NEUROMZ_GPT2:-}" ] && [ -f "$NEUROMZ_GPT2" ]; then
     while IFS="$(printf '\t')" read -r prompt want; do
@@ -1010,7 +1218,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     printf 'admin admin %s\n' "$TOK" >"$S/tokens.conf"
     "$NMZ_SERVER" --port 0 --port-file "$S/port" --models-dir "$S/models" --datasets-dir "$S/datasets" \
         --tokens-file "$S/tokens.conf" --log-file "$S/server.log" --set "auth.accounts_file=$S/accounts.json" \
-        --set "jobs.dir=$S/jobs" --set "logging.audit_file=$S/audit.log" >"$S/out" 2>&1 &
+        --set "jobs.dir=$S/jobs" --set "logging.audit_file=$S/audit.log" --set "jobs.split_rows=200" \
+        --set "jobs.max_concurrent=2" >"$S/out" 2>&1 &
     SRV_PID=$!
     i=0
     while [ ! -s "$S/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
@@ -1054,6 +1263,49 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "accuracy 100.0%" "$B" --profile srv -m sm-xor test examples/xor.csv
     check 0 "computed on server" "$B" --verbose --profile srv -m sm-xor predict 1 0
     check_not 0 "computed on server" "$B" --profile srv -m sm-xor predict 1 0
+    # an image model: the CSV goes with its images (once), generate --image sends the image
+    check 0 "^join( image 3x4x4 + text 12 ) 16 -> block 16 attn=prefix -> out 96" "$B" --profile srv new $JN --seed 5 --lr 0.01 --name sm-jn
+    check 0 "(4 image(s) of tests/data/img/caps.csv sent to .*, 0 there already)" "$B" --profile srv -m sm-jn train tests/data/img/caps.csv --epochs 100
+    check 0 "(0 image(s) of tests/data/img/caps.csv sent to .*, 4 there already)" "$B" --verbose --profile srv -m sm-jn test tests/data/img/caps.csv
+    check 0 "accuracy 100.0%" "$B" --profile srv -m sm-jn test tests/data/img/caps.csv
+    check 0 "^Dataset .*: tests/data/img/caps.csv" "$B" --profile srv -m sm-jn datasets upload tests/data/img/caps.csv
+    check 0 "^blue left$" "$B" --profile srv -m sm-jn generate --image tests/data/img/blue-left.png --seed 1 --temperature 0.1
+    check 0 "^TRACE of one image and its text" "$B" --profile srv -m sm-jn trace --image tests/data/img/red-left.png --text "red"
+    check 1 "row 2.*, image 'nope.png': no file " "$B" --profile srv -m sm-jn test "$T/jn-bad.csv"
+    check 1 "the image is 8x8 (width x height), the model reads 4x4 (--resize fits it)" "$B" --profile srv -m sm-jn test tests/data/img/sizes/caps.csv
+    check 1 "\"image\": the image is 8x8 .*(--resize fits it)" "$B" --profile srv -m sm-jn generate --image tests/data/img/sizes/red-left-8x8.png
+    check 1 "the image is 8x8" "$B" --profile srv -m sm-jn train tests/data/img/caps.csv --val-file tests/data/img/sizes/caps.csv --epochs 1
+    check 0 "accuracy  *[0-9.]*%" "$B" --profile srv -m sm-jn test tests/data/img/sizes/caps.csv --resize
+    check 0 "^red left$" "$B" --profile srv -m sm-jn generate --image tests/data/img/sizes/red-left-8x8.png --resize --seed 1 --temperature 0.1
+    check 0 "val accuracy" "$B" --profile srv -m sm-jn train tests/data/img/sizes/caps.csv --val-file tests/data/img/sizes/caps.csv --resize --epochs 1 --as sm-jn3
+    check 1 "--resize is for the image of --image FILE" "$B" --profile srv -m sm-jn generate "red" --resize
+    check 0 "Saved" "$B" --profile srv -m sm-jn save "$T/jn-srv.nmz"
+    # an image out on the server: its images go with the CSV, the noise is drawn there, generate sends back a PNG
+    check 0 "^Network: res 3x4x4$" "$B" --profile srv new 3x4x4 res\( 4:conv:k=3 3:conv:k=3 \) 3:out --seed 1 --name sm-den
+    check 0 "val PSNR [0-9.]* dB" "$B" --profile srv -m sm-den train tests/data/img/caps.csv --val-file tests/data/img/caps.csv --noise 25 --epochs 2 --seed 2
+    "$B" new 3x4x4 res\( 4:conv:k=3 3:conv:k=3 \) 3:out --seed 1 -o "$T/den0.nmz" >/dev/null 2>&1
+    "$B" -m "$T/den0.nmz" train tests/data/img/caps.csv --val-file tests/data/img/caps.csv --noise 25 --epochs 2 --seed 2 -o "$T/den0.nmz" >/dev/null 2>&1
+    "$B" -m "$T/den0.nmz" test tests/data/img/caps.csv --noise 25 --seed 3 >"$T/den-here.txt" 2>&1
+    check 0 "$(sed -n 2p "$T/den-here.txt")" "$B" --profile srv -m sm-den test tests/data/img/caps.csv --noise 25 --seed 3   # the same draws there
+    check 0 "^Wrote $T/den-srv.png (3x4x4)" "$B" --profile srv -m sm-den generate --image tests/data/img/red-left.png --out "$T/den-srv.png"
+    "$B" -m "$T/den0.nmz" generate --image tests/data/img/red-left.png --out "$T/den-here.png" >/dev/null 2>&1
+    check 0 "" cmp "$T/den-srv.png" "$T/den-here.png"   # the server's PNG, byte for byte the one made here
+    check 0 '"history": \[{"epoch": 1, [^}]*"psnr": [0-9.]*, "val_psnr": [0-9.]*, .*"val_accuracy": null, "psnr": [0-9.]*, "val_psnr": [0-9.]*, "best_epoch"' \
+        "$B" --json --profile srv -m sm-den train tests/data/img/caps.csv --val-file tests/data/img/caps.csv --noise 25 --epochs 1 --seed 2
+    check 1 "needs --noise N" "$B" --profile srv -m sm-den test tests/data/img/caps.csv
+    check 1 "trains on noisy copies" "$B" --profile srv -m sm-den train tests/data/img/caps.csv --epochs 1
+    # a diffusion model on the server: the same draws (the command's --seed) and the same images as here
+    check 0 "unpatch 3x4x4" "$B" --profile srv new "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8:attn=full 3:unpatch:k=2 3:out --diffusion --seed 1 --name sm-dif
+    check 0 "Trained 2 epochs" "$B" --profile srv -m sm-dif train tests/data/img/caps.csv --val-file tests/data/img/caps.csv --epochs 2 --seed 2
+    "$B" new "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8:attn=full 3:unpatch:k=2 3:out --diffusion --seed 1 -o "$T/dif0.nmz" >/dev/null 2>&1
+    "$B" -m "$T/dif0.nmz" train tests/data/img/caps.csv --val-file tests/data/img/caps.csv --epochs 2 --seed 2 -o "$T/dif0.nmz" >/dev/null 2>&1
+    "$B" -m "$T/dif0.nmz" test tests/data/img/caps.csv --seed 3 >"$T/dif-here.txt" 2>&1
+    check 0 "$(sed -n 2p "$T/dif-here.txt")" "$B" --profile srv -m sm-dif test tests/data/img/caps.csv --seed 3   # the same draws there
+    check 0 "^Wrote $T/dif-srv-2.png (3x4x4, seed 4, 5 steps, guidance 2)" "$B" --profile srv -m sm-dif generate "blue right" --out "$T/dif-srv-{n}.png" --steps 5 --guidance 2 --seed 4 --count 2
+    "$B" -m "$T/dif0.nmz" generate "blue right" --out "$T/dif-here-{n}.png" --steps 5 --guidance 2 --seed 4 --count 2 >/dev/null 2>&1
+    check 0 "" cmp "$T/dif-srv-2.png" "$T/dif-here-2.png"   # the server's PNG, byte for byte the one made here
+    check 1 "draws its own" "$B" --profile srv -m sm-dif test tests/data/img/caps.csv --noise 25
+    check 0 "^blue left$" "$B" -m "$T/jn-srv.nmz" generate --image tests/data/img/blue-left.png --seed 1 --temperature 0.1
     check 0 "Saved model sm-xor" "$B" --profile srv -m sm-xor save "$T/sm.nmz"
     check 0 "accuracy 100.0%" "$B" --profile local -m "$T/sm.nmz" test examples/xor.csv   # the server's file, here
     # save --no-optimizer, the option before or after the file: the server leaves the state out
@@ -1125,25 +1377,149 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "sm-xor .*made by j[0-9]" "$B" --profile srv models list   # the job that made it
     # a training plan, one job per file in order; status per stage
     check 0 "^Job j[0-9]* (train of sm-xor on xor-csv[^)]*): [A-Z]" "$B" --profile srv -m sm-xor train examples/xor.csv "$T/m1.csv" --inputs 0-1 --targets 2 --epochs 2 --stages
-    check 0 "^  2 *j[0-9]* *train .*succeeded *done in" "$B" --profile srv status sm-xor
+    # 2.2: the plan summed up when queued; a --val-file is every stage's; save=client chains on a stored model
+    # (a second plan on the model: its stages go on at 3)
+    check 0 "^Plan: 2 stages on model sm-xor (versions stage3 ... stage4), 2 epochs each, each from the one before; one learning-rate schedule" "$B" --profile srvc -m sm-xor train examples/xor.csv "$T/m1.csv" --inputs 0-1 --targets 2 --epochs 2 --stages --val-file examples/xor.csv
+    cp "$T/out" "$T/plan.out"
+    check 0 "^  validation: examples/xor.csv, the same for every stage" cat "$T/plan.out"
+    check 0 '"validation": "xor-csv' "$B" --json --profile srv jobs show "$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')"
+    check_not 0 "sm-xor\.j[0-9]" "$B" --profile srv models list
+    check 0 "^  sm-xor  *server " "$B" --profile srv models list
+    # 2.2: jobs wait MODEL follows the model's plan: a line a stage as it ends (its version, losses, time)
+    # (an ended plan: its stages' lines)
+    check 0 "^Network: " "$B" --profile srv new 2 4 1 --seed 1 --name sm-pw
+    # both of the server's job slots (max_concurrent 2) held by long jobs on other models: the plan's first stage
+    # queues, so its last stage waits, whatever the timing; then they are cancelled (the plan is not theirs)
+    awk 'BEGIN { print "a,b,y"; for (i = 0; i < 20000; i++) printf "%d,%d,%d\n", i % 2, int(i / 2) % 2, (i + int(i / 2)) % 2 }' >"$T/pwbig.csv"
+    PWB=
+    for i in 1 2; do
+        "$B" --profile srv new 2 4 1 --seed 1 --name "sm-pwb$i" >/dev/null 2>&1
+        PWB="$PWB $("$B" --profile srv -m "sm-pwb$i" train "$T/pwbig.csv" --inputs 0-1 --targets 2 --epochs 10000 --batch 1 \
+            --target-loss 0 --no-split --detach 2>/dev/null | awk '/^Job / {print $2; exit}')"
+    done
+    "$B" --profile srv -m sm-pw train examples/xor.csv "$T/m1.csv" examples/xor.csv --inputs 0-1 --targets 2 --epochs 2 \
+        --stages --detach >"$T/pw.out" 2>&1
+    check 0 "^Job j[0-9]* (train) is queued on .* (after j[0-9]*); detached" cat "$T/pw.out"   # a waiting stage: the job it runs after
+    # jobs cancel A B of one model, both queued (the slots are held): A's cancel cancels B, which is reported as
+    # cancelled already, not as a failure; jobs retry A B queues every job given, each reported
+    "$B" --profile srv new 2 4 1 --seed 1 --name sm-cc >/dev/null 2>&1
+    CC=
+    for i in 1 2; do
+        CC="$CC $("$B" --profile srv -m sm-cc train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --detach 2>/dev/null |
+            awk '/^Job / {print $2; exit}')"
+    done
+    CB=${CC##* }
+    check 0 "^2 of 2 job(s) cancelled$" "$B" --profile srv jobs cancel $CC
+    cp "$T/out" "$T/cc.out"
+    check 0 "^Job $CB has already cancelled$" cat "$T/cc.out"
+    check 0 "^2 of 2 job(s) retried$" "$B" --profile srv jobs retry $CC
+    cp "$T/out" "$T/cr.out"
+    for j in $CC; do check 0 "^Queued again: job $j:$" cat "$T/cr.out"; done
+    check 0 '"cancelled": 2, "jobs": 2' "$B" --json --profile srv jobs cancel $CC
+    check 1 "^1 of 2 job(s) retried$" "$B" --profile srv jobs retry j999999 $CB   # the one refused, the next one retried
+    cp "$T/err" "$T/cr.err"
+    check 0 "not_found: no job j999999" cat "$T/cr.err"
+    check 0 "^Cancelling job $CB:$" "$B" --profile srv jobs cancel $CB
+    # jobs cancel A B: every job given, each reported; non-zero while one is still queued or running
+    check 0 "^2 of 2 job(s) cancelled$" "$B" --profile srv jobs cancel $PWB
+    cp "$T/out" "$T/pwc.out"
+    for j in $PWB; do check 0 "^Cancelling job $j:$" cat "$T/pwc.out"; done
+    "$B" --profile srv jobs wait $PWB >/dev/null 2>&1   # (cancelled: their slots free)
+    check 0 "^2 of 2 job(s) cancelled$" "$B" --profile srv jobs cancel $PWB   # cancelled already: counted so
+    cp "$T/out" "$T/pwc2.out"
+    for j in $PWB; do check 0 "^Job $j has already cancelled$" cat "$T/pwc2.out"; done
+    check 0 '"cancelled": 2, "jobs": 2' "$B" --json --profile srv jobs cancel $PWB
+    check 0 "^  stage 3/3  j[0-9]*  *@stage3  *succeeded  loss [0-9.e-]*  [0-9.]*s$" "$B" --profile srv jobs wait sm-pw
+    cp "$T/out" "$T/pwait.out"
+    check 0 "^Plan of model sm-pw on .*: 3 stages (batch b[0-9]*), [0-3] done" cat "$T/pwait.out"
+    check 0 "^  stage 1/3  j[0-9]*  *@stage1  *succeeded" cat "$T/pwait.out"
+    check 0 "^Plan of model sm-pw on .*: 3 stages (batch b[0-9]*), 3 done" "$B" --profile srv jobs wait sm-pw
+    check 0 "^Model sm-none on .*: no job running or waiting" "$B" --profile srv jobs wait sm-none
+    check 0 "Deleted model sm-pw" "$B" --profile srv models delete sm-pw
+    # 2.2: models copy: a version as a new, trainable model; locally a file
+    check 0 "^Copied sm-xor@stage2 to the new model sm-copy on " "$B" --profile srv models copy sm-xor@stage2 sm-copy
+    check 0 "^Trained" "$B" --profile srv -m sm-copy train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1
+    check 1 "exists.*overwrite" "$B" --profile srv models copy sm-xor sm-copy
+    check 0 "^Copied" "$B" --profile srv models copy sm-xor sm-copy --overwrite
+    check 1 "read-only" "$B" --profile srv models copy sm-xor sm-copy@x
+    check 0 "Deleted model sm-copy" "$B" --profile srv models delete sm-copy
+    # 2.2: models grow on the server: the same test loss and names, a new version; --as a new model; refusals
+    check 0 "^text 16 -> embed 16 -> block 16 -> block 16 -> out 96 " "$B" --profile srv new text 16 16:embed 16 16 96:out --vocab ascii --items --seed 42 --name sm-gr
+    check 0 "^Trained" "$B" --profile srv -m sm-gr train examples/names_en.txt --limit 300 --epochs 2
+    "$B" --profile srv -m sm-gr test examples/names_en.txt --limit 300 2>&1 | grep -o "loss [0-9.e-]*" >"$T/sgr-t1"
+    "$B" --profile srv -m sm-gr generate --seed 7 --count 3 2>&1 | grep -v "generated on" >"$T/sgr-g1"
+    check 0 "^Model sm-gr: 2 blocks added, version [0-9]* on " "$B" --profile srv models grow sm-gr --add 2
+    cp "$T/out" "$T/sgr.out"
+    check 0 "^text 16 -> embed 16 -> block 16 x4 -> out 96 " cat "$T/sgr.out"
+    "$B" --profile srv -m sm-gr test examples/names_en.txt --limit 300 2>&1 | grep -o "loss [0-9.e-]*" >"$T/sgr-t2"
+    "$B" --profile srv -m sm-gr generate --seed 7 --count 3 2>&1 | grep -v "generated on" >"$T/sgr-g2"
+    check 0 "" cmp "$T/sgr-t1" "$T/sgr-t2"
+    check 0 "" cmp "$T/sgr-g1" "$T/sgr-g2"
+    check 0 "^Model sm-gr2: sm-gr with 1 block added, on " "$B" --profile srv -m sm-gr models grow --add 1 --as sm-gr2
+    cp "$T/out" "$T/sgr.out"
+    check 0 "block 16 x5 " cat "$T/sgr.out"
+    check 1 "already\|exists\|conflict" "$B" --profile srv models grow sm-gr --add 1 --as sm-gr2
+    check 1 "no Transformer blocks" "$B" --profile srv models grow sm-xor --add 1
+    check 1 "^error: --add N: the blocks to add, 1 .. 1000, not '0'$" "$B" --profile srv models grow sm-gr --add 0
+    check 0 "^Trained" "$B" --profile srv -m sm-gr2 train examples/names_en.txt --limit 300 --epochs 1
+    check 0 "Deleted model sm-gr2" "$B" --profile srv models delete sm-gr2
+    check 0 "Deleted model sm-gr" "$B" --profile srv models delete sm-gr
+    # 2.2: a window option without --window, on the server
+    for c in "train examples/xor.csv --epochs 1" "test examples/xor.csv" "predict --data examples/xor.csv" "show sample 1 --data examples/xor.csv"; do
+        check 1 "^error: --series needs --window N$" "$B" --profile srv -m sm-xor $c --inputs 0-1 --targets 2 --series 0
+    done
+    check 0 "^Copied $T/xor.nmz to the new model $T/xc.nmz$" "$B" --profile local models copy "$T/xor.nmz" "$T/xc.nmz"
+    check 1 "exists (--overwrite replaces it)" "$B" --profile local models copy "$T/xor.nmz" "$T/xc.nmz"
+    check 0 "^Network " "$B" --profile local -m "$T/xc.nmz" show
+    check 0 "^  2/2 *j[0-9]* *train *@stage2 .*succeeded *done in [0-9.]*s$" "$B" --profile srv status sm-xor
     check 0 '"stages": \[{"job": ' "$B" --json --profile srv status sm-xor
     check 1 "is a neuromz-server's command" "$B" --profile local status x
     # saved versions: each stage's, --as, read-only, usable while the model trains
     check 0 "sm-xor@stage2 .*made by j[0-9]" "$B" --profile srv models list
-    check 0 "saved as sm-xor@stage1" "$B" --profile srv status sm-xor
-    check 0 "^Trained" "$B" --profile srv -m sm-xor train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --as best
+    check_not 0 "saved as" "$B" --profile srv status sm-xor   # the version column says it
+    check 0 "^Trained" "$B" --profile srv -m sm-xor train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --label best
     check 0 "^Tested on" "$B" --profile srv -m sm-xor@best test examples/xor.csv --inputs 0-1 --targets 2
     # show: the model's name on the server, its version and its saved versions
     check 0 "^Model sm-xor on server [^ ]* in project [^,]*, version [0-9]*$" "$B" --profile srv -m sm-xor show
     check 0 "^  saved versions  .*sm-xor@best (v1)" "$B" --profile srv -m sm-xor show
     check 0 "^Model sm-xor@best (a saved version of sm-xor, read-only) on server " "$B" --profile srv -m sm-xor@best show
     check 1 "is a saved version" "$B" --profile srv -m sm-xor@best train examples/xor.csv --epochs 1
-    check 1 "names each stage's version" "$B" --profile srv -m sm-xor train examples/xor.csv "$T/m1.csv" --stages --as a
-    check 1 "a name of up to 24" "$B" --profile srv -m sm-xor train examples/xor.csv --as 'a b'
+    check 1 "\"labels\": 3 for a plan of 2 stages" "$B" --profile srv -m sm-xor train examples/xor.csv "$T/m1.csv" --stages --label a,b,c
+    check 1 "give --stages too" "$B" --profile srv -m sm-xor train examples/xor.csv --label a,b
+    # 2.2: data larger than the server's limits (split_rows 200 here) cut into parts and trained as a chain; a folder;
+    # --no-split; --sample, test --batch, --accumulate on a server
+    awk 'BEGIN { print "x1,x2,xor"; for (i = 0; i < 500; i++) print i % 2 "," int(i / 2) % 2 "," (i % 2 + int(i / 2) % 2) % 2 }' >"$T/x500.csv"
+    check 0 "^17 parameters" "$B" --profile srv new 2 4 1 --name sm-split
+    check 0 "^  split: x500-csv.* into 3 parts" "$B" --profile srv -m sm-split train "$T/x500.csv" --epochs 1
+    cp "$T/out" "$T/split.out"
+    check 0 "^Plan: 3 stages on model sm-split (versions stage1 ... stage3)" cat "$T/split.out"
+    check 0 "sm-split@stage3 .*made by j[0-9]" "$B" --profile srv models list
+    check 0 "^Trained" "$B" --profile srv -m sm-split train "$T/x500.csv" --epochs 1 --no-split
+    mkdir -p "$T/fold" && cp examples/xor.csv "$T/fold/a.csv" && cp examples/xor.csv "$T/fold/b.csv"
+    check 0 "^Plan: 2 stages on model sm-split (versions stage4 ... stage5)" "$B" --profile srv -m sm-split train "$T/fold" --epochs 1 --stages
+    check 0 "stage 2 of 2 of its plan" "$B" --profile srv jobs show "$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')"
+    check 0 ", batch 2 x 2 = 4 an update" "$B" --profile srv -m sm-split train examples/xor.csv --epochs 1 --batch 2 --accumulate 2
+    check 0 "^Tested on" "$B" --profile srv -m sm-split test examples/xor.csv --batch 2
+    check 1 "a name of up to 24" "$B" --profile srv -m sm-xor train examples/xor.csv --label 'a b'
+    # --as NAME: a copy trained, the model left as it was; NAME taken: conflict
+    check 0 "^Model sm-xas: a copy of sm-xor, trained by job j[0-9]" "$B" --profile srvc -m sm-xor train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --as sm-xas
+    check 0 "^  sm-xas  *client " "$B" --profile srv models list
+    check 1 "conflict: model sm-xas exists" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --as sm-xas
+    check 1 "--as NAME trains a copy of a server.s model" "$B" -m "$T/reg.nmz" train examples/xor.csv --as x
+    check 0 "Deleted model sm-xas" "$B" --profile srv models delete sm-xas
+    # status MODEL: not the jobs of a model of that name deleted since (jobs show says so)
+    check 0 "^17 parameters" "$B" --profile srv new 2 4 1 --name sm-gone
+    check 0 "^Trained" "$B" --profile srv -m sm-gone train examples/xor.csv --epochs 1
+    JG=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
+    check 0 "Deleted model sm-gone" "$B" --profile srv models delete sm-gone
+    check 0 "^17 parameters" "$B" --profile srv new 2 4 1 --name sm-gone
+    check 0 "^Model sm-gone on server .*: 0 jobs" "$B" --profile srv status sm-gone
+    check 0 "model sm-gone: deleted (or replaced) since" "$B" --profile srv jobs show "$JG"
+    check 0 "Deleted model sm-gone" "$B" --profile srv models delete sm-gone
     check 0 "Deleted model sm-xor@best" "$B" --profile srv models delete sm-xor@best
     # --latest goes back to the newest version (which stays); NAME deletes the model with its versions (below)
-    check 0 "Model sm-xor now continues from sm-xor@stage2" "$B" --profile srv models delete --latest sm-xor
-    check 0 '"restored": \[{"model": "sm-xor", "from": "sm-xor@stage2"' "$B" --json --profile srv models delete --latest sm-xor
+    check 0 "Model sm-xor now continues from sm-xor@stage4" "$B" --profile srv models delete --latest sm-xor
+    check 0 '"restored": \[{"model": "sm-xor", "from": "sm-xor@stage4"' "$B" --json --profile srv models delete --latest sm-xor
     check 0 "sm-xor@stage2" "$B" --profile srv models list
     check 1 "not a saved version" "$B" --profile srv models delete --latest sm-xor@stage1
     # names: new --name makes a server model whatever the profile's save; models rename takes the versions along
@@ -1151,7 +1527,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^  sm-named  *server " "$B" --profile srv models list
     CM=$("$B" --json --profile srvc new 2 4 1 2>/dev/null | sed -n 's/.*"name": "\([^"]*\)".*/\1/p')
     check 0 "^  $CM  *client " "$B" --profile srv models list
-    check 0 "^Trained" "$B" --profile srvc -m "$CM" train examples/xor.csv --epochs 1 --as stage1
+    check 0 "^Trained" "$B" --profile srvc -m "$CM" train examples/xor.csv --epochs 1 --label stage1
     check 0 "^Renamed model $CM to sm-renamed on .*, with its 1 saved version (sm-renamed@stage1); stored on the server" \
         "$B" --profile srv models rename "$CM" sm-renamed
     check 0 "^  sm-renamed@stage1  *server " "$B" --profile srv models list
@@ -1165,24 +1541,69 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "Deleted model sm-renamed3" "$B" --profile srv models delete sm-renamed3 sm-named
     # the queue: a long job, one behind it on the same model; pause, move, resume, cancel
     awk 'BEGIN { for (i = 0; i < 16000; i++) printf "%d,%d,%d\n", int(i / 2) % 2, i % 2, (int(i / 2) + i) % 2 }' > "$T/qbig.csv"
-    "$B" --profile srv -m sm-xor train "$T/qbig.csv" --inputs 0-1 --targets 2 --epochs 10000 --target-loss 0 --detach >/dev/null 2>&1
+    "$B" --profile srv -m sm-xor train "$T/qbig.csv" --inputs 0-1 --targets 2 --epochs 10000 --target-loss 0 --no-split --detach >/dev/null 2>&1
     "$B" --profile srv -m sm-xor train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --detach >/dev/null 2>&1
     QB=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
     QA=$("$B" --profile srv jobs list --limit 2 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {n++; if (n == 2) {print $1; exit}}')
     check 0 "^Paused job $QB" "$B" --profile srv jobs pause "$QB"
-    check 0 "paused: .jobs resume $QB" "$B" --profile srv jobs queue
+    check 0 "$QB  *train  *queued  *paused " "$B" --profile srv jobs queue
+    check 0 "paused: .jobs resume $QB" "$B" --profile srv jobs show "$QB"
     check 0 "^Moved job $QB first" "$B" --profile srv jobs move "$QB" --first
     check 1 "jobs move ID --first" "$B" --profile srv jobs move "$QB"
     check 0 "^Resumed job $QB" "$B" --profile srv jobs resume "$QB"
     check 1 "not paused" "$B" --profile srv jobs resume "$QB"
-    check 0 "^Cancelling job $QA" "$B" --profile srv jobs cancel "$QA"
+    check 1 "^1 of 2 job(s) cancelled$" "$B" --profile srv jobs cancel j999999 "$QA"   # the one refused, the next one cancelled
+    cp "$T/out" "$T/qac.out"
+    cp "$T/err" "$T/qac.err"
+    check 0 "^Cancelling job $QA:$" cat "$T/qac.out"
+    check 0 "not_found: no job j999999" cat "$T/qac.err"
     "$B" --profile srv jobs wait "$QB" >/dev/null 2>&1
     check 1 "only a waiting job is paused" "$B" --profile srv jobs pause "$QA"
     # AUC per bce output, checkpoints, the history in jobs show --json
     awk 'BEGIN { for (i = 0; i < 200; i++) { a = (i * 37 % 100) / 100; b = (i * 61 % 100) / 100; printf "%.2f,%.2f,%d,%d\n", a, b, (a + b > 1), (i % 3 == 0) } }' > "$T/bce.csv"
     "$B" new 2 8 2 --loss bce --seed 1 -o "$T/bce.nmz" >/dev/null 2>&1
     check 0 "^  AUC per output (validation): 1 [01]\.[0-9]* 2 " "$B" -m "$T/bce.nmz" train "$T/bce.csv" --inputs 0-1 --targets 2-3 --epochs 5 --lr 0.05 --val 0.2
-    check 1 "is for training on a server" "$B" -m "$T/bce.nmz" train "$T/bce.csv" --checkpoint-every 2
+    # on a server too: each bce output's accuracy; predict reads the inputs only; classes by name; importance's
+    # ranking from jobs output; jobs prune
+    "$B" --profile srv new 2 4 2:linear --loss bce --seed 1 --name sm-b2 >/dev/null 2>&1
+    check 0 "^  accuracy per output (p >= 0.5, validation): 1 " "$B" --profile srv -m sm-b2 train "$T/b2.csv" --val-file "$T/b2.csv" --epochs 2
+    check 0 "^  accuracy per output (p >= 0.5, " "$B" --profile srv -m sm-b2 test "$T/b2.csv"
+    "$B" --profile srv new 2 4 1 --name sm-f4 >/dev/null 2>&1
+    check 0 "^out0$" "$B" --profile srv -m sm-f4 predict --data "$T/f4.csv" --inputs a,b --out -
+    "$B" --profile srv new 2 8:relu 3:softmax --seed 1 --name sm-cls >/dev/null 2>&1
+    check 0 "accuracy 100.0%" "$B" --profile srv -m sm-cls train "$T/cls-a.csv" --epochs 200
+    check 0 "accuracy 100.0%" "$B" --profile srv -m sm-cls test "$T/cls-b.csv"
+    check 1 "class 'fox' is not one of the model's 3 classes" "$B" --profile srv -m sm-cls test "$T/cls-f.csv"
+    JI=$("$B" --profile srv -m sm-cls show importance --data "$T/cls-a.csv" --repeats 2 --detach 2>&1 | grep -o 'j[0-9][0-9]*' | head -1)
+    check 0 "^  Input importance on" "$B" --profile srv jobs wait "$JI"
+    check 0 "^Input importance on" "$B" --profile srv jobs output "$JI"
+    check 1 "not a file: drop --out" "$B" --profile srv jobs output "$JI" --out "$T/imp.txt"
+    check 0 "^Would delete [1-9][0-9]* finished job" "$B" --profile srv jobs prune --model sm-cls --dry-run
+    check 0 "^Deleted [1-9][0-9]* finished job" "$B" --profile srv jobs prune --model sm-cls
+    check_not 0 " sm-cls " "$B" --profile srv jobs list --limit 200
+    check 1 "--older-than takes an age" "$B" --profile srv jobs prune --older-than 3x
+    check 0 "^  checkpoint: .*bce\.checkpoint\.nmz, the model at batch [0-9]* of [0-9]* in epoch 2 (written again every 2 epochs" "$B" -m "$T/bce.nmz" train "$T/bce.csv" --inputs 0-1 --targets 2-3 --epochs 2 --checkpoint-every 2
+    check 0 "^Network" "$B" -m "$T/bce.checkpoint.nmz" show
+    check 1 "--checkpoint-every" "$B" -m "$T/bce.nmz" train "$T/bce.csv" --checkpoint-every 2x
+    check 0 "(kept epoch [0-9]*)" "$B" -m "$T/bce.nmz" train "$T/bce.csv" --inputs 0-1 --targets 2-3 --epochs 3 --val 0.2
+    # ~ in paths: ~/x, @~/list (and ~ in the list's lines), also quoted (as the shell does unquoted)
+    printf '~/bce.csv\n' > "$T/home-list.txt"
+    check 0 "^Network" env HOME="$T" USERPROFILE="$T" "$B" -m '~/bce.nmz' show # Windows: ~ is USERPROFILE
+    check 0 "^Trained 1 epoch" env HOME="$T" USERPROFILE="$T" MSYS_NO_PATHCONV=1 "$B" -m '~/bce.nmz' train '@~/home-list.txt' --inputs 0-1 --targets 2-3 --epochs 1 --val-file '~/bce.csv'
+    # generation past the window is said first; Ctrl-C stops a generation, here and on a server, not the program
+    "$B" new text 16 8:embed 8:heads=2 96:out --vocab ascii --seed 1 -o "$T/gw16.nmz" >/dev/null 2>&1
+    check 0 "goes past the model's context window (16 positions)" "$B" -m "$T/gw16.nmz" generate ab --length 40 --end ""
+    check_not 0 "context window" "$B" -m "$T/gw16.nmz" generate ab --length 4 --end ""
+    check 0 '"window": 16' "$B" --json -m "$T/gw16.nmz" generate ab --length 40 --end ""
+    if [ "$can_sigint" = 1 ]; then
+        check 0 "^Stopped (Ctrl-C)" sigint_after 2 "$B" -m "$T/gw16.nmz" generate ab --length 1000000 --end ""
+        check 0 "Uploaded" "$B" --verbose --profile srv load "$T/gw16.nmz"
+        check 0 "goes past the model's context window (16 positions)" "$B" --profile srv -m gw16 generate ab --length 40 --end ""
+        check 0 "^Stopped (Ctrl-C)" sigint_after 2 "$B" --profile srv -m gw16 generate ab --length 1000000 --end ""
+        check 0 "^Stopped (Ctrl-C)" sigint_after 2 "$B" --profile srv -m gw16 generate ab --length 1000000 --end "" --count 2
+        check 0 "^ab" "$B" --profile srv -m gw16 generate ab --length 3 --end ""
+        check 0 "Deleted model gw16" "$B" --profile srv models delete gw16
+    fi
     check 0 "^  AUC per output (validation)" "$B" --profile srv -m "$T/bce.nmz" train "$T/bce.csv" --inputs 0-1 --targets 2-3 --epochs 4 --val 0.2 --checkpoint-every 2
     JC=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
     check 0 "checkpoint: bce@checkpoint (epoch 4)" "$B" --profile srv jobs show "$JC"
@@ -1224,24 +1645,33 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^Presets (" "$B" --profile srv preset list
     # tags, jobs list --tag, jobs show --follow
     check 0 "detached" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag exp-1 --tag night --detach
-    check 0 "\[exp-1,night\]" "$B" --profile srv jobs list --tag night
     check 0 "tagged night" "$B" --profile srv jobs list --tag night
-    check_not 0 "exp-1" "$B" --profile srv jobs list --tag nothing-such
+    check_not 0 "sm-xor" "$B" --profile srv jobs list --tag nothing-such
     JF=$("$B" --profile srv jobs list --tag exp-1 2>/dev/null | awk '/^  j[0-9]/ {print $1; exit}')
+    check 0 "tags: exp-1,night$" "$B" --profile srv jobs show "$JF"   # (the list: one line a job)
     check 0 "^Job $JF (train of sm-xor" "$B" --profile srv jobs show "$JF" --follow
     check 1 "a tag is a name" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag 'bad tag'
     check 1 "are for the commands that run as jobs" "$B" --profile srv models list --tag x
     check 0 '"detached": true' "$B" --json --profile srv -m sm-st predict --data "$T/m2.csv" --detach
+    check 0 "Created batch" "$B" --profile srv batch create smoke2
+    BE=$("$B" --profile srv batch list 2>/dev/null | awk '$1 ~ /^b[0-9]+$/ {print $1; exit}')
     check 0 "Created batch" "$B" --profile srv batch create smoke
     check 1 "a batch of 100000 jobs does not fit: [0-9]* fit now" "$B" --profile srv batch create whole --jobs 100000   # refused whole, never half submitted
     BD=$("$B" --profile srv batch list 2>/dev/null | awk '$1 ~ /^b[0-9]+$/ {print $1; exit}')
+    # batch show B1 B2: every batch given, each reported; non-zero when one is refused
+    check 0 "^2 of 2 batch(es) shown$" "$B" --profile srv batch show "$BD" "$BE"
+    cp "$T/out" "$T/bs.out"
+    for b in "$BD" "$BE"; do check 0 "^Batch $b on " cat "$T/bs.out"; done
+    check 1 "^1 of 2 batch(es) shown$" "$B" --profile srv batch show b999999 "$BE"
+    check 0 '"shown": 2, "batches": 2' "$B" --json --profile srv batch show "$BD" "$BE"
+    check 0 "Deleted batch $BE" "$B" --profile srv batch delete "$BE"
     check 0 "in batch $BD" "$B" --profile srv -m sm-st test "$T/m1.csv" --detach --queue-batch "$BD"
     JT=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
     check 0 "loss " "$B" --profile srv jobs wait "$JT"
     check 0 "^out0,target0" "$B" --profile srv jobs output "$JT"
     check 0 "^jobs output -> $T/jo.csv (" "$B" --profile srv jobs output "$JT" --out "$T/jo.csv"   # one line
     check 0 "1 with state succeeded in batch $BD" "$B" --profile srv jobs list --state succeeded --queue-batch "$BD"
-    check 0 "rows (100%)" "$B" --profile srv jobs list
+    check 0 "^  $JT  *[a-z]*  *succeeded  *done in " "$B" --profile srv jobs list
     check 0 "mini-batches" "$B" --profile srv show progress-status
     check 0 "Deleted batch $BD and its 1 job" "$B" --profile srv batch delete "$BD"
     check 0 "Deleted job $JD" "$B" --profile srv jobs delete "$JD"
@@ -1259,16 +1689,18 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     for k in 1 2 3 4; do
         "$B" --profile srv new 2 6 1 --seed $k --name "sm-h$k" --overwrite >/dev/null 2>&1
         [ $k -lt 4 ] && "$B" --profile srv -m "sm-h$k" train "$T/hold.csv" --epochs 10000 --batch 1 --target-loss 0 \
-            --detach --queue-batch "$BH" >/dev/null 2>&1
+            --no-split --detach --queue-batch "$BH" >/dev/null 2>&1
     done
     check 0 "is held on .*, in batch $BH (for room in the queue" "$B" --profile srv -m sm-h4 train "$T/hold.csv" \
-        --epochs 10000 --batch 1 --target-loss 0 --detach --queue-batch "$BH"
+        --epochs 10000 --batch 1 --target-loss 0 --no-split --detach --queue-batch "$BH"
     JH=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
     check 0 "waiting for room in the queue" "$B" --profile srv jobs show "$JH"
     check 0 " held " "$B" --profile srv jobs list --state held
     check 0 "held for room in the queue" "$B" --profile srv batch show "$BH"
     check 0 "held for room in the queue" "$B" --profile srv show progress-status
-    check 0 "Cancelled the queued and running jobs of batch $BH" "$B" --profile srv batch cancel "$BH"
+    check 1 "^1 of 2 batch(es) cancelled$" "$B" --profile srv batch cancel "$BH" b999999   # each one given
+    cp "$T/out" "$T/bc.out"
+    check 0 "Cancelled the queued and running jobs of batch $BH" cat "$T/bc.out"
     check 0 "cancelled" "$B" --profile srv jobs show "$JH"
     check 0 "max_queued_jobs" "$B" --profile srv settings set max_queued_jobs inherit --user admin
     check 0 "build " "$B" --profile srv show server   # its build
@@ -1332,7 +1764,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 '"samples": [1-9][0-9]*, ' "$B" --json --profile srv -m sm-w train "$T/ser.csv" --window 6 --stride 2 --inputs open,close \
         --targets next --series sym --epochs 1
     check 0 '"train_samples": [1-9]' "$B" --json --profile srv -m sm-w train "$T/ser.csv" --window 6 --inputs open,close --targets next --epochs 1
-    check 0 "/[0-9]* mini-batches (100%)" "$B" --profile srv jobs list --state succeeded   # real progress
+    check 0 "succeeded  *done in [0-9.]*s " "$B" --profile srv jobs list --state succeeded   # one line a job
     # one bar file, both splits, on the server too: the same validation loss as here
     check 0 "Saved" "$B" new 6x2 6:lstm 6:last 1 --seed 5 -o "$T/vw.nmz"
     check 0 "Uploaded" "$B" --verbose --profile srv load "$T/vw.nmz"
@@ -1381,11 +1813,57 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "Saved model sm-conv" "$B" --profile srv -m sm-conv save "$T/conv-shown.nmz"
     check 0 "" sh -c "'$B' --profile srv -m sm-conv show filters | $NOHEAD >'$T/v-remote' &&
         '$B' --profile local -m '$T/conv-shown.nmz' show filters | $NOHEAD >'$T/v-local' && cmp '$T/v-remote' '$T/v-local'"
+    # a patch model trains on the server as it does here, and comes back as the same model
+    check 0 "^Network: " "$B" --profile srv new 1x4x4 8:patch:k=2 8 2:softmax --seed 5 --name sm-patch
+    "$B" new 1x4x4 8:patch:k=2 8 2:softmax --seed 5 -o "$T/pt-l.nmz" >/dev/null 2>&1
+    check 0 "" sh -c "'$B' --json --profile srv -m sm-patch train '$T/img.csv' --epochs 3 | grep -o '\"loss\": [-0-9.e]*' >'$T/pt-remote' &&
+        '$B' --json -m '$T/pt-l.nmz' train '$T/img.csv' --epochs 3 | grep -o '\"loss\": [-0-9.e]*' >'$T/pt-local' &&
+        test -s '$T/pt-local' && cmp '$T/pt-remote' '$T/pt-local'"
+    check 0 "Saved model sm-patch" "$B" --profile srv -m sm-patch save "$T/pt-r.nmz"
+    check 0 "" sh -c "'$B' --profile srv -m sm-patch predict --sample 4 --data '$T/img.csv' | grep '^predicted' >'$T/pt-remote' &&
+        '$B' -m '$T/pt-r.nmz' predict --sample 4 --data '$T/img.csv' | grep '^predicted' >'$T/pt-local' &&
+        test -s '$T/pt-local' && cmp '$T/pt-remote' '$T/pt-local'"
+    check 0 "accuracy" "$B" --profile srv -m sm-patch test "$T/img.csv"
+    # the attention modes on the server: the same model, the same training, saved with its modes
+    check 0 "attention  *full  *\[yours\]" "$B" --profile srv new --explain 1x4x4 8:patch:k=2 8:attn=full 8:attn=prefix 2:softmax --seed 5 --name sm-full
+    "$B" new 1x4x4 8:patch:k=2 8:attn=full 8:attn=prefix 2:softmax --seed 5 -o "$T/full-l.nmz" >/dev/null 2>&1
+    check 0 "" sh -c "'$B' --json --profile srv -m sm-full train '$T/img.csv' --epochs 3 | grep -o '\"loss\": [-0-9.e]*' >'$T/full-remote' &&
+        '$B' --json -m '$T/full-l.nmz' train '$T/img.csv' --epochs 3 | grep -o '\"loss\": [-0-9.e]*' >'$T/full-local' &&
+        test -s '$T/full-local' && cmp '$T/full-remote' '$T/full-local'"
+    check 0 "block 8 attn=full (1 heads x 8" "$B" --profile srv -m sm-full show
+    check 0 "Saved model sm-full" "$B" --profile srv -m sm-full save "$T/full-r.nmz"
+    check 0 "block 8 attn=prefix (1 heads x 8" "$B" -m "$T/full-r.nmz" show
+    check 0 "" sh -c "'$B' --profile srv -m sm-full predict --sample 4 --data '$T/img.csv' | grep '^predicted' >'$T/full-remote' &&
+        '$B' -m '$T/full-r.nmz' predict --sample 4 --data '$T/img.csv' | grep '^predicted' >'$T/full-local' &&
+        test -s '$T/full-local' && cmp '$T/full-remote' '$T/full-local'"
+    check 0 "accuracy" "$B" --profile srv -m sm-full test "$T/img.csv"
+    check 0 "attention" "$B" --profile srv -m sm-full trace --sample 2 --data "$T/img.csv"
+    cp "$T/full-r.nmz" "$T/sm-full2.nmz"
+    check 0 "Uploaded" "$B" --verbose --profile srv load "$T/sm-full2.nmz"
+    check 0 "block 8 attn=full (1 heads x 8" "$B" --profile srv -m sm-full2 show
+    check 0 "^text 16 -> embed 16 -> block 16 attn=full -> out 53" "$B" --profile srv new text 16 16:embed 16:attn=full 53:out --vocab examples/names_en.txt --seed 1 --name sm-tfull
+    check 1 "attn=full blocks" "$B" --profile srv -m sm-tfull generate --count 2
+    check 1 "attn=full blocks" "$B" --profile srv -m sm-tfull train examples/names_en.txt --epochs 1 --sample Ma
     check 1 "show gates needs a text model with LSTM or GRU layers" "$B" --profile srv -m sm-xor show gates --text "ab"
     check 1 "show attention needs a Transformer text model" "$B" --profile srv -m sm-xor show attention --text "ab"
     check 0 "^text 16 -> embed 16 -> rnn 128 -> out 53   (26,501 parameters)$" "$B" --profile srv new text 16 16:embed 128:rnn 53:out --vocab examples/names_en.txt --items --length 20 --seed 42 --name sm-names
     check 0 "epochs*" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1
+    check 0 "^  sample after epoch 1: Ma" "$B" --profile srv -m sm-names train examples/names_en.txt --epochs 1 --sample Ma --sample-length 6
+    JW=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
+    check 0 "^Job $JW (train of sm-names .* epoch .*s$" "$B" --profile srv jobs wait "$JW"
+    check_not 0 " 0\.0s$" "$B" --profile srv jobs wait "$JW"   # the finished job's own time (seconds), not 0.0s
+    JWT=$("$B" --profile srv jobs list --limit 1 2>/dev/null | sed -n "s/^  $JW  *train  *succeeded  *done in \([0-9dhms .]*s\)  .*/\1/p")
+    check 0 ", ${JWT:-the list has no time}$" "$B" --profile srv jobs wait "$JW"   # the same as the list's "done in"
+    check 0 "^           sample after epoch 1: Ma" "$B" --profile srv jobs show "$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')"
+    check 0 "^         sample after epoch 1: Ma" "$B" --profile srv status sm-names
     check 0 " 1\. " "$B" --profile srv -m sm-names generate --count 3 --seed 4
+    "$B" --profile srv -m sm-names generate --count 4 >"$T/rg1" 2>&1
+    "$B" --profile srv -m sm-names generate --count 4 >"$T/rg2" 2>&1
+    check 1 "" cmp -s "$T/rg1" "$T/rg2"               # a new seed each run, as locally
+    "$B" --profile srv --verbose -m sm-names generate --count 4 >"$T/rg3" 2>&1
+    SEED=$(sed -n 's/^(generated on .*, seed \([0-9]*\))$/\1/p' "$T/rg3")
+    "$B" --profile srv -m sm-names generate --count 4 --seed "$SEED" >"$T/rg4" 2>&1
+    check 0 "" sh -c "grep '^ *[0-9]\. ' '$T/rg3' >'$T/rg3.n'; grep '^ *[0-9]\. ' '$T/rg4' | cmp - '$T/rg3.n'"
     # a Transformer's schedule on a server: the job follows the run's rate, as locally
     check 0 "^text 16 -> embed 16 -> block 16 -> out 53 " "$B" --profile srv new text 16 16:embed 16 53:out --vocab examples/names_en.txt --items --seed 3 --name sm-tf
     check 0 "running on device .*warm-up [0-9]* batches then cosine to 0.0003 (per batch)" "$B" --profile srv --verbose -m sm-tf train examples/names_en.txt --epochs 1 --lr 0.003
@@ -1445,6 +1923,10 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^Imported tests/data/tiny-gpt2 as sm-tiny on .*: 3072 parameters, context 16 tokens$" "$B" --profile srv import tests/data/tiny-gpt2 --name sm-tiny
     check 0 "^Saved model sm-tiny" "$B" --profile srv -m sm-tiny save "$T/tiny-r.nmz"
     check 0 "" cmp "$T/tiny-l.nmz" "$T/tiny-r.nmz"
+    # the shell's quoting with a server (`help quoting`)
+    quote_check '^"Where are you going?" asked the old woman\.' 'generate "\"Where are you going?\" asked the old woman." --length 1 --seed 1' "--profile srv -m sm-tiny"
+    quote_check '^its "quoted" \\c' "generate 'it''s \"quoted\" \\c' --length 1 --seed 1" "--profile srv -m sm-tiny"
+    quote_check '^"two words"' 'generate \"two\ words\" --length 1 --seed 1 # a comment' "--profile srv -m sm-tiny"
     check 0 '"format": "safetensors"' "$B" --json --profile srv import tests/data/tiny-gpt2/model.safetensors --name sm-tiny2
     check 0 "^Saved model sm-tiny2" "$B" --profile srv -m sm-tiny2 save "$T/tiny-r2.nmz"
     check 0 "" cmp "$T/tiny-l.nmz" "$T/tiny-r2.nmz"
@@ -1462,7 +1944,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "TRACE of one sequence" "$B" --profile srv -m sm-names trace --text "Anna"
     # step, gradcheck, compare, reinit and set run on the server; step changes the current version in place
     SMV=$("$B" --profile srv models list 2>/dev/null | awk '$1 == "sm-xor" {print $3; exit}')
-    check 0 "^step [0-9]* done in [0-9.]* s, loss [0-9.e-]* -> [0-9.e-]*$" "$B" --profile srv -m sm-xor step 1 1 --target 0
+    check 0 "^step [0-9]* done in [0-9.]*s, loss [0-9.e-]* -> [0-9.e-]*$" "$B" --profile srv -m sm-xor step 1 1 --target 0
     check 0 "^  sm-xor  *server  *$SMV " "$B" --profile srv models list       # no new version
     check 0 '"update_max": ' "$B" --json --profile srv -m sm-xor step 1 1 --target 0 --lr 0.5
     check 0 "Weights updated (step [0-9]*)" "$B" --verbose --profile srv -m sm-xor step 1 1 --target 0
@@ -1659,13 +2141,24 @@ printf 'help\nnew 2 3 1\nshow\nsave %s/s.nmz\nclear\nload %s/s.nmz\npredict 1 1\
 stdin_check 0 "Loaded" "$T/s1"
 printf 'predict 1 2\nnew 2 2 1\n"unterminated\nnosuchcmd\n\n   \n# comment only\nshow' >"$T/s2"
 stdin_check 1 "unterminated quote" "$T/s2"     # errors → exit 1, EOF without newline handled
+# quoting (`help quoting`): in "..." \" is a quote; '...' as written; outside quotes \" \' \# \space; # a comment
+quote_check '^"Where are you going?" asked the old woman\.' 'generate "\"Where are you going?\" asked the old woman." --length 1 --seed 1'
+quote_check '^its "quoted" \\c' "generate 'it''s \"quoted\" \\c' --length 1 --seed 1"
+quote_check '^"two words"' 'generate \"two\ words\" --length 1 --seed 1 # a comment'
+quote_check '^x # y' 'generate "x # y" --length 1 --seed 1'
+quote_check '^#b' 'generate \#b --length 1 --seed 1'
+quote_check '^a\\b' 'generate "a\\b" --length 1 --seed 1'
+printf '%s\n' 'generate "a \"b' >"$T/q"
+stdin_check 1 "unterminated quote" "$T/q"
 head -c 300000 /dev/zero | tr '\0' 'a' >"$T/long"
 stdin_check 1 "unknown command" "$T/long"      # one 300 KB token
 # without Ctrl-Z bytes: on Windows a Ctrl-Z ends text-mode input, so garbage
 # that starts with one would be an empty script (exit status 0)
 # LC_ALL=C: in a UTF-8 locale macOS's tr stops at the first byte that is no UTF-8, leaving a few bytes or none
 # (and the shell, given nothing, exits 0)
-head -c 20000 /dev/urandom | LC_ALL=C tr -d '\032' >"$T/random"
+# without '!': a line starting with one runs the rest through the system's shell, which made files named by
+# random bytes here (a '>' in it) and could run anything
+head -c 20000 /dev/urandom | LC_ALL=C tr -d '\032!' >"$T/random"
 [ "$(wc -c <"$T/random")" -gt 19000 ] || echo "cli_smoke: the random input is only $(wc -c <"$T/random") bytes"
 check 1 "" sh -c "\"$B\" < \"$T/random\""       # binary garbage
 : >"$T/empty"

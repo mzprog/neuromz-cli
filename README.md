@@ -29,8 +29,8 @@ LSTM and GRU gates, and attention.
   NeuroMZ protocol (profiles in `client.conf`, `--profile`, training
   progress pushed by the server) — train on a GPU machine from a laptop
 
-This is neuromz-cli 2.1.0, released on 2026-12-13 (2.0.0 was released on
-2026-12-02); development continues on the `2.1.0-dev` branch.
+This is neuromz-cli 2.2.0, released on 2026-12-20 (2.1.0 was released on
+2026-12-13, 2.0.0 on 2026-12-02); development continues on the `2.2.0-dev` branch.
 
 Using NeuroMZ from another project, a script or an AI agent (build, remote
 GPU profiles, data formats, the stable output lines, exit codes and the
@@ -43,10 +43,10 @@ More documents:
 | [`docs/QUICKSTART.md`](docs/QUICKSTART.md) | from nothing to a trained network in about five minutes (Iris), Linux and Windows |
 | [`docs/TRACE.md`](docs/TRACE.md) | a tutorial on the trace: every step a 2-2-1 net, a convolution and an attention step compute |
 | [`docs/SERVER.md`](docs/SERVER.md) | running neuromz-server: configuration, accounts, the queue, caches, GPU settings, services, troubleshooting |
-| [BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/BENCHMARKS.md) | NeuroMZ against PyTorch on the CPU and the GPU, from the library's measured decisions |
+| [BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/v2.2.0/docs/BENCHMARKS.md) | NeuroMZ against PyTorch on the CPU and the GPU, from the library's measured decisions |
 
 The library — the C API, its design, its tests — is
-[mzprog/neuromz](https://github.com/mzprog/neuromz) ([design](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/DESIGN.md);
+[mzprog/neuromz](https://github.com/mzprog/neuromz) ([design](https://github.com/mzprog/neuromz/blob/v2.2.0/docs/DESIGN.md);
 the rules every repository shares are also in [`docs/DESIGN.md`](docs/DESIGN.md));
 this repository is the program, its smoke test, the small example datasets
 and the benchmarks behind the results below. `neuromz --version` names the
@@ -61,25 +61,24 @@ it too).
 
 ## Packages
 
-One package per system has everything: the programs (`neuromz` and
-`neuromz-server`), the guides, the examples, example configurations, the
-CUDA module with NVIDIA's cuBLAS and their EULA. The same
-program computes on an NVIDIA GPU when it can and on the CPU otherwise:
-there is no separate GPU package.
+Two packages per system, both with `neuromz` and `neuromz-server`, the guides, the examples and example configurations:
+**without an NVIDIA GPU, take the small one** (no suffix: CPU only); **with one, take `-cuda`** (adds the CUDA module and NVIDIA's cuBLAS, about 400 MiB more).
 
 | package | runs on | install |
 |---|---|---|
-| `neuromz-VERSION-linux-x64.tar.gz` | Ubuntu 22.04+, Debian 12+, any x86-64 Linux with glibc 2.35+ | [`dist/INSTALL-LINUX.md`](dist/INSTALL-LINUX.md) |
-| `neuromz-VERSION-windows-x64.zip` | Windows 10 and 11, x64 | [`dist/INSTALL-WINDOWS.md`](dist/INSTALL-WINDOWS.md) |
+| `neuromz-VERSION-linux-x64.tar.gz`, `neuromz-VERSION-linux-x64-cuda.tar.gz` | Ubuntu 22.04+, Debian 12+, any x86-64 Linux with glibc 2.35+ | [`dist/INSTALL-LINUX.md`](dist/INSTALL-LINUX.md) |
+| `neuromz-VERSION-windows-x64.zip`, `neuromz-VERSION-windows-x64-cuda.zip` | Windows 10 and 11, x64 | [`dist/INSTALL-WINDOWS.md`](dist/INSTALL-WINDOWS.md) |
 
 Nothing else needs to be installed (GCC's OpenMP runtime is in the Linux
-package's `lib/`, the Visual C++ runtime next to the Windows programs). A
-GPU needs NVIDIA's driver for CUDA 13 or newer and a compute capability of
-7.5 or newer; anywhere else the program computes on the CPU and `show
-device` says why. They are built from a release's commits by
-`dist/package-linux.sh` (CI's [`packages.yml`](.github/workflows/packages.yml),
-which also tests the Linux one in clean Ubuntu 22.04 and Debian 12
-containers) and `dist/package-windows.sh`, which anyone can run again.
+package's `lib/`, the Visual C++ runtime next to the Windows programs). The
+-cuda package computes on an NVIDIA GPU when it can (NVIDIA's driver for
+CUDA 13 or newer, compute capability 7.5 or newer) and on the CPU otherwise,
+and `show device` says why; the small package on a machine with NVIDIA's
+driver says it is CPU-only and names the -cuda package. They are built from
+a release's commits by `dist/package-linux.sh` (CI's
+[`packages.yml`](.github/workflows/packages.yml), which also tests both Linux
+packages in clean Ubuntu 22.04 and Debian 12 containers) and
+`dist/package-windows.sh`, which anyone can run again.
 
 ## Build
 
@@ -98,7 +97,7 @@ Where the library comes from:
 
 | | |
 |---|---|
-| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the commit `NMZ_LIBRARY_REF` (a full SHA on its `2.1.0-dev` branch, pinned in `CMakeLists.txt`) |
+| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the commit `NMZ_LIBRARY_REF` (a full SHA on its `2.2.0-dev` branch, pinned in `CMakeLists.txt`) |
 | `-DNMZ_LOCAL_PATH=../neuromz` | a local checkout, for working on both at once |
 | `-DNMZ_USE_INSTALLED=ON` | an installed library (`cmake --install` in neuromz): `find_package(neuromz)` |
 
@@ -135,7 +134,7 @@ first time it uses the GPU. The module is looked for next to the program,
 then where `cuda_module = PATH` in client.conf says (its file or its folder;
 or the variable `NMZ_CUDA_MODULE`). Without it the program computes on the
 CPU, and `show device` says what is missing and how to add it (`cuda   not
-usable: no CUDA module: … the NeuroMZ package has it there (from source:
+usable: no CUDA module: … the NeuroMZ CUDA package has it there (from source:
 configure with -DNMZ_CUDA=ON), or set cuda_module to its folder`); a module
 of another version is refused with both ABI numbers.
 
@@ -1428,9 +1427,11 @@ is marked `[yours]`; the rest is still explained.
 |---|---|
 | input | a size (`784`), an image shape (`1x28x28`, `28x28`), `STEPSxFEATURES` (`500x4`: a time series when the net has a series layer: `N:proj`, `N:rnn\|lstm\|gru`, `N:last`, `N:mean`), or `text` |
 | dense | `N[:ACT][:INIT]`: N units |
-| conv | `F:conv:k=K[:stride=S][:pad=P\|same][:ACT][:INIT]`: F filters, `K` = `3` or `3x5` |
+| conv | `F:conv:k=K[:stride=S][:pad=P\|same][:ACT][:INIT]`: F filters, `K` = `3` or `3x5`; `pad=same` (zeros, the size kept) by default for stride 1 and an odd K×K, `pad=0` shrinks |
+| image output | `C:out` last: the image the layer before gives, loss `l1` (or `--loss mse`); `train`/`test --noise N` (Gaussian noise of sigma N on 0..255 added to the input images), `generate --image IN --out OUT.png` |
+| text to image | `new "join( text 40 256:embed + image 3x32x32 256:patch:k=4 )" 256:attn=full ... 3:unpatch:k=4 3:out --diffusion`: trains on a CSV of `text,image` rows (the noise drawn there, loss `mse`), `generate "TEXT" --out img.png [--steps 50] [--guidance 3] [--seed N] [--count N]` |
 | pooling, other | `C:pool:k=K[xL][:stride=S[xT]][:avg\|:max]` (C = the channels it receives); `W:bn[:momentum=M][:eps=E]`; `W:dropout:rate=R`; the number of these is the width (channels) they receive, checked; a flatten is inserted before a dense layer after maps |
-| time series, residual | `D:proj[:pos=learned\|sin\|none][:ACT][:INIT]` (first: each step's features to the width, and the positions), `W` (a block, as in text models), `W:rnn\|lstm\|gru`, `W:last` / `W:mean` (the last step / the mean over steps; W = the width it receives), then the dense head; `'W:res(LAYER,LAYER,...)'` (y = x + f(x), W the width it keeps; quote it in a shell) — the library's [DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/DESIGN.md) |
+| time series, residual | `D:proj[:pos=learned\|sin\|none][:ACT][:INIT]` (first: each step's features to the width, and the positions), `W` (a block, as in text models), `W:rnn\|lstm\|gru`, `W:last` / `W:mean` (the last step / the mean over steps; W = the width it receives), then the dense head; `res( LAYER LAYER ... )` (y = x + f(x), the shape it receives kept; quote it in a shell: `'res( ... )'`) — the library's [DESIGN.md](https://github.com/mzprog/neuromz/blob/v2.2.0/docs/DESIGN.md) |
 | activations | `linear`, `sigmoid`, `tanh`, `relu`, `leaky_relu[=ALPHA]`, `softmax`, `gelu`, `gelu_tanh` |
 | init | `auto` (He before relu and for conv, Xavier otherwise; orthogonal for recurrent layers), `xavier`, `he`, `orthogonal` (recurrent layers only) |
 | loss | `--loss mse` (½·squared error), `cross_entropy`/`ce` (fused with a softmax output), `huber[:delta=D]`, `gaussian_nll`/`gauss` (a mean and a log-variance per target), `bce`, or heads over output ranges (`mse:0-1,bce:2`, `:w=W` weights); all but mse and ce train without a loss target |
@@ -1636,7 +1637,7 @@ architectures (`128:rnn`, `64:lstm`, `75:gru`: ±3 %). The validation split is
 10 % of each text (for a list of names, names taken at random); early
 stopping with patience 3. Learning rates: RNN 0.003 (names) and 0.004 (books),
 LSTM and GRU 0.01 — the rates of the earlier sweeps; the library's
-[BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/v2.1.0/docs/BENCHMARKS.md)
+[BENCHMARKS.md](https://github.com/mzprog/neuromz/blob/v2.2.0/docs/BENCHMARKS.md)
 has the new sweeps, where the gated layers do better at half that rate.
 Validation loss is in nats per character; lower is better.
 

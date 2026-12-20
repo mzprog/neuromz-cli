@@ -444,6 +444,10 @@ void cli_json_train(const nmz_train_result *r, int files, int samples) {
     cli_json_num("accuracy", r->accuracy);
     cli_json_num("val_loss", r->val_loss);
     cli_json_num("val_accuracy", r->val_accuracy);
+    if (!isnan(r->psnr)) { /* an image output's (C:out), the kept epoch's: as the text output prints them */
+        cli_json_num("psnr", r->psnr);
+        cli_json_num("val_psnr", r->val_psnr);
+    }
     cli_json_int("best_epoch", r->best_epoch);
     cli_json_bool("converged", r->converged);
     cli_json_int("norm_fit_rows", r->norm_fit_rows);
@@ -463,6 +467,10 @@ void cli_json_epoch(const nmz_epoch_info *e) {
     cli_json_num("accuracy", e->accuracy);
     cli_json_num("val_loss", e->val_loss);
     cli_json_num("val_accuracy", e->val_accuracy);
+    if (!isnan(e->psnr)) { /* an image output's */
+        cli_json_num("psnr", e->psnr);
+        cli_json_num("val_psnr", e->val_psnr);
+    }
     cli_json_float("lr", e->learning_rate);
     cli_json_bool("improved", e->improved);
     if (e->val_auc && e->n_val_auc > 0) { /* the epoch's AUC per bce output */
@@ -470,6 +478,11 @@ void cli_json_epoch(const nmz_epoch_info *e) {
         cli_json_begin_arr("val_auc");
         for (k = 0; k < e->n_val_auc; k++) cli_json_num(NULL, e->val_auc[k]);
         cli_json_end_arr();
+        if (e->val_output_accuracy) {
+            cli_json_begin_arr("val_output_accuracy");
+            for (k = 0; k < e->n_val_auc; k++) cli_json_num(NULL, e->val_output_accuracy[k]);
+            cli_json_end_arr();
+        }
     }
     cli_json_end_obj();
 }

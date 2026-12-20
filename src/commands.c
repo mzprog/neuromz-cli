@@ -358,6 +358,8 @@ static int sample_tensors(cli_state *st, const sample_args *a, nmz_tensor *x, nm
 
 typedef struct seq_args {
     int *ids, *tgt, T, unit, layer, pos, head, attn_n;
+    float *image;  /* a join model's (--image FILE, or the --sample's row): npx values, P positions before the text */
+    int npx, P;
     long sample;
     const char *data, *out, *text;
     print_opts po;
@@ -368,7 +370,11 @@ typedef struct seq_args {
 static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
     int i;
     long n;
-    memset(a, 0, sizeof *a); /* first: the callers free a->ids and a->tgt even when this fails */
+    int c, h, w;
+    const char *image = NULL;
+    memset(a, 0, sizeof *a); /* first: the callers free a->ids, a->tgt and a->image even when this fails */
+    if (nmz_net_diffusion(st->net, NULL)) /* its rows (a noisy image, a step) are made as it trains */
+        return fail("a diffusion model has no trace of a text: use train, test and generate%s", "");
     a->o = *nmz_net_train_config(st->net);
     a->unit = -1;
     a->layer = -1;
@@ -390,9 +396,10 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
             continue;
         }
         if (!strcmp(s, "--text") || !strcmp(s, "--sample") || !strcmp(s, "--data") || !strcmp(s, "--out") ||
-            !strcmp(s, "--unit") || !strcmp(s, "--layer")) {
+            !strcmp(s, "--unit") || !strcmp(s, "--layer") || !strcmp(s, "--image")) {
             if (!(val = cli_opt_value(argc, argv, &i))) return 1;
             if (!strcmp(s, "--text")) a->text = val;
+            else if (!strcmp(s, "--image")) image = val;
             else if (!strcmp(s, "--data")) a->data = val;
             else if (!strcmp(s, "--out")) a->out = val;
             else if (!strcmp(s, "--sample")) {
@@ -417,6 +424,14 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
             if (r) continue;
         }
         return fail("unexpected '%s' (for a text model: trace --text \"some text\" or --sample N --data FILE)", s);
+    }
+    if (nmz_net_image_input(st->net, &c, &h, &w, &a->P)) { /* a join model's image: --image FILE with --text */
+        a->npx = c * h * w;
+        if (a->text && !image) return fail("an image model's text is about an image: --image FILE --text \"TEXT\"%s", "");
+        if (!(a->image = malloc((size_t)a->npx * sizeof *a->image))) return fail("out of memory%s", "");
+        if (image && nmz_image_load(image, c, h, w, 0, a->image) != NMZ_OK) return lib_fail("--image");
+    } else if (image) {
+        return fail("--image: this model reads no image%s", "");
     }
     if (a->text) { /* in the model's units: its characters (normalised as it was trained, e.g. no tashkeel), tokens */
         int *u = NULL, m = 0, k;
@@ -458,16 +473,17 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
             nmz_dataset_free(ds);
             return 1;
         }
-        a->T = ds->time_steps;
+        a->T = ds->time_steps - a->P; /* (a join's row: its image's values, then the text) */
         a->ids = malloc((size_t)a->T * sizeof *a->ids);
         a->tgt = malloc((size_t)a->T * sizeof *a->tgt);
         if (!a->ids || !a->tgt) {
             nmz_dataset_free(ds);
             return fail("out of memory%s", NULL);
         }
+        if (a->npx) memcpy(a->image, ds->x + (size_t)(a->sample - 1) * ds->n_inputs, (size_t)a->npx * sizeof *a->image);
         for (t = 0; t < a->T; t++) {
-            a->ids[t] = (int)ds->x[(size_t)(a->sample - 1) * a->T + t];
-            a->tgt[t] = (int)ds->y[(size_t)(a->sample - 1) * a->T + t];
+            a->ids[t] = (int)ds->x[(size_t)(a->sample - 1) * ds->n_inputs + a->npx + t];
+            a->tgt[t] = (int)ds->y[(size_t)(a->sample - 1) * ds->time_steps + a->P + t];
         }
         nmz_dataset_free(ds);
     } else {
@@ -492,17 +508,20 @@ static int parse_seq_args(cli_state *st, int argc, char **argv, seq_args *a) {
     return 0;
 }
 
-/* the sample's ids [1, T] and (t not NULL) its next ids one-hot [1, T, V] */
+/* the sample's ids [1, T] and (t not NULL) its next ids one-hot [1, T, V]; a join model's: its image's values
+ * first [1, npx + T], and P positions without targets [1, P + T, V] */
 static int seq_tensors(const seq_args *a, int V, int last_only, nmz_tensor *x, nmz_tensor *t) {
     int xs[2], ts[3], k;
     xs[0] = ts[0] = 1;
-    xs[1] = ts[1] = a->T;
+    xs[1] = a->npx + a->T;
+    ts[1] = a->P + a->T;
     ts[2] = V;
     if (nmz_tensor_reshape(x, 2, xs) != NMZ_OK || (t && nmz_tensor_reshape(t, 3, ts) != NMZ_OK)) return 1;
     if (t) nmz_tensor_zero(t);
+    if (a->npx) memcpy(x->data, a->image, (size_t)a->npx * sizeof *x->data);
     for (k = 0; k < a->T; k++) {
-        x->data[k] = (float)a->ids[k];
-        if (t && (!last_only || k == a->T - 1)) t->data[(size_t)k * V + a->tgt[k]] = 1.0f;
+        x->data[a->npx + k] = (float)a->ids[k];
+        if (t && (!last_only || k == a->T - 1)) t->data[(size_t)(a->P + k) * V + a->tgt[k]] = 1.0f;
     }
     return 0;
 }
@@ -536,7 +555,7 @@ static void step_summary(nmz_net *net, const float *before, double L, double L_a
         if (d > mx) mx = d;
     }
     free(after);
-    printf("step %ld done in %.2f s, loss %.4g -> %.4g\n", nmz_net_step(net), secs, L, L_after);
+    printf("step %ld done in %s, loss %.4g -> %.4g\n", nmz_net_step(net), CLI_DUR(secs), L, L_after);
     cli_json_int("step", nmz_net_step(net));
     cli_json_num("loss_after", L_after);
     cli_json_num("update_norm", sqrt(sq));
@@ -555,7 +574,10 @@ static nmz_explain_opts view_opts(const print_opts *po) {
 }
 
 static void seq_header(cli_state *st, int apply, int T) {
-    if (net_has_attention(st->net))
+    if (nmz_net_image_input(st->net, NULL, NULL, NULL, NULL))
+        printf("%s of one image and its text (%d position%s after the image's): every value of the forward and "
+               "backward pass\n", apply ? "STEP" : "TRACE", T, T == 1 ? "" : "s");
+    else if (net_has_attention(st->net))
         printf("%s of one sequence (%d position%s) through a Transformer: attention step by step\n",
                apply ? "STEP" : "TRACE", T, T == 1 ? "" : "s");
     else
@@ -586,7 +608,7 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
     double L = 0, L_after = 0, t0 = cli_now();
     float *before = NULL;
     long step = 0;
-    int rc = 1, V = nmz_net_output_size(st->net), print, remote = on_server(st);
+    int rc = 1, V = nmz_net_output_size(st->net), print, remote = on_server(st), ids;
     memset(&p, 0, sizeof p);
     if (parse_seq_args(st, argc, argv, &a)) goto out;
     if (nmz_net_unit_count(st->net) != V) {
@@ -595,7 +617,8 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
     }
     /* the whole trace on the screen: trace without --out, step with --verbose */
     print = apply ? cli_verbose() || cli_full() : !a.out || cli_verbose();
-    if (seq_tensors(&a, V, 0, &x, remote ? NULL : &t)) goto lib; /* a server takes the targets as ids */
+    ids = remote && !a.npx; /* a server takes the targets as ids (a join's: one-hot, its image's positions have none) */
+    if (seq_tensors(&a, V, 0, &x, ids ? NULL : &t)) goto lib;
     eo = view_opts(&a.po);
     memset(&seq, 0, sizeof seq);
     seq.unit = a.unit;
@@ -606,7 +629,8 @@ static int run_trace_seq(cli_state *st, int argc, char **argv, int apply) {
     if (remote) { /* (remote mode hands over only a printed view: --out and a step's two lines are its own) */
         char *lines = NULL;
         size_t n = 0;
-        if (cli_remote_view(st, apply, &x, NULL, a.tgt, argc, argv, &eo, &seq, &L, &step, &lines, &n)) goto out;
+        if (cli_remote_view(st, apply, &x, ids ? NULL : &t, ids ? a.tgt : NULL, argc, argv, &eo, &seq, &L, &step, &lines, &n))
+            goto out;
         seq_header(st, apply, a.T);
         fwrite(lines ? lines : "", 1, n, stdout);
         free(lines);
@@ -672,6 +696,7 @@ out:
     free(before);
     free(a.ids);
     free(a.tgt);
+    free(a.image);
     return rc;
 }
 
@@ -767,6 +792,7 @@ static int cmd_gradcheck(cli_state *st, int argc, char **argv) {
         int ok = !parse_seq_args(st, argc, argv, &sa) && !seq_tensors(&sa, nmz_net_output_size(st->net), 0, &x, &t);
         free(sa.ids);
         free(sa.tgt);
+        free(sa.image);
         if (!ok) goto out;
     } else {
         if (parse_sample(st, argc, argv, &a, 0, 1)) goto out;
@@ -782,7 +808,7 @@ static int cmd_gradcheck(cli_state *st, int argc, char **argv) {
            r.worst_layer < 0 ? "input" : "layer", r.worst_layer < 0 ? 0 : r.worst_layer, r.worst_index,
            r.worst_analytic, r.worst_numeric);
     if (r.kinks)
-        printf("  skipped %zu check(s) at kinks (a relu or max-pool switching within +-e)%s\n", r.kinks,
+        printf("  skipped %zu check(s) at kinks (a relu, a max-pool or an l1 residual switching within +-e)%s\n", r.kinks,
                cli_explain() ? ": there (L(w+e) - L(w-e)) / 2e is not a derivative" : "");
     cli_json_int("checked", (long long)r.checked);
     cli_json_int("failures", (long long)r.failures);
@@ -1217,15 +1243,19 @@ static const cmd k_cmds[] = {
      "    new 28x28 8:conv:k=3 8:pool:k=2 10              image\n"
      "    new 12x5 32:proj 32 32:last 1                   series\n"
      "    new text 320 64:embed 64 96:out                 text\n"
-     "  Types: numbers, image, series, text\n"
+     "    new 'join( image 3x32x32 64:patch:k=4 + text 40 64:embed )' 64:attn=prefix 96:out   text about an image\n"
+     "    new 'join( text 40 64:embed + image 3x32x32 64:patch:k=4 )' 64:attn=full 3:unpatch:k=4 3:out --diffusion\n"
+     "                                                    text to image\n"
+     "  Types: numbers, image, series, text, join, diffusion\n"
      "  More: help new <type>"},
-    {"show", cmd_show, "show [weights [--out FILE.csv] | filters | vocab | params | device | storage [--detail] [--user U] | gates [--text T | --data FILE] | attention [--text T | --data FILE] | sample N [--data SPEC] | importance --data FILE [--groups SPEC|@FILE] [--repeats N] [--seed N] [--sample N]]",
+    {"show", cmd_show, "show [weights [--out FILE.csv] | filters | vocab | params | device | storage [--detail] [--user U] | gates [--text T | --data FILE] | attention [--text T | --data FILE] | sample N [--data SPEC] [--inputs SPEC] [--window W ...] | importance --data FILE [--groups SPEC|@FILE] [--repeats N] [--seed N] [--sample N]]",
      "Describe the network; `storage` (on a server) is what you keep there against your quota: models,\n"
      "  datasets and jobs (--detail: each one, largest first; an admin: --user U); nothing is deleted by itself.\n"
      "  `weights` prints the parameters, the first 12 columns of each matrix (--full: every\n"
      "  column, in blocks of 12; --out FILE.csv writes every parameter as layer,tensor,shape,index,value with 9\n"
      "  significant digits), `filters` draws the conv kernels as\n"
-     "  ASCII heatmaps, `sample N` draws sample N (default from mnist:test) with the prediction,\n"
+     "  ASCII heatmaps, `sample N` draws sample N (default from mnist:test) with the prediction; with a CSV's\n"
+     "  column and window options (as train's) a window is printed raw, scaled and normalized, as the net sees it,\n"
      "  `vocab` lists a text model's characters. `gates` runs a text (--text, or --data FILE with\n"
      "  --from K --chars N, default 20000 characters) through an LSTM/GRU model and summarises its\n"
      "  gates: means, how often they are near 0 or 1, the forget/update gate per unit, memory half-lives.\n"
@@ -1241,7 +1271,7 @@ static const cmd k_cmds[] = {
      "  pass; repeat r uses seed --seed + r (printed), and with several targets the increase of each target's own\n"
      "  loss term is shown with its 95% interval (remotely: a job on the server; --detach, --queue-batch B).\n"
      "  --sample N: N rows at random (--limit N: the first N). A long run says its time after the first pass;\n"
-     "  Ctrl-C (or `jobs cancel` of a job) keeps the repeats finished by then."},
+     "  Ctrl-C (or `jobs cancel` of a job) keeps the groups finished by then (each with all its repeats)."},
     {"train", cmd_train, "train DATA... [options]",
      "Train. DATA is a CSV file (first INPUTS columns are inputs, the rest targets; a text label column\n"
      "  is one-hot encoded), a .nmzd file (`pack`), `mnist` (after `cmake --build build --target data`)\n"
@@ -1256,11 +1286,14 @@ static const cmd k_cmds[] = {
      "  file; default the --window-rows column]. Windows are cut as batches need them (memory\n"
      "  holds the series, not the windows). --shuffle-files-from N: the listed order for the epochs before N, then\n"
      "  a new order every epoch. Normalisation: --normalize-from FILE, --normalize-groups\n"
-     "  feature|channel (a warning when it was fitted on few rows). Remotely: --detach (print the job and\n"
-     "  return; `jobs wait ID`), --queue-batch B (the job joins batch B, `help batch`), --stages (one job per file,\n"
-     "  in order, on the same model: a training plan; `status` follows it; each stage saves MODEL@stageK),\n"
-     "  --as LABEL (the result is also saved as the read-only version MODEL@LABEL; with --stages, LABEL,LABEL,...),\n"
-     "  --checkpoint-every N (MODEL@checkpoint every N epochs, readable while it trains). With bce outputs and validation, the AUC per output is printed after training.\n"
+     "  feature|channel (a warning on few rows). Remotely: --detach (print the job and\n"
+     "  return), --queue-batch B, --stages or data too large: a plan (`help plans`), --as NAME (train a\n"
+     "  copy), --label LABEL (also MODEL@LABEL). DATA: also a folder. --accumulate N: N batches an update.\n"
+     "  --sample TEXT [--sample-length N]: a continuation each epoch.\n"
+     "  --noise N: noise sigma 0..255 (C:out models).\n"
+     "  --checkpoint-every N (epochs), Nm or Nh (default 30m, within an epoch too; 0m: none): MODEL@checkpoint,\n"
+     "  here MODEL.checkpoint.nmz. With validation the best epoch's weights are kept; with bce outputs, the\n"
+     "  AUC per output is printed.\n"
      "  Options override the stored config for this run only (use `set` to change it):\n"
      "  --limit N (first N samples) --epochs N --batch N --lr X --optimizer sgd|adam|adamw --schedule ...\n"
      "  --header/--no-header. On a terminal one progress line, then a summary line;\n"
@@ -1276,17 +1309,20 @@ static const cmd k_cmds[] = {
      "  A warm-up and an end rate as P% follow the run (--lr X ends at P% of X); --verbose and --explain print\n"
      "  the schedule in batches and as a rate. --device auto|cpu|cuda: where this run computes (`show device`);\n"
      "  out of GPU memory, try a smaller --batch. Ctrl-C (training here) stops after the running batch and keeps\n"
-     "  the model (-o FILE, or the shell's session), saying where it stopped; a second Ctrl-C ends the program."},
-    {"test", cmd_test, "test DATA [--limit N] [--out FILE.csv] [--inputs/--targets/--window ...] [--detach] [--queue-batch B]",
+     "  the model (-o FILE, or the session); a second Ctrl-C ends the program."},
+    {"test", cmd_test, "test DATA [--limit N] [--batch N] [--out FILE.csv] [--inputs/--targets/--window ...] [--noise N [--seed N]] [--detach] [--queue-batch B]",
      "Loss and accuracy on a dataset (`mnist` = the 10 000 test images), a confusion matrix for a classifier,\n"
      "  each head's loss for a heads model; --out FILE: every row's predictions beside its targets (%.9g).\n"
+     "  An image output (C:out): --noise N, the images with noise of sigma N in: L1, the model's PSNR and the\n"
+     "  noisy input's PSNR (dB). A diffusion model: the mse of the predicted noise (--seed N: its draws).\n"
+     "  --batch N: N rows (text: sequences) a pass, the memory of a pass grows with it (the same loss).\n"
      "  Remotely --detach makes it a job and returns (`jobs wait ID` prints the loss)."},
     {"predict", cmd_predict, "predict X1 ... Xn  |  predict --rows FILE|-  |  predict --sample N [--data SPEC]  |  predict --data FILE [--out FILE.csv] [--limit N]",
      "Run one sample forward and print the outputs; --rows FILE (- = standard input): one sample per line,\n"
      "  printed as single predictions are (remotely in as few requests as the server's frames allow);\n"
      "  with --data FILE (and no --sample): every row of the file, one line each with 9 significant digits,\n"
      "  to --out FILE or standard output (remotely: a job on the server; --detach, --queue-batch B)."},
-    {"trace", cmd_trace_fwd, "trace (X1 ... Xn --target T... | --sample N [--data SPEC] | --text TEXT) [--at F,Y,X] [--unit J] [--layer N] [--head H] [--pos P] [--out FILE.json [--no-weights]]",
+    {"trace", cmd_trace_fwd, "trace (X1 ... Xn --target T... | --sample N [--data SPEC] | [--image FILE] --text TEXT) [--at F,Y,X] [--unit J] [--layer N] [--head H] [--pos P] [--out FILE.json [--no-weights]]",
      "Run ONE sample forward and backward and print every value with its formula; conv layers show\n"
      "  the receptive-field patch, the kernel, the products and the sum at one output position\n"
      "  (--at FILTER,ROW,COL, 1-based; default: filter 1 where it responds most), max-pool shows the window and\n"
@@ -1304,7 +1340,8 @@ static const cmd k_cmds[] = {
      "  weighted sum of the values; then all heads at that position, a heatmap, what each head\n"
      "  attends to, the residual stream, the prediction and the direct gradient path.\n"
      "  --out FILE.json: the whole trace as one JSON object {model, input, target, forward, loss, backward,\n"
-     "  update}, and one line here (the printed trace with --verbose). --full: no row or term is left out."},
+     "  update}, and one line here (the printed trace with --verbose). --full: no row or term is left out.\n"
+     "  An image model: --image FILE --text TEXT (or --sample N --data FILE.csv): every value, layer by layer."},
     {"step", cmd_step_fwd, "step (same arguments as trace) [--lr X] [--optimizer ...] [--out FILE.json [--no-weights]] [--verbose]",
      "One training step: one forward pass in training mode, one backward pass, one weight update. One line:\n"
      "  the step's number, its time, the loss before and after it on the same input (--json: also the update's size);\n"
@@ -1320,7 +1357,7 @@ static const cmd k_cmds[] = {
      "  program ships another version. `preset save NAME ARGS...` writes one (e.g. `preset save tiny 2 8:relu 1\n"
      "  --loss bce`); `preset restore [NAME]` writes the shipped ones (or one) again, replacing yours."},
     {"generate", cmd_generate,
-     "generate [TEXT | --file FILE] [--length N] [--temperature X] [--end TEXT] [--stop TEXT ...] [--top-k K] [--top-p P] [--repetition-penalty R] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--continuation] [--escape] [--out FILE] [--run CMD]",
+     "generate [TEXT | --file FILE] [--image FILE [--resize]] [--length N] [--temperature X] [--end TEXT] [--stop TEXT ...] [--top-k K] [--top-p P] [--repetition-penalty R] [--seed N] [--count N] [--data FILE] [--new-only] [--context N] [--no-cache] [--continuation] [--escape] [--out FILE] [--run CMD]",
      "Continue TEXT (generate \"hello\"; --file FILE: the text of a file). The model stores its length,\n"
      "  temperature and end (new --length N --temperature X --end TEXT, or `set length N`, `set temperature X`,\n"
      "  `set end TEXT`); --length, --temperature and --end here apply to this run only. There is no default\n"
@@ -1331,9 +1368,10 @@ static const cmd k_cmds[] = {
      "  marked and --new-only skips them (the model stores its training file's path and a hash of each\n"
      "  item; --data FILE checks another list).\n"
      "  --temperature < 1 is safer/more repetitive, > 1 wilder; --top-k K samples among the K most\n"
-     "  likely characters only; the same --seed gives the same text.\n"
-     "  Transformers use a KV cache (one new position per step); past the context window the newest half\n"
-     "  is kept and re-encoded. --context N uses a smaller window; --no-cache recomputes the whole window\n"
+     "  likely characters only. Each run differs; --seed N gives the same text again (--verbose prints the seed).\n"
+     "  Transformers use a KV cache (one new position per step); past the context window (said at the start)\n"
+     "  the newest half is kept and re-encoded. Ctrl-C stops the generation and comes back to the shell.\n"
+     "  --context N uses a smaller window; --no-cache recomputes the whole window\n"
      "  at every step (same text, slower: the reference the cache is tested against).\n"
      "  Models with a BPE tokenizer count --length in tokens (--end \"<|endoftext|>\" ends at that token);\n"
      "  --stop TEXT ends the output where TEXT appears too (\\n for a newline; repeatable: the first of\n"
@@ -1350,7 +1388,13 @@ static const cmd k_cmds[] = {
      "  --count N above 1 needs {n} in FILE, the result's number (--out data/table-{n}.txt). --run CMD runs\n"
      "  CMD after each result through this machine's shell, also for a server's model ({out}: its file, {n},\n"
      "  put in as written: quote it for paths with spaces, --run 'type \"{out}\"'); a failing CMD is reported\n"
-     "  and the next result goes on. Neither is stored in the model or a setting."},
+     "  and the next result goes on. Neither is stored in the model or a setting.\n"
+     "  An image model (`help new join`): --image FILE (a PNG) writes the text about it, from TEXT if given\n"
+     "  (generate --image cat.png \"What color is the cat?\"), and stops at the text's end (not printed);\n"
+     "  --resize: an image of another size is fitted (`help new join`).\n"
+     "  An image output (C:out): generate --image IN.png --out OUT.png [--resize] writes the image it gives.\n"
+     "  A diffusion model: generate \"TEXT\" --out img.png [--steps 50] [--guidance 3] [--seed N] [--count N]\n"
+     "  (`help new diffusion`)."},
     {"chat", cmd_chat, "chat [--say TEXT ...] [--length N] [--temperature X] [--top-k K] [--seed S]",
      "A conversation with a text model (characters or BPE tokens) in the format it was trained on, stored with\n"
      "  the model: set chat-user \"User said:\\n\" chat-agent \"Agent said:\\n\" (or new ... --chat-user TEXT\n"
@@ -1419,7 +1463,7 @@ static const cmd k_cmds[] = {
      "  e.g. set lr 0.005 batch 16, set temperature 0.5 end \"_done_\"."},
     {"reinit", cmd_reinit, "reinit [SEED]", "Start over with new random weights (without SEED, a random seed; printed, so the weights can be made again)."},
     {"clear", cmd_clear, "clear", "Unload the current network."},
-    {"help", cmd_help, "help [COMMAND]  |  help new TYPE", "Show help: the commands, one in full, or new's layers and options for a type of\n  network (numbers, image, series, text)."},
+    {"help", cmd_help, "help [COMMAND]  |  help new TYPE", "Show help: the commands, one in full, or new's layers and options for a type of\n  network (numbers, image, series, text, join, diffusion)."},
     {"version", cmd_version, "version [--full]", "The program's version; --full: the builds of the program, library and protocol."},
     {"options", cmd_options, "options", "The global options (-m, -o, --json, --verbose, --profile, ...); the same as `help options`."},
     {"quit", cmd_quit, "quit", "Leave the shell (also: exit, Ctrl-D)."},
@@ -1435,30 +1479,61 @@ static const cmd k_cmds[] = {
 static const struct {
     const char *name, *usage, *help;
 } k_server_help[] = {
+    {"quoting", "\"words\" 'words' \\\" \\' \\# (in neuromz's shell)",
+     "How neuromz's shell splits a line into words (the system's shell has its own rules for the command line).\n"
+     "  Spaces separate words; \"double quotes\" and 'single quotes' group them (\"two words\" is one word).\n"
+     "  In double quotes \\\" is a double quote; in single quotes everything is as written up to the next '.\n"
+     "  Outside quotes \\\" \\' \\# and a backslash before a space are that character. # outside quotes starts\n"
+     "  a comment. Every other backslash goes to the command as written: a text's \\n (a newline) and \\\\ (a\n"
+     "  backslash) are the command's own escapes (generate, --text, --stop, --end, --say). The same on a server."},
     {"status", "status [MODEL]",
      "A model's jobs on the server, oldest first: each training stage's dataset and state, the progress of\n"
-     "  the one running with the time left at its pace so far, and what the waiting ones wait for. Stages are\n"
-     "  queued with `train A B C --stages` (one job per file, in order) or by several `train ... --detach`.\n"
-     "  Each stage saves a read-only version, MODEL@stage1, MODEL@stage2 ... (or `--as a,b,c`): test, predict,\n"
+     "  the one running with the time left at its pace so far, and what the waiting ones wait for; a --sample's\n"
+     "  newest text; a job resumed after a restart. Stages are a plan (`help plans`) or several `train ...\n"
+     "  --detach`. Training always updates the model it trains, as a new version (save only places a new model:\n"
+     "  `train --as NAME`). Each stage saves a read-only version, MODEL@stage1, MODEL@stage2 ...: test, predict,\n"
      "  show and save take NAME@VERSION while the next stage trains; `models delete NAME@VERSION` removes one,\n"
      "  `models delete --latest MODEL` goes back to the newest version."},
-    {"jobs", "jobs list [--state S] [--queue-batch B] [--tag T] [--all-projects] [--limit N] | jobs show ID [--follow] | jobs wait|cancel|retry|delete ID... | jobs output ID [--out FILE] | jobs queue | jobs pause|resume ID | jobs move ID --first|--before ID2",
+    {"plans", "train DATA... --stages | train BIG-FILE | train FOLDER [--no-split]",
+     "A plan trains a model in stages on a server, each a job from the weights the one before left, as one\n"
+     "  batch. `train A B C --stages`: a stage per file. Data larger than the server's limits (jobs.split_mb,\n"
+     "  10 MiB, and jobs.split_rows, 10 000 CSV rows) is cut by the server into parts (text at line ends, CSV\n"
+     "  rows with the header in each: datasets NAME.p01 ...) and trained as such a chain; a folder is its files.\n"
+     "  --no-split trains the data as it is, in one job. The plan is summed up when queued: its stages, how the\n"
+     "  data was cut, the validation (a --val-file is every stage's). The stages share one learning-rate\n"
+     "  schedule: the warmup once at the start, the decay over all of them to the end of the last (--lr,\n"
+     "  --min-lr, --warmup are the plan's). Each stage saves MODEL@stageN, N counting on from the model's last\n"
+     "  (a second plan goes on at stage61 after stage60); `--label a,b,c` names them, one --label the last one.\n"
+     "  A job running when the server stops goes on from its checkpoint (`--checkpoint-every`) when it\n"
+     "  starts again, and the rest of the plan follows; `jobs show` says where it went on."},
+    {"jobs", "jobs list [--state S] [--queue-batch B] [--tag T] [--all-projects] [--limit N] | jobs show ID [--follow] | jobs wait ID|MODEL... | jobs cancel|retry|delete ID... | jobs prune [--older-than AGE] [--model M] [--tag T] [--state S] [--dry-run] | jobs output ID [--out FILE] | jobs queue | jobs pause|resume ID | jobs move ID --first|--before ID2",
      "The jobs on the server (remote mode): training, predict (`predict --data`, `test --out`) and importance\n"
      "  jobs. A job command takes --tag T (repeatable, up to 4) and `jobs list --tag T` lists those; `jobs show\n"
      "  ID --follow` is `jobs wait ID`.\n"
      "  The queue: `jobs queue` lists the waiting jobs in the order they start; `jobs pause ID` holds a\n"
      "  waiting job back (it keeps its place, and its model's later jobs wait for it) until `jobs resume ID`;\n"
      "  `jobs move ID --first` or `--before ID2` changes its place. A running job is stopped with `jobs cancel`.\n"
-     "  jobs. `list` shows the newest first with their type, state and progress (mini-batches, rows or passes);\n"
-     "  the count is of the jobs --state/--queue-batch let through. A job is queued, then preparing (reading\n"
+     "  cancel, retry and delete act on every ID given in turn (a job already cancelled counts as cancelled).\n"
+     "  `list` shows the newest first, one line each: type, state, progress (45%, 1m 20s left; after j7:\n"
+     "  the earlier job on its model; done in 2m 0s), model, dataset; the count is of the jobs\n"
+     "  --state/--queue-batch let through. A job is queued, then preparing (reading\n"
      "  the model and the data, with the time so far), then running, then succeeded, failed or cancelled.\n"
-     "  `show ID`: its record, the setup time and the result. `wait ID...`: follows each job to its end (on a\n"
+     "  `show ID`: its record, the setup time and the result (a running importance job: the groups finished\n"
+     "  so far, each with its loss increase and interval). `wait ID...`: follows each job to its end (on a\n"
      "  terminal with its progress line, updated in place: a training job's epoch, loss and time, a predict\n"
      "  job's rows, an importance job's passes; while it waits, why) and prints its outcome as the command that\n"
-     "  made it would (a training summary, a predict job's rows, an importance ranking); the exit status is 0\n"
-     "  only when every job succeeded. `output ID [--out FILE]`: a predict job's rows (CSV, %.9g). `cancel`\n"
-     "  stops a queued or running job, `retry` runs a failed, cancelled or interrupted one again, `delete`\n"
-     "  forgets finished jobs (a running one is refused: cancel it first). A project's trainers act on their own jobs, its owners on every job; readers only look.\n"
+     "  made it would (a training summary, a predict job's rows, an importance ranking). `wait MODEL`: the model's\n"
+     "  plan in one live line (stage 6/87, its progress and loss, the time left for it and the plan), a line a\n"
+     "  stage as it ends. The exit status is 0\n"
+     "  only when every job succeeded. `output ID [--out FILE]`: a predict job's rows (CSV, %.9g); an\n"
+     "  importance job's ranking (running or cancelled: of the groups finished). `cancel`\n"
+     "  stops queued or running jobs, every one given (the exit status is 0 only when each was), `retry` runs\n"
+     "  a failed, cancelled or interrupted one again, `delete` forgets finished jobs (a running one is refused:\n"
+     "  cancel it first). `prune` deletes now the finished jobs (succeeded, failed, cancelled) that\n"
+     "  keep_finished_hours would delete later, and the batches they leave empty; --older-than 3d (s, m, h, d)\n"
+     "  keeps the newer ones, --model M, --tag T and --state S choose, and --dry-run only lists them.\n"
+     "  Queued, running and interrupted jobs are never pruned.\n"
+     "  A project's trainers act on their own jobs, its owners on every job; readers only look.\n"
      "  Submitting without waiting: `train ... --detach` (also test, predict --data, show importance) prints\n"
      "  the job id and returns once the server has started the job, not its work (at once when it waits for\n"
      "  something the server names, such as a job ahead on its model); a job that fails while it prepares is\n"
@@ -1467,7 +1542,8 @@ static const struct {
      "The datasets on the server (remote mode). `upload` sends files without starting a job: a glob\n"
      "  ('m*.csv') or @LIST works, each dataset is named after its file and its SHA-256 (printed, and in\n"
      "  --json as \"datasets\": [{\"file\", \"name\"}]), and a file the server already has is not sent again\n"
-     "  (the program remembers each file's hash; an upload cut off resumes where the server is). Job\n"
+     "  (the program remembers each file's hash; an upload cut off resumes where the server is); with an\n"
+     "  image model (-m NAME) a CSV of images goes with the images the server lacks. Job\n"
      "  commands take those names where they take a file: `train NAME`, `test NAME`, `predict --data NAME`,\n"
      "  `show importance --data NAME`, `--val-file NAME` (a local file of the same name wins). `list` shows\n"
      "  them, `delete` removes them (refused while a job reads one). `derive NEW --from OLD --columns-file\n"
@@ -1480,8 +1556,9 @@ static const struct {
      "  and its held places, the batch is refused whole, saying how many fit); `train ... --queue-batch B`\n"
      "  (also test, predict --data, show importance) puts a job into it; `list` and `show progress-status` show each batch's jobs and mini-batches; `show B`\n"
      "  lists its jobs; `cancel B` stops its queued and running jobs; `delete B` forgets a finished batch and\n"
-     "  its jobs. (--batch N is something else: the mini-batch size of training.)"},
-    {"models", "models list | models rename OLD NEW | models delete [--latest] NAME...",
+     "  its jobs; show, cancel and delete take several batches, each in turn. (--batch N is something else:\n"
+     "  the mini-batch size of training.)"},
+    {"models", "models list | models copy SRC DST [--overwrite] | models grow [NAME] --add N [--as NEW] | models rename OLD NEW | models delete [--latest] NAME...",
      "The models on the server (remote mode), in the current project: `list` shows each one's version,\n"
      "  size, owner and storage (server, or client: kept until downloaded, then by retention). `delete NAME`\n"
      "  removes the model and its saved versions (NAME@stage1, NAME@checkpoint ...); `delete NAME@LABEL` one\n"
@@ -1489,9 +1566,13 @@ static const struct {
      "  (that version's weights, trainable again; the version stays; with no version left the model goes).\n"
      "  Each is refused while a job uses what it would delete. `rename OLD NEW` gives a model and its saved\n"
      "  versions the new name (OLD@stage1 becomes NEW@stage1) and keeps them in the server's store (a client\n"
-     "  model becomes a named server model); refused while a job uses them or when NEW is taken. Use one with\n"
-     "  -m NAME or `load NAME`; `save FILE` downloads it (the only command that does: `show` describes it\n"
-     "  without the weights)."},
+     "  model becomes a named server model); refused while a job uses them or when NEW is taken. `copy SRC DST`\n"
+     "  makes DST a new, trainable model from SRC, a model or a version (NAME@stage15); locally SRC and DST\n"
+     "  are files. `grow NAME --add N` adds N Transformer blocks after the last, made as it is, each passing\n"
+     "  its input through: the outputs stay the same and training goes on from where it was (the old weights\n"
+     "  keep their optimizer state); a new version, or with --as NEW a new model. Locally NAME is a file (-m).\n"
+     "  Use one with -m NAME or `load NAME`; `save FILE` downloads it (the only command that does: `show`\n"
+     "  describes it without the weights)."},
     {"project", "project create NAME [--owner USER] | project list | project show [NAME] | project delete NAME [--force] | project use NAME|-",
      "Projects group a server's models and datasets (users mode). `create` makes one (you, or --owner USER, own\n"
      "  it); `list` and `show` give its members and their roles; `delete` removes an empty one (--force: with\n"
@@ -1553,19 +1634,31 @@ static const struct {
      "    N[:ACT][:INIT]             a dense layer of N units, e.g. 64:relu, 10:softmax, 4:tanh:xavier\n"
      "    W:bn[:momentum=M][:eps=E]  batch normalisation of the width W it receives\n"
      "    W:dropout:rate=R           zeroes the fraction R during training, e.g. 64:dropout:rate=0.25\n"
-     "    'W:res(LAYER,...)'         y = x + f(x), f the layers in order; W = the width it keeps\n"
+     "    res( LAYER ... )           y = x + f(x), f the layers in order (the last one linear by default;\n"
+     "                               in a shell, quote it: 'res( ... )')\n"
      "  bn, dropout and res keep the width they receive (checked).\n"
      "  activations: linear sigmoid tanh relu leaky_relu[=ALPHA] softmax gelu gelu_tanh; inits: auto xavier he\n"
      "  Preset: mnist-mlp (new --preset NAME; `help preset`)"},
     {"image", "new CxHxW|HxW LAYER... [options]",
      "A network on images: CxHxW (channels x height x width, 3x32x32) or HxW (one channel, 28x28).\n"
      "    new 28x28 8:conv:k=3 8:pool:k=2 10\n"
-     "    new 3x32x32 16:conv:k=3:pad=same:relu 16:bn 16:pool:k=2 10:softmax\n"
+     "    new 3x32x32 16:conv:k=3:relu 16:bn 16:pool:k=2 10:softmax\n"
+     "    new 3x64x64 'res( 64:conv:k=3 64:conv:k=3 64:conv:k=3 3:conv:k=3 )' 3:out   an image out (denoising)\n"
+     "    new 3x32x32 256:patch:k=16 256 256 10:softmax   squares, Transformer blocks\n"
      "  Every layer is one argument, NUMBER:type:option=value (only options have defaults):\n"
-     "    F:conv:k=K[:stride=S][:pad=P|same][:ACT][:INIT]   F filters, K = 3 or 3x5, e.g. 8:conv:k=3:relu\n"
+     "    F:conv:k=K[:stride=S][:pad=P|same][:ACT][:INIT]   F filters, K = 3 or 3x5, e.g. 8:conv:k=3:relu;\n"
+     "                 pad=same by default for stride 1 and an odd K x K (zeros around: the size kept), pad=0 none\n"
      "    C:pool:k=K[:stride=S][:avg|:max]   pooling (max by default), K = 2 or 2x1; C = the channels in\n"
-     "    W:bn, W:dropout:rate=R, 'W:res(LAYER,...)'   as for numbers (`help new numbers`), W the channels\n"
+     "    W:bn, W:dropout:rate=R, res( LAYER ... )   as for numbers (`help new numbers`), W the channels\n"
      "    N[:ACT][:INIT]             dense layers last, the last one the output; a flatten comes before them\n"
+     "    D:patch:k=K[:pos=...][:ACT]   first: KxK squares (H, W multiples of K), each to D numbers with a\n"
+     "                 learned position; then blocks of D as in series (`help new series`); D:attn=full:\n"
+     "                 each square sees every square (the default, causal: only the squares before it).\n"
+     "                 Before the output, the mean over the squares (or D:mean|D:last, then dense layers)\n"
+     "    C:out        last: the image the layer before gives, C its channels (no weights); loss l1, the mean\n"
+     "                 |error| of its pixels 0..1. Data: a CSV with an image column; train and test add noise to\n"
+     "                 the inputs (--noise N, sigma on 0..255: the clean image the target; PSNR in dB reported);\n"
+     "                 generate --image IN.png --out OUT.png\n"
      "  activations: linear sigmoid tanh relu leaky_relu[=ALPHA] softmax gelu gelu_tanh; inits: auto xavier he\n"
      "  Presets: mnist-cnn cifar10-cnn (new --preset NAME; `help preset`)"},
     {"series", "new STEPSxFEATURES [W:proj] LAYER... W:last|W:mean HEAD... [options]",
@@ -1575,9 +1668,9 @@ static const struct {
      "    32:proj      optional, first: each step's features become 32 numbers, the model's width, with\n"
      "                 their position [:pos=learned (the default with blocks) | :pos=sin | :pos=none] [:ACT]\n"
      "    32           a Transformer block (needs N:proj before it); its heads as in text models (`help new\n"
-     "                 text`); :ff=F, gelu; :relu :gelu_tanh :dropout=R\n"
+     "                 text`); :ff=F, gelu; :relu :gelu_tanh :dropout=R :attn=MODE\n"
      "    32:lstm      a recurrent layer (32:rnn, 32:lstm[:forget_bias=F], 32:gru): reads the features\n"
-     "                 directly, no proj needed; 'W:res(LAYER,...)' takes blocks and recurrent layers\n"
+     "                 directly, no proj needed; res( LAYER ... ) takes blocks and recurrent layers\n"
      "    32:last      the last step (32:mean: the mean over the steps); the number = the width it receives\n"
      "    HEAD         then dense layers, as for numbers, e.g. 16:relu 1:linear"},
     {"text", "new text LENGTH WIDTH:embed LAYER... SIZE:out [options]",
@@ -1590,7 +1683,9 @@ static const struct {
      "                 [:pos=learned (default) | :pos=sin] [:INIT]\n"
      "    64           a Transformer block (its own LayerNorms): one head per 64 of width; :heads=H, H heads\n"
      "                 of width/H; :head_dim=K, width/K heads of K; both: as written. :ff=F (4 x width),\n"
-     "                 gelu; :relu :gelu_tanh :dropout=R\n"
+     "                 gelu; :relu :gelu_tanh :dropout=R; :attn=causal (the default: each position sees\n"
+     "                 itself and those before it) | :attn=full (every position: no generate) | :attn=prefix\n"
+     "                 (an image's squares see one another; with no image, causal)\n"
      "    64:lstm      a recurrent layer (64:rnn, 64:lstm[:forget_bias=F], 64:gru [:INIT]);\n"
      "                 64:dropout:rate=R between layers\n"
      "    96:out       the output: one score per character, the number = the vocabulary's size; the final\n"
@@ -1602,13 +1697,41 @@ static const struct {
      "  --items/--no-items, --strip-diacritics (Arabic tashkeel + tatweel), --unify-alef (أ إ آ -> ا)\n"
      "  Transformer defaults: AdamW (weight decay 0.1 on matrices), warm-up 5% then cosine to 10%, clip 1\n"
      "  Presets: names-lstm char-gpt arabic-gpt (new --preset NAME; `help preset`)"},
+    {"join", "new join( image CxHxW D:patch:k=K LAYER... + text LENGTH D:embed ) LAYER... SIZE:out [options]",
+     "Text about an image (a caption, an answer): the image's squares, then the text, in one sequence.\n"
+     "    new 'join( image 3x64x64 512:patch:k=8 512:attn=full + text 1024 512:embed )' 512:attn=prefix 96:out\n"
+     "    image CxHxW  channels x height x width (1x...: grey); then D:patch:k=K and blocks of the image\n"
+     "                 alone (`help new image`); it gets learned positions\n"
+     "    text LEN     the longest text (with its start and end), then D:embed (`help new text`)\n"
+     "    + )          the branches in order: the image's squares come first and are the prefix\n"
+     "    after )      blocks reading both (write :attn=prefix: the text sees every square; the default stays\n"
+     "                 causal), then SIZE:out: the text's next character. Every branch ends at the same width.\n"
+     "  Data: a CSV with columns image (a PNG's path, from the CSV's folder, or absolute) and text; each text\n"
+     "  starts and ends with a newline (<|endoftext|> with --bpe), the loss is on the text alone. An image of\n"
+     "  another size is refused; with --resize (train, test, generate) it is scaled to fit, its aspect kept, the\n"
+     "  rest its edge colour. generate --image FILE [TEXT] writes the text about FILE and stops at its end.\n"
+     "  In a shell, quote the join (its parentheses); in neuromz's own shell, as you like."},
+    {"diffusion", "new join( text LENGTH D:embed + image CxHxW D:patch:k=K ) LAYER... C:unpatch:k=K C:out --diffusion",
+     "Text to image: the model learns to remove noise from an image, given its text.\n"
+     "    new 'join( text 40 256:embed + image 3x32x32 256:patch:k=4 )' 256:attn=full 256:attn=full 3:unpatch:k=4 3:out --diffusion\n"
+     "    join( ... )  the text and the image, in either order (`help new join`); --diffusion adds the timestep\n"
+     "    LAYER...     blocks D:attn=full: every position sees the text, the image and the timestep\n"
+     "    C:unpatch:k=K  the image's positions laid out as the image (K and C as the image's; the others dropped)\n"
+     "    C:out        the image: the noise the model predicts (loss mse; --loss l1 too)\n"
+     "  --diffusion stores 1000 steps, the cosine schedule and a 10% share of rows trained with an empty text.\n"
+     "  Data: a CSV with columns text and image; each use of a row adds noise of a random step (--seed picks it;\n"
+     "  test and the validation: the same noise each time) and the loss is the mse of the predicted noise.\n"
+     "  generate \"TEXT\" --out img.png [--steps 50] [--guidance 3] [--seed N] [--count N, {n} in --out]: DDIM\n"
+     "  from noise; --guidance G: empty + G*(text - empty) each step, 1 = the text's pass alone."},
 };
 
 static const char k_new_options_help[] =
     "  Options of every type:\n"
     "    --seed N (without it, new random weights each time)   --explain: one line per choice, with why\n"
     "    --name NAME [--overwrite]: locally written to NAME.nmz, on a server a model of its store (-o FILE: a file)\n"
-    "    --loss mse|ce|huber[:delta=D]|gauss|bce|heads (e.g. mse:0-1,bce:2) --normalize none|minmax|zscore\n"
+    "    --loss mse|ce|huber[:delta=D]|gauss|bce|heads (e.g. mse:0-1,bce:2)|l1 (an image output's: l1 or mse)\n"
+    "    --diffusion: a text-to-image model (`help new diffusion`)\n"
+    "    --normalize none|minmax|zscore\n"
     "    --optimizer sgd|adam|adamw --lr X --momentum X --beta1 X --beta2 X --eps X\n"
     "    --weight-decay X --decay-all --warmup N (batches) | P% (of the run's updates)\n"
     "    --schedule constant|step|cosine|warmup-cosine --step-size N --gamma X --min-lr X | P%\n"
@@ -1639,9 +1762,10 @@ static const struct {
     {"Text", "generate", "sample text from a text model"},
     {"Text", "chat", "a conversation with a text model, in its own turn format"},
     {"Server", "status", "a model's training stages: done, running (time left), waiting"},
+    {"Server", "plans", "training in stages: --stages, data cut to the server's limits, one schedule"},
     {"Server", "jobs", "the server's jobs: list, show, wait, output, cancel, retry, delete"},
     {"Server", "datasets", "datasets on the server: list, upload, delete"},
-    {"Server", "models", "models on the server: list, rename, delete"},
+    {"Server", "models", "models on the server: list, copy, grow, rename, delete"},
     {"Server", "batch", "groups of jobs: create, list, show, cancel, delete"},
     {"Server", "project", "projects: create, list, show, delete, use"},
     {"Server", "grant", "give a user a role in a project (revoke takes it back)"},
@@ -1654,6 +1778,7 @@ static const struct {
     {"Other", "version", "the program's version (--full: the builds)"},
     {"Other", "quit", "leave the shell (also exit, Ctrl-D)"},
     {"Other", "!", "! COMMAND in the shell: COMMAND through the system's shell, on this machine"},
+    {"Other", "quoting", "the shell's quotes and backslashes"},
 };
 
 static const char k_options_help[] =
@@ -1694,7 +1819,7 @@ void cli_print_help(const char *topic, const char *sub) {
                 return;
             }
         if (topic && !strcmp(topic, "new"))
-            fprintf(stderr, "error: no help for new '%s'\nhint: the types are numbers, image, series, text\n", sub);
+            fprintf(stderr, "error: no help for new '%s'\nhint: the types are numbers, image, series, text, join, diffusion\n", sub);
         else
             fprintf(stderr, "error: no help for '%s %s'\nhint: `help %s`\n", topic, sub, topic);
         g_help_failed = 1;

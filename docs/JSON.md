@@ -77,8 +77,12 @@ already: it is not sent again).
 `history` (one object per epoch: `epoch`, `loss`, `accuracy`, `val_loss`,
 `val_accuracy`, `lr`, `improved`), `files`, `samples`, `epochs`, `loss`,
 `accuracy`, `val_loss`, `val_accuracy`, `best_epoch`, `converged`,
-`norm_fit_rows`; `output_accuracy` (each output's accuracy, for bce
-outputs); `train_samples`, `val_samples` and `val_random` (the
+`norm_fit_rows`; `psnr` and `val_psnr` (dB, an image output's: the kept
+epoch's, and per history entry; absent for other models);
+`output_accuracy` (each output's accuracy on the training set, for
+several bce outputs) and `val_output_accuracy` (on the
+validation set, the kept epoch's; also per history entry); `test` has
+`output_accuracy` too; `train_samples`, `val_samples` and `val_random` (the
 validation rows of items and CSV rows are taken at random); on a server
 also `job`. A local run stopped by Ctrl-C has `history` (the epochs it
 finished), `interrupted` (`true`) and, when `-o FILE` saved the model as
@@ -145,7 +149,7 @@ event with `type`, `layer`, and only what applies (`time_step`, `detail`,
 * `show filters`: `conv_layers` (`layer`, `filters`, `channels`,
   `kernel_h`, `kernel_w`, `weights`)
 * `show vocab`: `size`, `characters` (`codepoint`, `count`)
-* `show sample N`: `sample`, `inputs`, `outputs`, `targets`
+* `show sample N`: `sample`, `inputs`, `outputs`, `targets`; with window options `raw`, `scaled` and (a model with input normalization) `normalized`, each the window row by row
 * `show gates`: `gated_layers` (`layer`, `type`, `units`)
 * `show attention`: `characters`, `window`, `layer`, `head`
 * `show importance`: `samples`, `repeats`, `base_loss`, `scale_ratio`,
@@ -167,7 +171,7 @@ event with `type`, `layer`, and only what applies (`time_step`, `detail`,
 
 `generate`: one running text: `text` (and `cached_tokens` in a shell
 session); several (`--count`): `texts` (`seed`, `text`); a line-per-item
-model: `items` (`text`, `known`). With `--out` or `--run`: `outputs`, one per result (`n`,
+model: `items` (`text`, `known`). A diffusion model: `seed` and `files` (the PNGs written, in order). With `--out` or `--run`: `outputs`, one per result (`n`,
 `file`: the file written, `run_exit`: the command's exit code, -1 when none ran). `chat --say`: the turns (`user`, `agent`, `cached`: positions of the prompt the session's cache gave).
 `set` and `show` of a text model: `chat` (`user`, `agent`: the turn format, `""` = none).
 `preset list`: `presets` (`name`, `summary`: the file's first comment, `args`, `newer_shipped`: an edited copy while the program ships another version); `preset show`: `summary`,
@@ -208,7 +212,8 @@ The lists hold the server's objects as they are (PROTOCOL §13):
 `models list`: `models`; `datasets list`: `datasets`; `jobs list`:
 `jobs`; `batch list` and `show progress-status`: `batches`; `project
 list`: `projects`; `user list`: `users`; `token list`: `tokens`. `jobs
-show ID`: `job`. `quota show`, `retention show`, `settings show`:
+show ID`: `job` (a running importance job's has `partial`: the groups finished so far). `jobs
+prune`: `pruned` (`deleted`, `batches`, `followed`, `dry_run`). `quota show`, `retention show`, `settings show`:
 `level`, `target`, `settings`, `usage`?. `models delete` and `datasets
 delete`: `deleted` (every name deleted: a model's saved versions too);
 `models delete --latest`: `restored` (`model`, `from`) for each model that
@@ -216,7 +221,7 @@ went back to a version. `models rename`: `model` (the new name), `renamed`
 (`from`, `to` for the model and each version). `datasets upload`: `datasets` (`file`, `name`,
 `upload_bytes`?, `upload_wire_bytes`?, `ok`). A job run with `--detach`:
 `job`, `state`, `detached`, and `error` when it failed while it prepared. `jobs wait`: `jobs`, `succeeded`, and the
-fields of what each job made. `release`: `freed_mb`, `held_mb`,
+fields of what each job made. `jobs cancel`: `jobs`, `cancelled`, and for each job cancelled its `job` under its id. `release`: `freed_mb`, `held_mb`,
 `context_released`.
 
 ```json

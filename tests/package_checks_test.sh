@@ -89,6 +89,10 @@ printf 'Device: cpu [auto] no usable CUDA device (the NVIDIA driver supports CUD
 nmz_cpu_fallback "$T/dev-cpu" && ok "fallback check: a machine without a GPU (CRLF)" || bad "fallback check rejected the CPU fallback"
 if nmz_cpu_fallback "$T/dev-gpu"; then bad "fallback check accepted a GPU machine"; else ok "fallback check rejects a GPU machine"; fi
 if nmz_cpu_fallback "$T/dev-old"; then bad "fallback check accepted an old driver's note"; else ok "fallback check rejects an old driver's note (not the short one)"; fi
+printf 'Device: cpu [auto] NVIDIA driver found, but this package is CPU-only: download neuromz-2.2.0-windows-x64-cuda.zip to use the GPU\r\n' >"$T/dev-pkg"
+nmz_cpu_package "$T/dev-pkg" 2.2.0 && ok "CPU package check: names the -cuda zip (CRLF)" || bad "CPU package check rejected its note"
+if nmz_cpu_package "$T/dev-pkg" 2.3.0; then bad "CPU package check accepted another version"; else ok "CPU package check: another version rejected"; fi
+if nmz_cpu_package "$T/dev-cpu" 2.2.0; then bad "CPU package check accepted the short note"; else ok "CPU package check: the short note rejected"; fi
 nmz_gpu_ready "$T/dev-gpu" && ok "GPU check: ready" || bad "GPU check rejected a ready GPU"
 if nmz_gpu_ready "$T/dev-cpu"; then bad "GPU check accepted no GPU"; else ok "GPU check rejects no GPU"; fi
 printf 'Training on mlp.csv: 20000 samples\r\n  device: cuda [yours] NVIDIA GeForce GTX 1660 Ti\r\n  epoch      1   loss 2.1\r\nStopped after 3 epoch(s)\r\n' >"$T/tr-gpu"
