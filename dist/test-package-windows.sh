@@ -58,7 +58,7 @@ echo "=== A. show device"
 "$B" show device --full >"$T/dev-a.txt" 2>&1
 tr -d '\r' <"$T/dev-a.txt"
 if [ $full = 0 ] && [ "$GPU" = 1 ]; then # the CPU package where NVIDIA's driver is
-    ver=$("$B" --version | tr -d '\r' | sed -n 's/^neuromz-cli \([^ ]*\).*/\1/p')
+    ver=$("$B" --version --full | tr -d '\r' | sed -n 's/^neuromz-cli \([^ ]*\).*/\1/p')
     nmz_cpu_package "$T/dev-a.txt" "$ver" && ok "show device: the CPU package names neuromz-$ver-windows-x64-cuda.zip" ||
         bad "show device does not name the -cuda package"
 else

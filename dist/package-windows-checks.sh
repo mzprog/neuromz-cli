@@ -38,14 +38,15 @@ nmz_missing_imports() {
 
 # --- the checks of dist/test-package-windows.sh, on the program's outputs (files; CRLF is ignored)
 #   nmz_cpu_fallback FILE      show device: auto is the CPU with the short note of a machine without a usable GPU
-#   nmz_cpu_package FILE VER   show device of the CPU package where NVIDIA's driver is: auto is the CPU, and its note
-#                              names the -cuda package of version VER
+#   nmz_cpu_package FILE VER [PKG]  show device of the CPU package where NVIDIA's driver is: auto is the CPU, and
+#                              its note names the -cuda package of version VER (PKG: its name after the version,
+#                              windows-x64-cuda.zip by default)
 #   nmz_gpu_ready FILE         show device: the cuda line says ready
 #   nmz_trained FILE DEVICE    a train's output: on DEVICE (its "device:" line), epoch lines, no error
 #   nmz_same_generation A B    two generate outputs: the same text (the timing line after it aside)
 nmz_cpu_fallback() { tr -d '\r' <"$1" | grep -q '^Device: cpu \[auto\] no usable GPU, using the CPU$'; }
 nmz_cpu_package() {
-    tr -d '\r' <"$1" | grep -q -x -F "Device: cpu [auto] NVIDIA driver found, but this package is CPU-only: download neuromz-$2-windows-x64-cuda.zip to use the GPU"
+    tr -d '\r' <"$1" | grep -q -x -F "Device: cpu [auto] NVIDIA driver found, but this package is CPU-only: download neuromz-$2-${3:-windows-x64-cuda.zip} to use the GPU"
 }
 nmz_gpu_ready() { tr -d '\r' <"$1" | grep -E -q '^ *cuda +ready'; }
 nmz_trained() {

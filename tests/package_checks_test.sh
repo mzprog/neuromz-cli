@@ -93,6 +93,7 @@ printf 'Device: cpu [auto] NVIDIA driver found, but this package is CPU-only: do
 nmz_cpu_package "$T/dev-pkg" 2.2.0 && ok "CPU package check: names the -cuda zip (CRLF)" || bad "CPU package check rejected its note"
 if nmz_cpu_package "$T/dev-pkg" 2.3.0; then bad "CPU package check accepted another version"; else ok "CPU package check: another version rejected"; fi
 if nmz_cpu_package "$T/dev-cpu" 2.2.0; then bad "CPU package check accepted the short note"; else ok "CPU package check: the short note rejected"; fi
+if nmz_cpu_package "$T/dev-pkg" 2.2.0 linux-x64-cuda.tar.gz; then bad "CPU package check accepted the zip's name for the Linux package"; else ok "CPU package check: another package's name rejected"; fi
 nmz_gpu_ready "$T/dev-gpu" && ok "GPU check: ready" || bad "GPU check rejected a ready GPU"
 if nmz_gpu_ready "$T/dev-cpu"; then bad "GPU check accepted no GPU"; else ok "GPU check rejects no GPU"; fi
 printf 'Training on mlp.csv: 20000 samples\r\n  device: cuda [yours] NVIDIA GeForce GTX 1660 Ti\r\n  epoch      1   loss 2.1\r\nStopped after 3 epoch(s)\r\n' >"$T/tr-gpu"
@@ -118,7 +119,13 @@ if [ $# -ge 1 ] && [ -f "$1" ]; then
     if nmz_gpu_ready "$T/real-dev"; then
         echo "     (this machine has a usable GPU: the fallback check on a real output is skipped)"
     else
-        nmz_cpu_fallback "$T/real-dev" && ok "fallback check on this build's show device" || { bad "fallback check on the real output"; cat "$T/real-dev"; }
+        # no GPU: "no usable GPU"; NVIDIA's driver but a build without the CUDA module (a CPU build on a machine with
+        # a GPU): the CPU package's note, naming this system's -cuda package of this version
+        ver=$("$B" --version --full | tr -d '\r' | sed -n 's/^neuromz-cli \([^ ]*\).*/\1/p')
+        case $(uname -s) in Linux) cuda_pkg=linux-x64-cuda.tar.gz ;; *) cuda_pkg=windows-x64-cuda.zip ;; esac
+        { nmz_cpu_fallback "$T/real-dev" || nmz_cpu_package "$T/real-dev" "$ver" "$cuda_pkg"; } &&
+            ok "fallback check on this build's show device (no GPU, or NVIDIA's driver without the module)" ||
+            { bad "fallback check on the real output"; cat "$T/real-dev"; }
     fi
     (cd "$T/iso" && "$B" --device cpu new 2 8 1 --seed 3 -o xor.nmz >/dev/null 2>&1 &&
         "$B" --device cpu -m xor.nmz train "$here/../examples/xor.csv" --epochs 50 --verbose >"$T/real-train" 2>&1) || true

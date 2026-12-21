@@ -29,7 +29,7 @@ LSTM and GRU gates, and attention.
   NeuroMZ protocol (profiles in `client.conf`, `--profile`, training
   progress pushed by the server) — train on a GPU machine from a laptop
 
-This is neuromz-cli 2.2.0, released on 2026-12-20 (2.1.0 was released on
+This is neuromz-cli 2.2.0, released on 2026-12-21 (2.1.0 was released on
 2026-12-13, 2.0.0 on 2026-12-02); development continues on the `2.2.0-dev` branch.
 
 Using NeuroMZ from another project, a script or an AI agent (build, remote
