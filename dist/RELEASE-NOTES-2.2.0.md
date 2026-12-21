@@ -1,11 +1,11 @@
-<!-- A draft of the GitHub release text for v2.2.0, not published. The placeholders (<commit>, <size>,
-<sha256>) are filled when the release is made. -->
+<!-- The GitHub release text for v2.2.0. The commits and the Linux packages' sizes and SHA-256s are known only
+after the tag (CI builds the packages from it): the release page and the 2.2.0-dev branch have them filled in. -->
 
 # NeuroMZ 2.2.0
 
 NeuroMZ 2.2.0 brings text-to-image diffusion models, image outputs, models that write about an image, and
 training plans that resume, accumulate and sample on a server. It consists of four repositories, released
-together on 2026-12-20:
+together on 2026-12-21:
 
 | repository | version | what it is | commit |
 |---|---|---|---|
@@ -106,15 +106,14 @@ Two packages per operating system, both with `neuromz` and `neuromz-server`, the
 
 | file | for | size | SHA-256 |
 |---|---|---|---|
-| `neuromz-2.2.0-windows-x64.zip` | Windows 10 and 11, x64; CPU only | `<size>` | `<sha256>` |
-| `neuromz-2.2.0-windows-x64-cuda.zip` | Windows 10 and 11, x64; with the GPU's part | `<size>` | `<sha256>` |
+| `neuromz-2.2.0-windows-x64.zip` | Windows 10 and 11, x64; CPU only | 2,377,248 bytes (2.3 MiB) | `747030c191a7c30f4b771e960e0f795edc13c12179d70739e676f6a22a522bdf` |
+| `neuromz-2.2.0-windows-x64-cuda.zip` | Windows 10 and 11, x64; with the GPU's part | 431,547,031 bytes (411.6 MiB) | `5015274f6d15e5c222a5eb333e7447cbbffd694cceea5b37c796a0c93d719d93` |
 | `neuromz-2.2.0-linux-x64.tar.gz` | Ubuntu 22.04+, Debian 12+ (x86-64, glibc 2.35 or newer); CPU only | `<size>` | `<sha256>` |
 | `neuromz-2.2.0-linux-x64-cuda.tar.gz` | Ubuntu 22.04+, Debian 12+ (x86-64, glibc 2.35 or newer); with the GPU's part | `<size>` | `<sha256>` |
 
-`SHA256SUMS` lists the Linux packages and `SHA256SUMS.windows` the Windows ones (they are built separately).
-Check a download with `sha256sum -c SHA256SUMS` (Linux, Git Bash) or `Get-FileHash FILE` (PowerShell). The
-CUDA module holds machine code for compute capabilities 7.5, 8.0, 8.6, 8.9, 9.0, 10.0 and 12.0, and PTX for
-later GPUs.
+`SHA256SUMS` lists all four. Check a download with `sha256sum -c SHA256SUMS` (Linux, Git Bash) or
+`Get-FileHash FILE` (PowerShell). The CUDA module holds machine code for compute capabilities 7.5, 8.0, 8.6,
+8.9, 9.0, 10.0 and 12.0, and PTX for later GPUs.
 
 The CPU package on a machine with NVIDIA's driver says so, and which package to take, in every training's
 device note and in `show device`: `auto: NVIDIA driver found, but this package is CPU-only: download

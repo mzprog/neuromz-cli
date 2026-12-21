@@ -5,7 +5,7 @@ All notable changes to the `neuromz` program. The library
 `neuromz --version` names the program, the library and the wire protocol.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 2.2.0 — 2026-12-20
+## 2.2.0 — 2026-12-21
 
 ### Release notes
 

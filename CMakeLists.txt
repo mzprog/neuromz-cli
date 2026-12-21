@@ -175,7 +175,7 @@ add_test(NAME build COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} "$<$<BO
          COMMAND_EXPAND_LISTS)
 set_tests_properties(build PROPERTIES FIXTURES_SETUP built)
 add_executable(duration_test tests/duration_test.c src/duration.c)
-target_link_libraries(duration_test PRIVATE cli_flags $<$<NOT:$<C_COMPILER_ID:MSVC>>:m>)
+target_link_libraries(duration_test PRIVATE cli_flags $<$<NOT:$<PLATFORM_ID:Windows>>:m>) # libm: part of the C runtime on Windows (MSVC and clang-cl)
 add_test(NAME duration COMMAND duration_test)
 add_test(NAME version COMMAND neuromz_cli --version)
 set_tests_properties(version PROPERTIES FIXTURES_REQUIRED built PASS_REGULAR_EXPRESSION "^neuromz 2\\.[0-9]+\\.[0-9]+[^ \n]*\n$")
