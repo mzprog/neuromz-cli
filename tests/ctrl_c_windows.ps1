@@ -4,7 +4,8 @@
 # these on Windows. Here each run of the program gets a (hidden) console of its own, its output goes to files,
 # and a helper attached to that console sends it a Ctrl-C (GenerateConsoleCtrlEvent), as a key press would.
 #
-#   1. show importance --repeats 1000: stops after the repeats finished by then, prints their ranking, exit 0
+#   1. show importance: keeps the groups finished by then and prints their ranking, exit 0; before a whole group
+#      has finished, exit 1
 #   2. train on this computer: stops after the batch running, saves the model as it is to -o FILE and says so in
 #      one line, exit 0; the file loads, and the model it was given is unchanged
 #   3. train on this computer, Ctrl-C twice during one long batch: the second ends the program at once (exit
@@ -150,9 +151,10 @@ try {
     Test-That ($o -match 'Trained 1 epoch') 'trained one epoch' $o
 
     # 1. importance (2.2: a group at a time): Ctrl-C keeps the groups finished by then, each with all its repeats;
-    # before the first group has finished there is nothing to keep (exit 1). 100 small groups, as cli_smoke.sh's
+    # before the first group has finished there is nothing to keep (exit 1). 100 small groups of 50 repeats each,
+    # about 20 s on a CI runner (10 repeats took 4 s there and ended before the Ctrl-C)
     $g100 = (1..100 | ForEach-Object { 'g{0}={1}' -f $_, (($_ - 1) % 4) }) -join ';'
-    $p = Start-Nmz $Exe @('-m', "$T\m.nmz", '--device', 'cpu', 'show', 'importance', '--data', "$T\data.csv", '--header', '--groups', $g100, '--repeats', '10') 'imp'
+    $p = Start-Nmz $Exe @('-m', "$T\m.nmz", '--device', 'cpu', 'show', 'importance', '--data', "$T\data.csv", '--header', '--groups', $g100, '--repeats', '50') 'imp'
     $started = Wait-Text 'imp' 'importance: about' 60
     Start-Sleep -Milliseconds 3000
     $sent = Send-CtrlC $p
