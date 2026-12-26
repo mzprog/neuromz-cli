@@ -17,17 +17,17 @@
 #   -DNMZ_USE_INSTALLED=ON     an installed package: find_package(neuromz)
 # The protocol (nmzp) likewise: NMZP_REF, or -DNMZP_LOCAL_PATH=../neuromz-protocol.
 cmake_minimum_required(VERSION 3.21)
-project(neuromz_cli VERSION 2.2.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
+project(neuromz_cli VERSION 2.3.0 DESCRIPTION "Command-line program for the NeuroMZ library" LANGUAGES C)
 
 # The program's version string: CMake's VERSION holds numbers only, so the
 # whole string (X.Y.Z-dev between releases; 2.0.0-dev until the first release) is here; the
 # program gets it as NMZ_CLI_VERSION. MINOR and PATCH are the program's own.
-set(NMZ_CLI_VERSION_STRING "2.2.0")
+set(NMZ_CLI_VERSION_STRING "2.3.0-dev")
 if(NOT NMZ_CLI_VERSION_STRING MATCHES "^${PROJECT_VERSION}(-|$)")
   message(FATAL_ERROR "NMZ_CLI_VERSION_STRING (${NMZ_CLI_VERSION_STRING}) does not match VERSION ${PROJECT_VERSION}")
 endif()
 
-set(NMZ_LIBRARY_REF "bf9b30e583336507c56a94ee3c1e86fc0c8e45dd" CACHE STRING
+set(NMZ_LIBRARY_REF "a3e52a1a068180961ba8ca5ca5ec04e792af0f4f" CACHE STRING
     "Commit of the NeuroMZ library fetched from GitHub (a full SHA on its 2.3.0-dev; a branch or tag to try one)")
 set(NMZ_LIBRARY_REPO "https://github.com/mzprog/neuromz.git" CACHE STRING "Git URL of the NeuroMZ library")
 set(NMZ_LOCAL_PATH "" CACHE PATH "Use a local checkout of the library instead of fetching it (e.g. ../neuromz)")
@@ -36,7 +36,7 @@ option(NMZ_CLI_WERROR "Treat compiler warnings in the CLI as errors" ON)
 option(NMZ_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(NMZ_OPENMP "Multi-threaded CPU kernels in the library (OpenMP, when the compiler has it; the fast kernels' threads)" ON)
 option(NMZ_CUDA "Build the library's CUDA backend: --device cuda trains on an NVIDIA GPU" OFF)
-set(NMZP_REF "c0e795a7a1b04b52793a750e23c64bef3f3650bd" CACHE STRING
+set(NMZP_REF "cb5f7fec77f856894c829c2951f4a0ddf0a379e8" CACHE STRING
     "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 2.3.0-dev; a branch or tag to try one)")
 set(NMZP_REPO "https://github.com/mzprog/neuromz-protocol.git" CACHE STRING "Git URL of neuromz-protocol")
 set(NMZP_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-protocol instead (e.g. ../neuromz-protocol)")

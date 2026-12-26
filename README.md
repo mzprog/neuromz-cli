@@ -30,7 +30,7 @@ LSTM and GRU gates, and attention.
   progress pushed by the server) — train on a GPU machine from a laptop
 
 This is neuromz-cli 2.2.0, released on 2026-12-21 (2.1.0 was released on
-2026-12-13, 2.0.0 on 2026-12-02); development continues on the `2.2.0-dev` branch.
+2026-12-13, 2.0.0 on 2026-12-02); development continues on the `2.3.0-dev` branch.
 
 Using NeuroMZ from another project, a script or an AI agent (build, remote
 GPU profiles, data formats, the stable output lines, exit codes and the
@@ -97,7 +97,7 @@ Where the library comes from:
 
 | | |
 |---|---|
-| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the commit `NMZ_LIBRARY_REF` (a full SHA on its `2.2.0-dev` branch, pinned in `CMakeLists.txt`) |
+| default | CMake's FetchContent clones [neuromz](https://github.com/mzprog/neuromz) at the commit `NMZ_LIBRARY_REF` (a full SHA on its `2.3.0-dev` branch, pinned in `CMakeLists.txt`) |
 | `-DNMZ_LOCAL_PATH=../neuromz` | a local checkout, for working on both at once |
 | `-DNMZ_USE_INSTALLED=ON` | an installed library (`cmake --install` in neuromz): `find_package(neuromz)` |
 
