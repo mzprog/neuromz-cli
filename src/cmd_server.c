@@ -747,8 +747,11 @@ static int job_op(cli_state *st, const char *op, const char *id, const char *ver
         const nmzp_val *tv = nmzp_get(rp.v, "tags");
         int paused = 0;
         size_t t;
-        if (nmzp_bool(nmzp_get(rp.v, "paused"), &paused) && paused)
-            printf("           paused: `jobs resume %s` lets it start\n", id);
+        if (nmzp_bool(nmzp_get(rp.v, "paused"), &paused) && paused) {
+            const char *wt = nmzp_get_str(rp.v, "waiting");
+            if (wt && !strncmp(wt, "paused: ", 8)) printf("           %s\n", wt); /* the server's: refused for memory */
+            else printf("           paused: `jobs resume %s` lets it start\n", id);
+        }
         else if (nmzp_get_str(rp.v, "waiting")) printf("           waiting %s\n", nmzp_get_str(rp.v, "waiting"));
         if (nmzp_get(rp.v, "error") && !nmzp_is_nil(nmzp_get(rp.v, "error")))
             printf("           %s: %s\n", str_or(nmzp_get(rp.v, "error"), "name", "?"),

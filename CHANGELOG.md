@@ -14,6 +14,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   summary says so: "loss 2.31 (during training)", or "measured as it trained"
   with `--verbose`. `--json` adds `"measured_in_training": true` to the result
   and the epoch. The validation is the same as before.
+- `jobs show` of a job the server paused because it does not fit in memory
+  (a 2.3.0 server pauses such a stage of a plan instead of cancelling the
+  rest) gives the server's reason: "paused: it needs … and … is available
+  (`jobs resume ID` runs it again)".
 
 ## 2.2.0 — 2026-12-21
 
