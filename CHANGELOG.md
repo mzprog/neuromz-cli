@@ -17,7 +17,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `jobs show` of a job the server paused because it does not fit in memory
   (a 2.3.0 server pauses such a stage of a plan instead of cancelling the
   rest) gives the server's reason: "paused: it needs … and … is available
-  (`jobs resume ID` runs it again)".
+  (`jobs resume ID` runs it again)". The same for a stage that failed (a
+  2.3.0 server pauses it too, with the failure as its reason, so the rest of
+  the plan waits): "paused: it failed (CODE): MESSAGE (`jobs resume ID` runs
+  it again, `jobs cancel ID` cancels it and the jobs after it)". `help jobs`
+  says so.
 
 ## 2.2.0 — 2026-12-21
 

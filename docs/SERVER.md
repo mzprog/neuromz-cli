@@ -582,6 +582,22 @@ Plan of model pw on server 127.0.0.1:6769: 6 stages (batch b4), 0 done
 The plan's time left is the stage's and the stages after it at the pace
 of those done.
 
+A 2.3 server keeps a long plan going through trouble:
+
+- A stage that fails, or does not fit in memory, while later stages wait
+  behind it is **paused** with its reason, and the later stages stay
+  queued (a 2.2 server failed it and cancelled them). `jobs show ID` says
+  why ("paused: it failed (internal): …"); `jobs resume ID` runs it again,
+  from its last checkpoint, and `jobs cancel ID` cancels it and the stages
+  after it.
+- After a **sudden stop** (a power cut, the process killed, a restart of
+  the system) or a clean one, a stage goes on from its last checkpoint and
+  ends exactly as if it had not stopped. The checkpoint holds the stage's
+  place with its weights (`--checkpoint-every`: every N epochs, or 30m by
+  the clock, the default; the server's `[jobs] checkpoint_batches` adds one
+  every N mini-batches). A stage that had saved its result just before the
+  stop is not trained again.
+
 ### Batches
 
 A batch groups jobs (one per file of a study, say) and adds up their
