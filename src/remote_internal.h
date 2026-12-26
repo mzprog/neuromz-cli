@@ -26,6 +26,7 @@ typedef struct follow {
     double psnr, vpsnr; /* an image output's (NaN: not one) */
     cli_prog line; /* the progress line */
     int converged, early, has_early, detached;
+    int in_training; /* the result's measured_in_training (2.3.0; an older server: never) */
     long long norm_fit_rows;  /* the rows the input normalization was fitted on in this job */
     long long n_train, n_val; /* the samples that trained and validated (0: an older server), and whether the */
     int val_random;           /* validation rows were taken at random (items, CSV rows) */

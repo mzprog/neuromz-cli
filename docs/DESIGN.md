@@ -385,7 +385,9 @@ The first six rules are the same in every NeuroMZ repository.
 - **One summary head** (`cli_print_train_head`): "Early stop" only when patience ended the run
   before `--epochs` (`early_stopped`; for an older server, an early end); "Finished N epoch(s) (the
   epoch limit): kept the weights of epoch B" when an earlier epoch was kept, the verbose final line
-  "... on the training set" then adding "(re-evaluated with the kept weights)".
+  "... on the training set" then adding "(re-evaluated with the kept weights)". A run of one epoch
+  (2.3.0, the library's or the server's `measured_in_training`) measures as it trains: the line says
+  "loss X (during training)", the verbose one "on the training set, measured as it trained".
 - **The verbose header** shows only the active optimizer's settings and notes that epoch lines
   re-evaluate the whole set after the epoch's updates while the live bar shows the last batch's
   loss; each epoch line labels its accuracy `train` or `val`, so the two are not confused.

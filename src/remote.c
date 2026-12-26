@@ -448,6 +448,7 @@ static int on_event(void *user, const char *event, long long seq, const nmzp_val
         s->vpsnr = num_or_nan(res, "val_psnr");
         nmzp_get_bool(res, "converged", &s->converged);
         s->has_early = nmzp_get_bool(res, "early_stopped", &s->early); /* an older server does not say */
+        nmzp_get_bool(res, "measured_in_training", &s->in_training); /* (2.3.0) */
         nmzp_get_int(res, "norm_fit_rows", &s->norm_fit_rows);
         nmzp_get_int(res, "train_samples", &s->n_train);
         nmzp_get_int(res, "val_samples", &s->n_val);
@@ -511,6 +512,7 @@ static int on_event(void *user, const char *event, long long seq, const nmzp_val
         info.learning_rate = (float)num_or_nan(j, "learning_rate");
         info.clipped_batches = nmzp_get_int(j, "clipped_batches", &v) ? (int)v : 0;
         if (nmzp_get_bool(j, "improved", &b)) info.improved = b;
+        if (nmzp_get_bool(j, "measured_in_training", &b)) info.measured_in_training = b;
         s->has_val = s->line.has_val = !isnan(info.val_loss);
         { /* each output's AUC and accuracy on the validation split */
             const nmzp_val *au = nmzp_get(j, "val_auc"), *ac = nmzp_get(j, "val_output_accuracy");
@@ -1478,6 +1480,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
         te.cancelled = !strcmp(s.state, "cancelled");
         te.converged = s.converged;
         te.early = s.early;
+        te.in_training = s.in_training;
         te.epochs = (long)s.epochs;
         te.best = (long)s.best;
         te.loss = s.loss;
@@ -1509,6 +1512,7 @@ static int r_train(cli_state *st, int argc, char **argv) {
         tr.val_psnr = s.vpsnr;
         tr.best_epoch = (int)s.best;
         tr.converged = s.converged;
+        tr.measured_in_training = s.in_training;
         tr.n_train = (int)s.n_train;
         tr.n_val = (int)s.n_val;
         tr.val_random = s.val_random;
@@ -2875,6 +2879,7 @@ int remote_jobs_wait(cli_state *st, int n, char **ids) {
             memset(&te, 0, sizeof te);
             te.converged = s.converged;
             te.early = s.early;
+            te.in_training = s.in_training;
             te.epochs = (long)s.epochs;
             te.best = (long)s.best;
             te.loss = s.loss;

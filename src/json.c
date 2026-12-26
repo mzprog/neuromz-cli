@@ -450,6 +450,7 @@ void cli_json_train(const nmz_train_result *r, int files, int samples) {
     }
     cli_json_int("best_epoch", r->best_epoch);
     cli_json_bool("converged", r->converged);
+    if (r->measured_in_training) cli_json_bool("measured_in_training", 1); /* (2.3.0) as the one epoch trained */
     cli_json_int("norm_fit_rows", r->norm_fit_rows);
     if (r->n_train > 0) { /* how many train and validate, and how they were chosen */
         cli_json_int("train_samples", r->n_train);
@@ -473,6 +474,7 @@ void cli_json_epoch(const nmz_epoch_info *e) {
     }
     cli_json_float("lr", e->learning_rate);
     cli_json_bool("improved", e->improved);
+    if (e->measured_in_training) cli_json_bool("measured_in_training", 1); /* (2.3.0) */
     if (e->val_auc && e->n_val_auc > 0) { /* the epoch's AUC per bce output */
         int k;
         cli_json_begin_arr("val_auc");

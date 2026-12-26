@@ -184,7 +184,9 @@ void cli_print_train_summary(const cli_train_end *e) {
         cli_print_train_head(e->cancelled, e->converged, e->early, e->epochs, e->best, e->loss, e->target);
         if (!isnan(e->psnr)) printf("PSNR %.2f dB", e->psnr);
         else print_acc(e->acc);
-        printf(" on the training set%s", e->best > 0 && e->best < e->epochs ? " (as at that epoch)" : "");
+        printf(" on the training set%s", e->in_training                        ? ", measured as it trained"
+                                         : e->best > 0 && e->best < e->epochs ? " (as at that epoch)"
+                                                                              : "");
         print_update(e);
         printf(", %s%s\n", CLI_DUR(e->secs), e->where);
         if (!isnan(e->vloss)) {
@@ -202,6 +204,7 @@ void cli_print_train_summary(const cli_train_end *e) {
         else if (e->early) printf("Early stop after %ld epochs%s: ", e->epochs, kept);
         else printf("Trained %ld epoch%s%s: ", e->epochs, CLI_S(e->epochs), kept);
         printf("loss %.6g", e->loss);
+        if (e->in_training) printf(" (during training)"); /* (2.3.0) a run of one epoch: no pass after it */
         if (e->converged && e->target > 0) printf(" <= %g", e->target);
         else if (!e->cancelled && !e->early && e->target > 0 && !kept[0]) printf(" (target %g not reached)", e->target);
         if (!isnan(e->vloss)) printf(", val %.6g", e->vloss);
@@ -786,6 +789,7 @@ static int train_body(cli_state *st, int argc, char **argv) {
         memset(&e, 0, sizeof e);
         e.converged = res.converged;
         e.early = res.early_stopped;
+        e.in_training = res.measured_in_training;
         e.epochs = res.epochs;
         e.best = res.best_epoch;
         e.loss = res.loss;

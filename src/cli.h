@@ -391,6 +391,7 @@ double cli_prog_left(const cli_prog *p);
 /* how a training run ended, for its summary line */
 typedef struct cli_train_end {
     int cancelled, converged, early, ce;
+    int in_training; /* (2.3.0) loss and accuracy measured as the one epoch trained, not by a pass after it */
     long epochs, best;
     double loss, target, acc, vloss, vacc, secs;
     double psnr, vpsnr; /* an image output's (NaN otherwise) */

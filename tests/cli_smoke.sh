@@ -363,6 +363,14 @@ check 0 "^warning: the output is the same for every sample" "$B" -m "$T/c1.nmz" 
 check_not 0 "^warning: .*relu units" "$B" -m "$T/st.nmz" train "$T/m1.csv" --epochs 2
 cp "$T/m1.csv" "$T/vcopy.csv"
 check 0 "^Trained 1 epoch.*val " "$B" -m "$T/st.nmz" train "$T/m1.csv" --val-file "$T/m1.csv" --val-file "$T/vcopy.csv" --epochs 1
+# 2.3.0: a run of one epoch measures its loss as it trains (no pass after it), and says so; more epochs, or the pass
+# forced (NMZ_EPOCH_PASS=1), as before
+check 0 "^Trained 1 epoch.*: loss [^ ]* (during training), val " "$B" -m "$T/st.nmz" train "$T/m1.csv" --val-file "$T/vcopy.csv" --epochs 1
+check 0 "on the training set, measured as it trained" "$B" --verbose -m "$T/st.nmz" train "$T/m1.csv" --epochs 1
+check 0 '"measured_in_training": true' "$B" --json -m "$T/st.nmz" train "$T/m1.csv" --val-file "$T/vcopy.csv" --epochs 1
+check_not 0 "during training\|measured_in_training" "$B" --json -m "$T/st.nmz" train "$T/m1.csv" --val-file "$T/vcopy.csv" --epochs 2
+check_not 0 "during training" "$B" -m "$T/st.nmz" train "$T/m1.csv" --val-file "$T/vcopy.csv" --epochs 2
+check_not 0 "during training" env NMZ_EPOCH_PASS=1 "$B" -m "$T/st.nmz" train "$T/m1.csv" --epochs 1
 check 0 "^Saved preset tiny-sm (5 arguments)" "$B" preset save tiny-sm 2 8:relu 1 --loss mse
 check 0 "^  tiny-sm  *2 8:relu 1 --loss mse" "$B" preset list
 check 0 "^new --preset tiny-sm = 2 8:relu 1 --loss mse" "$B" preset show tiny-sm

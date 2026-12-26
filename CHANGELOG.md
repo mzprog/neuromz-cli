@@ -5,6 +5,16 @@ All notable changes to the `neuromz` program. The library
 `neuromz --version` names the program, the library and the wire protocol.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2.3.0 — unreleased
+
+### Changed
+
+- A training run of one epoch, local or on a server, measures its loss and
+  accuracy as it trains, with no pass over the training data after it. The
+  summary says so: "loss 2.31 (during training)", or "measured as it trained"
+  with `--verbose`. `--json` adds `"measured_in_training": true` to the result
+  and the epoch. The validation is the same as before.
+
 ## 2.2.0 — 2026-12-21
 
 ### Release notes
