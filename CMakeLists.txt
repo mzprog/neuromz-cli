@@ -42,8 +42,8 @@ set(NMZP_REF "5a037f138db5a472c0291331b1bd652df42d13db" CACHE STRING
     "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 2.3.0-dev; a branch or tag to try one)")
 set(NMZP_REPO "https://github.com/mzprog/neuromz-protocol.git" CACHE STRING "Git URL of neuromz-protocol")
 set(NMZP_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-protocol instead (e.g. ../neuromz-protocol)")
-set(NMZ_CLIENT_REF "2.0.0-dev" CACHE STRING
-    "neuromz-client fetched from GitHub (its 2.0.0-dev; a full SHA once it is published)")
+set(NMZ_CLIENT_REF "038a8ff7dec471de998d84150dbfee72bea16d28" CACHE STRING
+    "Commit of neuromz-client fetched from GitHub (a full SHA on its 2.0.0-dev; a branch or tag to try one)")
 set(NMZ_CLIENT_REPO "https://github.com/mzprog/neuromz-client.git" CACHE STRING "Git URL of neuromz-client")
 set(NMZ_CLIENT_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-client instead (e.g. ../neuromz-client)")
 set(NMZ_SERVER "" CACHE FILEPATH "A neuromz-server program for the smoke test's remote section (else skipped)")
