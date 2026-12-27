@@ -42,7 +42,7 @@ set(NMZP_REF "5a037f138db5a472c0291331b1bd652df42d13db" CACHE STRING
     "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 2.3.0-dev; a branch or tag to try one)")
 set(NMZP_REPO "https://github.com/mzprog/neuromz-protocol.git" CACHE STRING "Git URL of neuromz-protocol")
 set(NMZP_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-protocol instead (e.g. ../neuromz-protocol)")
-set(NMZ_CLIENT_REF "66a5a5ff88b91d59506c34ed164b94a45e2e1c05" CACHE STRING
+set(NMZ_CLIENT_REF "295b85f7eded24acd0c267d6eade3e60558791cd" CACHE STRING
     "Commit of neuromz-client fetched from GitHub (a full SHA on its 2.0.0-dev; a branch or tag to try one)")
 set(NMZ_CLIENT_REPO "https://github.com/mzprog/neuromz-client.git" CACHE STRING "Git URL of neuromz-client")
 set(NMZ_CLIENT_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-client instead (e.g. ../neuromz-client)")

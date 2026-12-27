@@ -624,7 +624,8 @@ In local mode they say they need a server.
   model's structure and last-position pass (`models.trace`, `last_only`) and computes the gradient's
   survival locally, matching a local compare.
 - **Datasets:** `datasets upload FILE...` (globs, @LIST) uploads as job data does (see Transfers),
-  printing each name (JSON `datasets: [{file, name}]`); any data argument may be such a name (a spec
+  printing each name (JSON `datasets: [{file, name}]`); a CSV goes with the images it names (as an image model's
+  train sends it) with `--images`, or with `-m` naming a model that reads images; any data argument may be such a name (a spec
   that is no local file is looked up with `datasets.describe`; a local file wins). `datasets
   list|delete`. `datasets derive NEW --from OLD --columns-file FILE` (or `--targets-file`) sends a
   CSV with a header; NEW is OLD with those columns replacing same-named ones or appended, OLD

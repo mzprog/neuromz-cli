@@ -163,7 +163,7 @@ neuromz --profile work token create ci --scope read   # an API token for scripts
 | `show progress-status` | one line per batch and job: id, state, done/total batches |
 | `jobs list [--state S] [--queue-batch B] [--all-projects] [--limit N]` | the queue, newest first, read page by page |
 | `jobs show ID` / `jobs cancel ID...` / `jobs retry ID...` | one job (cancel, retry: each one given); retry runs a failed, cancelled or interrupted job again (`jobs wait\|output\|delete`, `batch ...`: section 7) |
-| `datasets list` / `datasets upload FILE...` / `datasets delete NAME...` | the project's datasets (`upload [--format csv\|nmzd\|text]`: section 7) |
+| `datasets list` / `datasets upload FILE...` / `datasets delete NAME...` | the project's datasets (`upload [--format csv\|nmzd\|text] [--images]`: section 7) |
 | `datasets derive NEW --from OLD --columns-file FILE` | a new dataset on the server: OLD (CSV) with FILE's columns replacing those of the same names or added; OLD unchanged |
 | `models grow [NAME] --add N [--as NEW]` | N Transformer blocks added after the last, each passing its input through: the same outputs, and training goes on from there; a new version, or the new model NEW (locally NAME is a file, default `-m`) |
 | `models list` / `models rename OLD NEW` / `models delete [--latest] NAME...` | the project's models; `rename` gives a model and its saved versions a new name (`OLD@stage1` becomes `NEW@stage1`) and keeps them in the server's store; `delete NAME` removes it with its saved versions, `NAME@LABEL` one version, `--latest NAME` goes back to the newest version; `new ... --overwrite` replaces one |
@@ -862,7 +862,9 @@ neuromz batch delete b4                                            # the batch a
 Data can go up first, without a job: `neuromz datasets upload 'shards/*.nmzd'`
 prints each dataset's name (`Dataset m01-nmzd-1a2b3c4d5e: shards/m01.nmzd`), and
 `train`, `test`, `predict --data`, `show importance --data` and `--val-file`
-take those names as they take files. Jobs on one model run in the order they
+take those names as they take files. A CSV that names images (an `image` column)
+goes with them with `--images`, as an image model's `train` sends it, or with `-m`
+naming a model that reads images. Jobs on one model run in the order they
 were submitted: `train @months.txt --epochs 1 --detach --queue-batch b4`
 followed at once by `train @months.txt --shuffle-files --epochs 12 --detach
 --queue-batch b4` queues the second behind the first (`jobs show`: "waiting
