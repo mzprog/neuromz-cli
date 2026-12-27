@@ -97,7 +97,9 @@ it is, `file`; the summary fields are left out.
 ### `test`
 
 `samples`, `loss`, `accuracy`; `perplexity` for text models, `heads` for a
-heads model, `confusion` for a classifier; with `--out FILE`: `file`,
+heads model, `confusion` for a classifier (rows = the true class, columns =
+the predicted one), here and on a server, with `classes`, the classes' names
+in that order, when the model names them; with `--out FILE`: `file`,
 `bytes`.
 
 ```json
