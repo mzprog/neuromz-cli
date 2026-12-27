@@ -73,7 +73,8 @@ static void prog_line(const nmzc_progress *p) {
     n += snprintf(line + n, sizeof line - (size_t)n, "  %s", p->lead);
     if (p->max_epochs > 0) n += snprintf(line + n, sizeof line - (size_t)n, "%d%%  epoch %ld/%d", (int)(100 * p->fraction),
                                          p->epoch, p->max_epochs);
-    else n += snprintf(line + n, sizeof line - (size_t)n, "epoch %ld", p->epoch);
+    else if (p->epoch > 0) n += snprintf(line + n, sizeof line - (size_t)n, "epoch %ld", p->epoch);
+    else n += snprintf(line + n, sizeof line - (size_t)n, "%d%%", (int)(100 * p->fraction)); /* (not by epochs) */
     if (p->phase[0]) n += snprintf(line + n, sizeof line - (size_t)n, "  %s", p->phase);
     if (p->lead[0] && left >= 0) { /* a plan's stage: its time left, then the plan's (before the losses, which its
                                     * stage's own line gives too, so a narrow terminal cuts those) */
