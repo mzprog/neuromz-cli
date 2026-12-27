@@ -47,7 +47,7 @@ The first six rules are the same in every NeuroMZ repository.
   protocol cycle).
 - **OS code stays in the portability layers; nothing needs Python.** Only the library's
   `src/platform/platform.c` (file names, process lock, loading shared libraries), the program's
-  `src/platform.c` (terminal detection and width; on Windows UTF-8 output and `argv` by
+  `src/term.c` and the command layer's `src/platform.c` (terminal detection and width; on Windows UTF-8 output and `argv` by
   `SetConsoleOutputCP(CP_UTF8)`, `CommandLineToArgvW`, and `_wfopen`; absolute paths,
   `realpath`/`_wfullpath`; a monotonic clock, `clock_gettime`/`QueryPerformanceCounter`), the
   protocol's `src/sock.c` (sockets, randomness, sleep, clocks), the server's `src/plat.c` and
@@ -56,7 +56,7 @@ The first six rules are the same in every NeuroMZ repository.
   device backends behind the library's ops table. Python is only in local experiments, in their own
   virtual environment.
 - **An installed library is checked for features, not versions:** `-DNMZ_USE_INSTALLED=ON` takes any
-  2.x (`find_package(neuromz 2.0)`); `src/cli.h` stops the build naming a missing
+  2.x (`find_package(neuromz 2.0)`); the command layer's `src/client.h` stops the build naming a missing
   `NMZ_HAVE_BACKENDS`, `NMZ_HAVE_THREADS` or `NMZ_HAVE_MODEL_WORDS`.
 - **Build ids:** `neuromz --version` / `version` prints `neuromz 2.1.0-dev`; `version --full` adds
   builds, `neuromz-cli 2.1.0-dev (build 76af9b8 2026-12-01; library 2.1.0-dev, build 7f5ab9e
@@ -64,10 +64,11 @@ The first six rules are the same in every NeuroMZ repository.
   `library_build`, `protocol`, `protocol_build`): the git short SHA (`-dirty` if modified) and date,
   stamped by `cmake/build_id.cmake` at every build, `unknown` outside the top of its own checkout.
   `neuromz-server --version` works alike.
-- **Source layout:** a flat `src/`, split by command (`commands.c` shared helpers and small
-  commands, `cmd_*.c` larger ones, `options.c`, `edit.c`, `json.c`; remote mode in `remote.c`,
-  `remote_config.c`, `remote_data.c`, `remote_run.c`); private headers (`commands.h`,
-  `remote_internal.h`) hold only what a group's other files call.
+- **The commands are the command layer's:** neuromz-client (`include/neuromz_client.h`) reads,
+  checks and runs every command and writes its text and `--json`; this program gives it a terminal
+  (`main.c`: the shell, Ctrl-C, the progress line drawn from its events; `edit.c`: the line editor;
+  `term.c`: the OS's terminal). Its sources are split by command as this program's were
+  (`commands.c`, `cmd_*.c`, `options.c`, `json.c`, `remote*.c`).
 - **The `data`, `data-text` and `data-cifar10` targets run the library's download scripts,** so the
   checksums exist in one copy.
 

@@ -104,7 +104,11 @@ Where the library comes from:
 The remote mode's protocol (`nmzp`) comes from
 [neuromz-protocol](https://github.com/mzprog/neuromz-protocol) at the commit
 `NMZP_REF` (pinned the same way), or a checkout with
-`-DNMZP_LOCAL_PATH=../neuromz-protocol`;
+`-DNMZP_LOCAL_PATH=../neuromz-protocol`.
+The commands themselves (their options, what they print, their `--json`) are the
+NeuroMZ command layer, [neuromz-client](https://github.com/mzprog/neuromz-client),
+fetched at `NMZ_CLIENT_REF` or taken from a checkout with
+`-DNMZ_CLIENT_LOCAL_PATH=../neuromz-client`; this program is its terminal.
 `-DNMZ_SERVER=PATH/neuromz-server` lets the smoke test start that server
 and run its remote section.
 
@@ -1851,9 +1855,9 @@ not part of CI.
 ## Layout
 
 ```
-src/            the neuromz program (C11; src/platform.c is the only OS-specific file;
-                src/remote*.c are the remote mode, on the protocol's nmzp library;
-                the commands are in commands.c and cmd_*.c)
+src/            the neuromz program: the terminal of the command layer (neuromz-client, which has
+                the commands): main.c the shell, Ctrl-C and the progress line, edit.c the line
+                editor, term.c the only OS-specific file
 tests/          cli_smoke.sh, golden_probe.sh, isolate.sh (the guard every script uses) and
                 isolation_test.sh, model files written by earlier versions (fixtures), GPT-2's
                 greedy continuations (gpt2_greedy.tsv)

@@ -1,35 +1,195 @@
-/* main.c — entry point of `neuromz`.
+/* main.c — entry point of `neuromz`: a terminal for the NeuroMZ command layer.
  *
  *   neuromz                          interactive shell (reads stdin; prompt only on a terminal)
  *   neuromz [-m FILE] CMD ARGS [-o FILE]   one command, optionally loading/saving a model
  *
- * Global options go anywhere on the command line (options.c);
- * `--` ends them. Operating-system calls live in platform.c; the library
- * stays plain C11. */
+ * The command line, the commands and what they print are neuromz-client's (nmzc_start, nmzc_run). This file
+ * has what belongs to a terminal: the shell's loop and prompt, `! CMD`, Ctrl-C, the progress line drawn in
+ * place, and the layer's output written to standard output and standard error as it comes. */
 #include "cli.h"
-#include "nmzp.h"
 
-#include <stdarg.h>
+#include <math.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#include <io.h>
+#define cli_write_fd _write
+#define cli_exit_now _exit
+#else
+#include <unistd.h>
+#define cli_write_fd write
+#define cli_exit_now _exit
+#endif
 
-/* the prompt: coloured on a terminal unless NO_COLOR is set (Windows: VT processing, platform.c) */
-static void prompt_text(const cli_state *st, char *out, size_t n) {
+/* ------------------------------------------------------------ the layer's output */
+
+static void on_write(void *user, int stream, const char *text, size_t n) {
+    (void)user;
+    if (fwrite(text, 1, n, stream == NMZC_OUT ? stdout : stderr) != n) { /* (a closed pipe: nothing to do) */
+    }
+}
+
+static void on_flush(void *user, int stream) {
+    (void)user;
+    fflush(stream == NMZC_OUT ? stdout : stderr);
+}
+
+static char *on_read_line(void *user) {
+    (void)user;
+    return cli_read_line(stdin);
+}
+
+static int on_read_secret(void *user, const char *prompt, char *out, size_t n) {
+    (void)user;
+    return cli_read_password(prompt, out, n);
+}
+
+/* ------------------------------------------------------------ the progress line
+ *
+ * On a terminal: one line updated in place (epoch, loss, val, time; within an epoch how far it is), erased at the
+ * end for the summary. It is written with \r and spaces only, never wider than the terminal: the same on a Windows
+ * console as on a POSIX terminal. */
+
+static int g_drawn; /* characters of the live line now on screen (0 = none) */
+
+/* the line in place of the one drawn, cut to the terminal's width */
+static void prog_put(char *line) {
+    int n = (int)strlen(line), width = cli_term_width();
+    if (n > width - 1) n = width - 1; /* ASCII only, so bytes = columns */
+    line[n] = '\0';
+    printf("\r%s", line);
+    if (g_drawn > n) printf("%*s\r%s", g_drawn - n, "", line); /* a shorter line: blank the old tail */
+    g_drawn = n;
+    fflush(stdout);
+}
+
+/* the line: how much of the run is done (it never goes back), the epoch, what it is at (its phase, with its own
+ * percentage), the losses, the time and the time left */
+static void prog_line(const nmzc_progress *p) {
+    char line[320];
+    int n = 0;
+    double left = p->left;
+    n += snprintf(line + n, sizeof line - (size_t)n, "  %s", p->lead);
+    if (p->max_epochs > 0) n += snprintf(line + n, sizeof line - (size_t)n, "%d%%  epoch %ld/%d", (int)(100 * p->fraction),
+                                         p->epoch, p->max_epochs);
+    else n += snprintf(line + n, sizeof line - (size_t)n, "epoch %ld", p->epoch);
+    if (p->phase[0]) n += snprintf(line + n, sizeof line - (size_t)n, "  %s", p->phase);
+    if (p->lead[0] && left >= 0) { /* a plan's stage: its time left, then the plan's (before the losses, which its
+                                    * stage's own line gives too, so a narrow terminal cuts those) */
+        n += snprintf(line + n, sizeof line - (size_t)n, "  %s left", CLI_DUR(left));
+        if (p->after >= 0) n += snprintf(line + n, sizeof line - (size_t)n, ", plan %s", CLI_DUR(left + p->after));
+    }
+    if (!isnan(p->loss) && n < (int)sizeof line) n += snprintf(line + n, sizeof line - (size_t)n, "  loss %.5g", p->loss);
+    if (!isnan(p->val) && n < (int)sizeof line) n += snprintf(line + n, sizeof line - (size_t)n, "  val %.5g", p->val);
+    if (!p->lead[0] && n < (int)sizeof line) { /* the run's time so far and left */
+        n += snprintf(line + n, sizeof line - (size_t)n, "  %s", CLI_DUR(p->elapsed));
+        if (left >= 0 && n < (int)sizeof line) snprintf(line + n, sizeof line - (size_t)n, ", %s left", CLI_DUR(left));
+    }
+    prog_put(line);
+}
+
+static void on_progress(const nmzc_progress *p) {
+    char line[320];
+    switch (p->what) {
+    case NMZC_PROGRESS_LINE: prog_line(p); break;
+    case NMZC_PROGRESS_TEXT:
+        if (p->timed) snprintf(line, sizeof line, "  %s%s  %s", p->lead, p->text, CLI_DUR(p->elapsed));
+        else snprintf(line, sizeof line, "  %s%s", p->lead, p->text);
+        prog_put(line);
+        break;
+    case NMZC_PROGRESS_CLEAR:
+        if (g_drawn > 0) {
+            printf("\r%*s\r", g_drawn, "");
+            fflush(stdout); /* before a warning on stderr */
+        }
+        g_drawn = 0;
+        break;
+    default: break;
+    }
+}
+
+/* ------------------------------------------------------------ Ctrl-C
+ *
+ * While the layer runs work that can stop, the first Ctrl-C asks it to (nmzc_request_stop): training stops after
+ * its batch and keeps the model, a generation ends with what it made (both put the default handler back, so a
+ * second Ctrl-C ends the program at once), importance keeps the groups it finished (it stays caught). While a
+ * server's job is followed, Ctrl-C says how to follow it again and ends the program: the job goes on there (only
+ * write(2) and _exit are safe in a signal handler). Otherwise Ctrl-C ends the program. */
+
+static nmzc_ctx *g_ctx;
+static char g_detach_msg[300];
+static int g_kinds[8], g_n_kinds; /* the stoppable work begun and not ended, the innermost last */
+
+static void on_stop_once(int sig) {
+    nmzc_request_stop(g_ctx);
+    signal(sig, SIG_DFL); /* async-signal-safe; Windows puts the default back itself */
+}
+
+static void on_stop_repeat(int sig) {
+#if defined(_WIN32)
+    signal(sig, on_stop_repeat); /* Windows resets it to the default on delivery */
+#else
+    (void)sig;
+#endif
+    nmzc_request_stop(g_ctx);
+}
+
+static void on_detach(int sig) {
+    (void)sig;
+    if (cli_write_fd(2, g_detach_msg, (unsigned)strlen(g_detach_msg)) < 0) { /* nothing more to do */
+    }
+    cli_exit_now(130);
+}
+
+static void catch_kind(int kind) {
+    if (kind == NMZC_STOP_TRAIN || kind == NMZC_STOP_GENERATE) cli_on_sigint(on_stop_once);
+    else if (kind == NMZC_STOP_REPEATS) cli_on_sigint(on_stop_repeat);
+    else if (kind == NMZC_STOP_DETACH) signal(SIGINT, on_detach);
+    else cli_on_sigint(NULL);
+}
+
+static void on_stoppable(const nmzc_event *ev) {
+    if (ev->on) {
+        if (ev->stop == NMZC_STOP_DETACH) {
+            nmzc_session s;
+            nmzc_session_get(g_ctx, &s);
+            /* --json: no message, as before the command layer (a known gap: the stop says nothing then) */
+            snprintf(g_detach_msg, sizeof g_detach_msg, "%s", ev->message && !s.json ? ev->message : "");
+        }
+        if (g_n_kinds < (int)(sizeof g_kinds / sizeof g_kinds[0])) g_kinds[g_n_kinds++] = ev->stop;
+        catch_kind(ev->stop);
+    } else {
+        if (g_n_kinds > 0) g_n_kinds--;
+        catch_kind(g_n_kinds > 0 ? g_kinds[g_n_kinds - 1] : 0); /* the work around it, or the default */
+    }
+}
+
+static void on_event(void *user, const nmzc_event *ev) {
+    (void)user;
+    if (ev->kind == NMZC_EVENT_PROGRESS) on_progress(ev->progress);
+    else if (ev->kind == NMZC_EVENT_STOPPABLE) on_stoppable(ev);
+}
+
+/* ------------------------------------------------------------ the shell */
+
+/* the prompt: coloured on a terminal unless NO_COLOR is set (Windows: VT processing, term.c) */
+static void prompt_text(const nmzc_session *s, char *out, size_t n) {
     int colour = cli_colour();
     const char *on = colour ? "\x1b[1;36m" : "", *model_on = colour ? "\x1b[33m" : "", *off = colour ? "\x1b[0m" : "";
-    if (st->remote.active) /* the server and the current model on it */
-        snprintf(out, n, "%sneuromz@%s:%d%s%s%s%s%s%s> ", on, st->remote.host, st->remote.port, off,
-                 st->remote.model[0] ? "[" : "", model_on, st->remote.model, off, st->remote.model[0] ? "]" : "");
+    if (s->remote) /* the server and the current model on it */
+        snprintf(out, n, "%sneuromz@%s:%d%s%s%s%s%s%s> ", on, s->host, s->port, off, s->model[0] ? "[" : "", model_on,
+                 s->model, off, s->model[0] ? "]" : "");
     else
-        snprintf(out, n, "%sneuromz%s%s%s%s%s%s> ", on, off, st->path ? "[" : "", model_on, st->path ? st->path : "", off,
-                 st->path ? "]" : "");
+        snprintf(out, n, "%sneuromz%s%s%s%s%s%s> ", on, off, s->file ? "[" : "", model_on, s->file ? s->file : "", off,
+                 s->file ? "]" : "");
 }
 
 /* a line of the shell: on a terminal the line editor (Tab completes file names), else a plain line */
-static char *shell_line(const cli_state *st) {
+static char *shell_line(const nmzc_session *s) {
     char p[1400];
-    if (!st->interactive) return cli_read_line(stdin);
-    prompt_text(st, p, sizeof p);
+    if (!s->interactive) return cli_read_line(stdin);
+    prompt_text(s, p, sizeof p);
     if (cli_stdout_is_tty()) return cli_edit_line(p);
     fputs(p, stdout);
     fflush(stdout);
@@ -38,256 +198,100 @@ static char *shell_line(const cli_state *st) {
 
 /* `! CMD`: CMD through the system's shell on this machine (with a server too: never there), its output as it
  * comes (--json: on standard error), then its exit code when it is not 0. Returns 0, or 1 when it failed. */
-static int shell_command(const char *cmd) {
+static int shell_command(const char *cmd, int json) {
     int code;
     while (*cmd == ' ' || *cmd == '\t') cmd++;
-    if (!*cmd) return cli_fail("`! COMMAND` runs COMMAND through the system's shell%s", "");
-    code = cli_shell_run(cmd, cli_json_enabled());
-    if (code < 0) return cli_fail("the system's shell could not run: %s", cmd);
+    if (!*cmd) {
+        fputs("error: ", stderr);
+        fputs("`! COMMAND` runs COMMAND through the system's shell", stderr);
+        fputc('\n', stderr);
+        return 1;
+    }
+    code = cli_shell_run(cmd, json);
+    if (code < 0) {
+        fputs("error: ", stderr);
+        fprintf(stderr, "the system's shell could not run: %s", cmd);
+        fputc('\n', stderr);
+        return 1;
+    }
     if (code) fprintf(stderr, "(exit code %d)\n", code);
     return code != 0;
 }
 
-static int repl(cli_state *st) {
+static int repl(nmzc_ctx *ctx) {
     int errors = 0, first = 1;
-    if (st->interactive) {
+    nmzc_session s;
+    nmzc_session_get(ctx, &s);
+    if (s.interactive) {
         printf("NeuroMZ %s. `help` lists the commands; Ctrl-D quits.\n", NMZ_CLI_VERSION);
-        if (st->remote.active) printf("=> %s\n", cli_remote_server(st));
+        if (s.remote) printf("=> %s\n", s.server_line);
     }
-    while (!st->quit) {
+    while (nmzc_session_get(ctx, &s), !s.quit) {
         char *line, **tok = NULL;
         const char *err = NULL;
-        int n;
-        line = shell_line(st);
+        int n, bang;
+        line = shell_line(&s);
         if (!line) { /* EOF (Ctrl-D or end of a piped script) */
-            if (st->interactive) printf("\n");
+            if (s.interactive) printf("\n");
             break;
         }
         if (first && !strncmp(line, "\xEF\xBB\xBF", 3)) /* a UTF-8 BOM: Windows PowerShell 5.1 writes one into */
             memmove(line, line + 3, strlen(line + 3) + 1); /* files (Set-Content -Encoding utf8) and pipes */
         first = 0;
-        n = line[strspn(line, " \t")] == '!' ? 0 : cli_tokenize(line, &tok, &err);
-        if (n == 0 && line[strspn(line, " \t")] == '!') { /* ! CMD: the rest of the line, as typed, for the shell */
-            if (!st->interactive && st->echo && !cli_json_enabled()) printf("> %s\n", line);
-            if (shell_command(line + strspn(line, " \t") + 1)) errors++;
-            if (!st->interactive && st->marker) {
+        bang = line[strspn(line, " \t")] == '!';
+        n = bang ? 0 : nmzc_split_line(ctx, line, &tok, &err);
+        if (bang) { /* ! CMD: the rest of the line, as typed, for the shell */
+            if (!s.interactive && s.echo && !s.json) printf("> %s\n", line);
+            if (shell_command(line + strspn(line, " \t") + 1, s.json)) errors++;
+            if (!s.interactive && s.marker) {
                 fflush(stderr);
-                printf("%s\n", st->marker);
+                printf("%s\n", s.marker);
             }
             fflush(stdout);
         } else if (n < 0) {
             fprintf(stderr, "error: %s\n", err);
             errors++;
         } else if (n > 0) {
-            cli_expand_home(n, tok); /* ~/data.csv */
-            if (!st->interactive && st->echo && !cli_json_enabled()) /* --echo: the script's lines, like a session */
+            if (!s.interactive && s.echo && !s.json) /* --echo: the script's lines, like a session */
                 printf("> %s\n", line);
-            if (cli_run(st, n, tok) != 0) errors++;
-            if (!st->interactive && st->marker) { /* a program driving the shell knows the command ended */
+            if (nmzc_run(ctx, n, tok) != 0) errors++;
+            if (!s.interactive && s.marker) { /* a program driving the shell knows the command ended */
                 fflush(stderr);
-                printf("%s\n", st->marker);
+                printf("%s\n", s.marker);
             }
             fflush(stdout);
         }
-        cli_free_tokens(tok, n > 0 ? n : 0);
+        nmzc_free_words(tok, n > 0 ? n : 0);
         free(line);
     }
-    if (st->net && st->dirty && st->interactive) printf("(unsaved changes)\n");
+    nmzc_session_get(ctx, &s);
+    if (s.has_model && s.unsaved && s.interactive) printf("(unsaved changes)\n");
     return errors ? 1 : 0;
 }
 
-/* an error before any command ran: on stderr, and with --json the run's error */
-static int early_fail(const char *fmt, ...) {
-    char msg[600];
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(msg, sizeof msg, fmt, ap);
-    va_end(ap);
-    if (cli_json_enabled()) cli_json_run_error(msg, NULL);
-    else fprintf(stderr, "error: %s\n", msg);
-    return 2;
-}
-
 int main(int argc, char **argv) {
-    cli_state st;
-    const char *model = NULL;
-    char **rest, **home = NULL; /* home: the arguments ~ was expanded in (cli_home_path), to free */
-    const char *profile = NULL, *host = NULL, *token = NULL, *user = NULL, *project = NULL, *keep_alive = NULL;
-    const char *kernels = NULL, *gpu_driver = NULL, *device = NULL;
-    int n_rest = 0, i, rc = 0, quiet = 0, ended = 0, verbose = 0, full = 0, explain = 0, version = 0, help = 0;
-    int no_compress = 0;
-    memset(&st, 0, sizeof st);
-    cli_timing_init(); /* NEUROMZ_TIMING=1 */
-    cli_timing("main");
+    nmzc_callbacks cb;
+    nmzc_options o;
+    int rc, shell = 0;
+    memset(&cb, 0, sizeof cb);
+    cb.write = on_write;
+    cb.flush = on_flush;
+    cb.event = on_event;
+    cb.read_line = on_read_line;
+    cb.read_secret = on_read_secret;
+    memset(&o, 0, sizeof o);
+    o.program = "neuromz-cli";
+    o.program_version = NMZ_CLI_VERSION;
+    o.program_build = cli_build_id();
+    o.stdout_terminal = cli_stdout_is_tty();
+    o.stdin_terminal = cli_stdin_is_tty();
+    o.progress = o.stdout_terminal; /* the line in place, on a terminal */
+    if (!(g_ctx = nmzc_create(&cb, &o))) return 2;
     cli_console_init(&argc, &argv);
-    rest = calloc((size_t)argc + 2, sizeof *rest);
-    home = calloc((size_t)argc + 1, sizeof *home);
-    if (!rest || !home) return 2;
-    for (i = 1; i < argc; i++) /* ~/x.csv and @~/list.txt that the shell left (quoted; Windows): as in the shell */
-        if ((home[i] = cli_home_path(argv[i])) != NULL) argv[i] = home[i];
-    for (i = 1; i < argc && strcmp(argv[i], "--"); i++) { /* first --json/--jsonl: every error after is in it */
-        if (!strcmp(argv[i], "--json")) cli_json_enable(CLI_JSON_ONE);
-        if (!strcmp(argv[i], "--jsonl")) cli_json_enable(CLI_JSON_LINES);
-        if (cli_global_kind(argv[i]) == 2) i++;
-    }
-    for (i = 1; i < argc; i++) {
-        const char *a = argv[i], *cmd = n_rest ? rest[0] : NULL;
-        int kind = ended ? 0 : cli_global_kind(a);
-        if (!ended && !strcmp(a, "--")) { /* the end of the global options: the rest is the command's */
-            ended = 1;
-            if (n_rest) rest[n_rest++] = argv[i]; /* kept: the command's own flags end there too (cli_take_flags) */
-            continue;
-        }
-        if (kind && cmd && cli_command_owns(cmd, a)) kind = 0;
-        if (!strcmp(a, "-v") || (!strcmp(a, "--version") && !ended)) {
-            if (n_rest == 0) {
-                version = 1;
-                continue;
-            }
-        }
-        if (kind == 0) {
-            rest[n_rest++] = argv[i];
-            continue;
-        }
-        if (kind == 2 && i + 1 >= argc) {
-            const char *what = !strcmp(a, "-m") || !strcmp(a, "--model") || !strcmp(a, "-o") || !strcmp(a, "--output")
-                                   ? "a file name"
-                               : !strcmp(a, "--device")      ? "auto, cpu or cuda"
-                               : !strcmp(a, "--cpu-kernels") ? "fast or reference"
-                               : !strcmp(a, "--gpu-driver")  ? "native or cudnn"
-                               : !strcmp(a, "--keep-alive")  ? "a duration (30s, 10m, 2h; -1 = the most allowed)"
-                                                             : "a value";
-            rc = early_fail("%s needs %s", a, what);
-            goto done;
-        }
-        if (!strcmp(a, "-m") || !strcmp(a, "--model")) model = argv[++i];
-        else if (!strcmp(a, "-o") || !strcmp(a, "--output")) st.output = argv[++i];
-        else if (!strcmp(a, "--profile")) profile = argv[++i];
-        else if (!strcmp(a, "--host")) host = argv[++i];
-        else if (!strcmp(a, "--token")) token = argv[++i];
-        else if (!strcmp(a, "--user")) user = argv[++i];
-        else if (!strcmp(a, "--project")) project = argv[++i];
-        else if (!strcmp(a, "--keep-alive")) keep_alive = argv[++i];
-        else if (!strcmp(a, "--marker")) st.marker = argv[++i]; /* after each command of a piped shell */
-        else if (!strcmp(a, "--cpu-kernels")) kernels = argv[++i];
-        else if (!strncmp(a, "--cpu-kernels=", 14)) kernels = a + 14;
-        else if (!strcmp(a, "--gpu-driver")) gpu_driver = argv[++i];
-        else if (!strncmp(a, "--gpu-driver=", 13)) gpu_driver = a + 13;
-        else if (!strcmp(a, "--device")) device = argv[++i];
-        else if (!strncmp(a, "--device=", 9)) device = a + 9;
-        else if (!strcmp(a, "--json") || !strcmp(a, "--jsonl")) continue; /* taken above */
-        else if (!strcmp(a, "--verbose")) verbose = 1;
-        else if (!strcmp(a, "--full")) full = 1;
-        else if (!strcmp(a, "--explain")) explain = 1;
-        else if (!strcmp(a, "--ascii")) print_set_ascii(1);
-        else if (!strcmp(a, "--echo")) st.echo = 1;
-        else if (!strcmp(a, "--quiet")) quiet = 1; /* no provenance at all */
-        else if (!strcmp(a, "--no-compress")) no_compress = 1; /* dataset uploads as they are */
-        else if (!strcmp(a, "--help") || !strcmp(a, "-h")) help = 1;
-    }
-    cli_flags_cmdline(verbose, full, explain);
-    if (version || help) { /* `version`, `help [CMD]`: commands, so --json has them as steps */
-        static char k_version[] = "version", k_help[] = "help";
-        if (version || n_rest == 0) {
-            rest[0] = version ? k_version : k_help;
-            n_rest = 1;
-        } else {
-            rest[1] = rest[0];
-            rest[0] = k_help;
-            n_rest = 2;
-        }
-        model = NULL;
-        st.output = NULL;
-        st.oneshot = 1;
-        rc = cli_run(&st, n_rest, rest);
-        goto done;
-    }
-    if (device && cli_device_set(&st, device, 1)) {
-        rc = 2;
-        if (cli_json_enabled()) cli_json_run_error("--device needs auto, cpu or cuda", NULL);
-        goto done;
-    }
-    st.oneshot = n_rest > 0;
-    /* local, or a server: client.conf's default profile, --profile, --host, --token, --user, --project */
-    if (cli_remote_setup(&st, profile, host, token, user, project)) {
-        rc = 2;
-        if (cli_json_enabled()) cli_json_run_error("the client configuration or the server options are wrong", NULL);
-        goto done;
-    }
-    cli_timing("configuration read (%s)", st.remote.active ? cli_remote_where(&st) : "local");
-    if (keep_alive) snprintf(st.remote.keep_alive, sizeof st.remote.keep_alive, "%s", keep_alive);
-    st.remote.quiet = quiet;
-    { /* the CPU kernels (fast or reference): --cpu-kernels, else client.conf's cpu_kernels, else fast */
-        const char *want = kernels ? kernels : cli_conf_cpu_kernels()[0] ? cli_conf_cpu_kernels() : "fast";
-        nmz_cpu_kernels k;
-        if (nmz_cpu_kernels_parse(want, &k) != NMZ_OK) {
-            rc = early_fail("%s%s", kernels ? "--cpu-kernels: " : "client.conf: ", nmz_last_error());
-            goto done;
-        }
-        nmz_cpu_kernels_set(k);
-    }
-    { /* the GPU driver (native or cuDNN): --gpu-driver, else client.conf's gpu_driver, else the
-       * library's native; locally for this process, remotely sent with every request that computes */
-        const char *want = gpu_driver ? gpu_driver : cli_conf_gpu_driver()[0] ? cli_conf_gpu_driver() : NULL;
-        nmz_gpu_driver d = NMZ_GPU_NATIVE;
-        if (want && nmz_gpu_driver_parse(want, &d) != NMZ_OK) {
-            rc = early_fail("%s%s", gpu_driver ? "--gpu-driver: " : "client.conf: ", nmz_last_error());
-            goto done;
-        }
-        if (want) {
-            nmz_gpu_driver_set(d);
-            snprintf(st.remote.gpu_driver, sizeof st.remote.gpu_driver, "%s", want);
-        }
-        if (cli_conf_cudnn_path()[0]) nmz_cudnn_path_set(cli_conf_cudnn_path());
-        if (cli_conf_cuda_module()[0]) nmz_cuda_module_set(cli_conf_cuda_module()); /* before "cuda" is used */
-    }
-    { /* compressed uploads: --no-compress, else client.conf's compress (yes/no) and compress_level (1..19) */
-        const char *cz = cli_conf_compress(), *lv = cli_conf_compress_level();
-        long level = NMZP_ZSTD_LEVEL;
-        st.remote.compress = 1;
-        if (cz[0] && !strcmp(cz, "no")) st.remote.compress = 0;
-        else if (cz[0] && strcmp(cz, "yes")) {
-            rc = early_fail("client.conf: compress is yes or no, not '%s'", cz);
-            goto done;
-        }
-        if (lv[0] && !cli_parse_int(lv, 1, 19, &level)) {
-            rc = early_fail("client.conf: compress_level is 1..19, not '%s'", lv);
-            goto done;
-        }
-        st.remote.compress_level = (int)level;
-        if (no_compress) st.remote.compress = 0;
-    }
-    if (model) {
-        static char k_load[] = "load";
-        char *load_argv[2];
-        load_argv[0] = k_load;
-        load_argv[1] = (char *)model;
-        if (cli_run(&st, 2, load_argv) != 0) {
-            rc = 1;
-            goto done;
-        }
-    }
-    if (n_rest == 0) {
-        if (st.output) fprintf(stderr, "note: -o is for one command; in the shell use `save FILE`\n");
-        st.output = NULL;
-        st.interactive = cli_stdin_is_tty();
-        rc = repl(&st);
-    } else {
-        rc = cli_run(&st, n_rest, rest);
-        if (rc == 0 && st.output) {
-            static char k_save[] = "save";
-            char *save_argv[2];
-            save_argv[0] = k_save;
-            save_argv[1] = (char *)st.output;
-            rc = cli_run(&st, 2, save_argv);
-        }
-    }
-done:
-    cli_json_finish(&st, rc);
-    cli_remote_free(&st);
-    cli_state_free(&st);
-    cli_free_tokens(home, argc);
-    free(rest);
-    cli_timing("exit %d", rc);
+    rc = nmzc_start(g_ctx, argc, argv, &shell);
+    if (shell) rc = repl(g_ctx);
+    rc = nmzc_finish(g_ctx, rc);
+    nmzc_destroy(g_ctx);
+    g_ctx = NULL;
     return rc;
 }
