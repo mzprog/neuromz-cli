@@ -8,6 +8,7 @@
 
 ; cpu_kernels = fast       ; fast (default) or reference: the CPU code
 ; cuda_module = /opt/neuromz ; where the CUDA module is when it is not next to the program (its file or folder)
+; reply_timeout_ms = 600000  ; how long a server's answer is waited for (default 600000: 10 minutes)
 
 ; [gpu]
 ; host = 192.168.1.20      ; or host = 192.168.1.20:6769 — not a URL

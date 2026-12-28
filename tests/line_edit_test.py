@@ -380,5 +380,54 @@ with tempfile.TemporaryDirectory() as d:
           "a coloured prompt: the line wrapped as without colours")
     check(snaps["cl"][1] == name[-10], "a coloured prompt: the cursor where it belongs")
 
+    # keys typed while generate writes are not echoed into its text, and the echo is back after it: when it ends,
+    # and when a second Ctrl-C ends the program
+    with open(os.path.join(d, "run.txt"), "w") as f:
+        f.write("the quick brown fox jumps over the lazy dog. " * 40 + "\n")
+    env = dict(os.environ, NO_COLOR="1", NEUROMZ_CLIENT_CONFIG=os.path.join(d, "client.conf"), HOME=d, TERM="xterm")
+    import subprocess
+    subprocess.run([PROG, "new", "text", "16", "16:embed", "16", "29:out", "--vocab", os.path.join(d, "run.txt"),
+                    "--seed", "1", "-o", os.path.join(d, "run.nmz")], env=env, stdout=subprocess.DEVNULL, check=True)
+
+    def generate(length, sigints):
+        """a generate on a pty, keys typed into it after 0.3 s and SIGINT sent `sigints` times: its output, the
+        pty's echo flag after it, its exit status"""
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve(PROG, [PROG, "-m", os.path.join(d, "run.nmz"), "generate", "the", "--length", str(length),
+                             "--seed", "1"], env)
+        out, t0, typed, sent = b"", time.time(), False, 0
+        while True:
+            r, _, _ = select.select([fd], [], [], 0.05)
+            if not typed and time.time() - t0 > 0.3:
+                os.write(fd, b"QZQZ")
+                typed = True
+            if typed and not sent and sigints and time.time() - t0 > 0.6:
+                for _ in range(sigints):  # one after the other
+                    os.kill(pid, 2)
+                sent = sigints
+            if r:
+                try:
+                    data = os.read(fd, 65536)
+                except OSError:
+                    break
+                if not data:
+                    break
+                out += data
+        _, status = os.waitpid(pid, 0)
+        echo = bool(termios.tcgetattr(fd)[3] & termios.ECHO)
+        os.close(fd)
+        return out, echo, status
+
+    out, echo, status = generate(60000, 0)
+    check(b"QZQZ" not in out and len(out) > 60000, "keys typed during generate stay out of its text")
+    check(echo and status == 0, "the echo is back when generate ends")
+    out, echo, status = generate(1000000, 1)
+    check(b"QZQZ" not in out and b"Stopped (Ctrl-C)" in out and echo and status == 0,
+          "Ctrl-C stops generate, the echo back (status %d)" % status)
+    out, echo, status = generate(1000000, 2)
+    check(b"QZQZ" not in out and echo and (status == 0 or os.WIFSIGNALED(status)),
+          "a second Ctrl-C ends the program, the echo back (status %d)" % status)
+
 print("%d failed" % fails)
 sys.exit(1 if fails else 0)

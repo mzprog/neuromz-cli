@@ -31,6 +31,7 @@ The global options go anywhere on the command line (`neuromz predict 1 0
 | `model` | the model at the end of the run: locally `file` (absolute, when it has one), `params`, `unsaved: true` when it changed since it was read or saved; on a server `name` and `file` (the local file it came from); `null` when there is none |
 | `steps` | one object per command the run did, in order (below) |
 | `error` | only when `ok` is false: the first failure's `message`, and `hint` when the program has one (what to do instead) |
+| `stopped` | only when Ctrl-C stopped the run (below): `true` |
 | `timings` | with `NEUROMZ_TIMING=1`: `[{"at", "step", "what"}]`, seconds since the start and since the previous one |
 
 A step is `{"step": NAME, "ok": BOOL, FIELDS..., "notes": [...]?, "error": {...}?}`:
@@ -46,15 +47,35 @@ file. A run that fails before any step (a bad option, client.conf, a
 command refused before anything is sent) has `"steps": []` and the run's
 `error`.
 
+A key is in an object once; `upload_bytes` and `upload_wire_bytes` are the
+sum over every file the step sent (its data, `--val-file`, ...).
+
+**Ctrl-C.** When Ctrl-C ends the run (the second one in a local command
+that stops at the first, the first one while the run follows a job on a
+server, or a shell waiting for its input) the object is still printed:
+`ok` false, `stopped` true, the steps that ended before it, and `error`
+with what the text mode says (`Stopped (Ctrl-C)`, or for a followed job
+`detached: job jN goes on on server ...`). The exit status is the text
+mode's (130 for a followed job; a local run ends by the signal, as in the
+text mode). A first Ctrl-C that only stops the command early (a local
+`train` keeps the epochs it finished, `generate` the text so far) ends the
+step as usual and prints no such object.
+
+```json
+{"ok": false, "stopped": true, "server": {"host": "127.0.0.1:46087", "profile": "t"}, "model": null, "steps": [],
+ "error": {"message": "detached: job j15 goes on on server 127.0.0.1:46087; `jobs wait j15` follows it again, `jobs show j15` tells where it is"}}
+```
+
 ## The steps, command by command
 
 The examples are real runs (long arrays cut with `"..."`, paths shortened).
 
 ### `load`, `-m FILE`
 
-Locally: `file`, `params`, `inputs`, `outputs`. On a server: `file`, `name`,
-`version`, `uploaded` (`false` when the server held that very file
-already: it is not sent again).
+Locally: `file`, `params`, `inputs`, `outputs`. On a server: `file` (a
+local file sent), `name`, `version`, `params` (a model of the server's),
+`uploaded` (`false` when the server held that very file already: it is not
+sent again).
 
 ```json
 {"ok": true, "server": {"host": "127.0.0.1:41055", "profile": "srv"}, "model": {"name": "xor", "file": "/home/me/xor.nmz"},
@@ -83,10 +104,16 @@ epoch's, and per history entry; absent for other models);
 several bce outputs) and `val_output_accuracy` (on the
 validation set, the kept epoch's; also per history entry); `test` has
 `output_accuracy` too; `train_samples`, `val_samples` and `val_random` (the
-validation rows of items and CSV rows are taken at random); on a server
-also `job`. A local run stopped by Ctrl-C has `history` (the epochs it
-finished), `interrupted` (`true`) and, when `-o FILE` saved the model as
-it is, `file`; the summary fields are left out.
+validation rows of items and CSV rows are taken at random). On a server:
+`upload_bytes` and `upload_wire_bytes` when it sent files, `job` (the job's
+id) and the fields above from the job's result; a training the program
+splits into stages (a plan): `jobs` (the stages' ids), each stage's
+`{"type", "state"}` under its id and `succeeded`, as `jobs wait`, and
+then `jobs` a second time, the count (the one key that is twice in an
+object: a reader that keeps the last sees the count). A local run stopped
+by Ctrl-C has `history` (the epochs it finished), `interrupted` (`true`)
+and, when `-o FILE` saved the model as it is, `file`; the summary fields
+are left out.
 
 ```json
 {"step": "train", "ok": true, "history": [{"epoch": 1, "loss": 0.000985243, "accuracy": 1, "val_loss": null,
@@ -110,7 +137,8 @@ in that order, when the model names them; with `--out FILE`: `file`,
 
 One sample: `outputs`. `--rows FILE`: `rows` (an array of outputs per
 line). `--data FILE`: `rows` (the count) and, with `--out FILE`, `file`
-and `bytes`.
+and `bytes`; on a server also `upload_bytes` and `upload_wire_bytes` when
+it sent the file.
 
 ```json
 {"step": "predict", "ok": true, "file": "/home/me/p.csv", "bytes": 55, "rows": 4}
@@ -156,25 +184,42 @@ event with `type`, `layer`, and only what applies (`time_step`, `detail`,
 * `show attention`: `characters`, `window`, `layer`, `head`
 * `show importance`: `samples`, `repeats`, `base_loss`, `scale_ratio`,
   `groups` (`rank`, `name`, `inputs`, `delta`, `ci95`, `weight_rms`,
-  `verdict`, `no_effect`, `repeats`?, `targets`?), `seeds`?, `target_base`?
+  `verdict`, `no_effect`, `repeats`?, `targets`?, `targets_ci95`?), `seeds`?, `target_base`?
 * `show device`: `device`, `ready`, `requested`; with `--full` also
-  `cpu_kernels`, `cpu_isa`, `gpu_driver`?, `cudnn`?
-* `show server`: `server`, `version`, `uptime_s`, `user`, `role`,
-  `usage_bytes`, `limits` (those in force for you); with `--full`, or for
-  an admin, the server's limits, caches and capabilities
+  `cpu_kernels`, `cpu_isa`, `gpu_driver`?, `cudnn`?, `protocol`. On a
+  server: `device`, `ready`; with `--full` also `gpu_thread_states`?,
+  `gpu_held_mb`?, `server_gpu_driver`?, `server_cudnn`?,
+  `server_cpu_kernels`?, `gpu_released`?, `protocol` (the one both sides
+  speak)
+* `show server`: `server`, `version`, `uptime_s`, `user`, `role` and
+  `role_project` (when you have a role in a project), `usage_bytes`,
+  `limits` (those in force for you)
+* `show server --full`, or for an admin: every field of its text:
+  `server_build`, `server`, `version`, `protocol`, `library`,
+  `library_build`, `uptime_s`, `auth_mode`, `user`, `auth`, `token` (the
+  token's name, when you came with one), `project` (your default),
+  `role` and `role_project`?, `limits` (the server's), `datasets_mb` and
+  `datasets` (the server's object: `mb`, `peak_mb`, `held`,
+  `available_mb`, ...), `model_cache_models`, `model_cache_mb` and
+  `model_cache` (`models`, `in_use`, `mb`, `limit_mb`, `idle_minutes`,
+  `hits`, `misses`, ...), `authentication` (`mode`, `methods`,
+  `password_iterations`, `max_failures`, `lockout_s`), `settings`
+  (`project`, `values`: each setting in force and where it comes from),
+  `capabilities`, and `lacks` (the capabilities this program uses that
+  the server lacks) when there are some
 
 ```json
 {"step": "show server", "ok": true, "server": "neuromz-server", "version": "2.1.0", "uptime_s": 146, "user": "trainer",
- "role": "trainer", "usage_bytes": 106587, "limits": {"max_concurrent_jobs": 2, "max_queued_jobs": 16, "max_epochs": 10000,
- "max_keep_alive_minutes": 240}}
+ "role": "trainer", "role_project": "default", "usage_bytes": 106587, "limits": {"max_concurrent_jobs": 2,
+ "max_queued_jobs": 16, "max_epochs": 10000, "max_keep_alive_minutes": 240}}
 ```
 
 ### `generate`, `chat`
 
-`generate`: one running text: `text` (and `cached_tokens` in a shell
-session); several (`--count`): `texts` (`seed`, `text`); a line-per-item
+`generate`: one running text: `seed`, `text` (the whole text, the
+prime and every token after it) and, locally, `cached_tokens`; several (`--count`): `texts` (`seed`, `text`); a line-per-item
 model: `items` (`text`, `known`). A diffusion model: `seed` and `files` (the PNGs written, in order). With `--out` or `--run`: `outputs`, one per result (`n`,
-`file`: the file written, `run_exit`: the command's exit code, -1 when none ran). `chat --say`: the turns (`user`, `agent`, `cached`: positions of the prompt the session's cache gave).
+`file`: the file written, `run_exit`: the command's exit code, -1 when none ran). `chat --say`: `turns` (`user`, `agent`, `cached`: positions of the prompt the session's cache gave); a turn that fails is not in `turns`: the chat goes on to the next prompt, and the step is `ok` false with the first failure's `error`.
 `set` and `show` of a text model: `chat` (`user`, `agent`: the turn format, `""` = none).
 `preset list`: `presets` (`name`, `summary`: the file's first comment, `args`, `newer_shipped`: an edited copy while the program ships another version); `preset show`: `summary`,
 `args`, `training` (the model's training settings, as `show`'s); `preset restore`: `restored` (the names written).
@@ -212,8 +257,11 @@ gradient at the first step).
 
 The lists hold the server's objects as they are (PROTOCOL §13):
 `models list`: `models`; `datasets list`: `datasets`; `jobs list`:
-`jobs`; `batch list` and `show progress-status`: `batches`; `project
-list`: `projects`; `user list`: `users`; `token list`: `tokens`. `jobs
+`jobs`; `batch list`: `batches`; `show progress-status`: `batches` and
+`jobs`; `project list`: `projects`; `user list`: `users` (every user: the
+program reads the server's pages until the last); `token list`: `tokens`.
+`user show NAME`: `user`; `project show NAME`: `project`. `batch create`:
+`batch` (its id). `jobs
 show ID`: `job` (a running importance job's has `partial`: the groups finished so far). `jobs
 prune`: `pruned` (`deleted`, `batches`, `followed`, `dry_run`). `quota show`, `retention show`, `settings show`:
 `level`, `target`, `settings`, `usage`?. `models delete` and `datasets
@@ -222,8 +270,15 @@ delete`: `deleted` (every name deleted: a model's saved versions too);
 went back to a version. `models rename`: `model` (the new name), `renamed`
 (`from`, `to` for the model and each version). `datasets upload`: `datasets` (`file`, `name`,
 `upload_bytes`?, `upload_wire_bytes`?, `ok`). A job run with `--detach`:
-`job`, `state`, `detached`, and `error` when it failed while it prepared. `jobs wait`: `jobs`, `succeeded`, and the
-fields of what each job made. `jobs cancel`: `jobs`, `cancelled`, and for each job cancelled its `job` under its id. `release`: `freed_mb`, `held_mb`,
+`job` (the job object, as `jobs show` gives it; a plan's last stage, with
+`jobs`, the stages' ids, before it), `state`, `detached`, `batch` when it
+is in one, and `error` when it failed while it prepared. **Changed in
+2.3.0, and scripts must follow it:** `job` was the job's id, a string
+(`"job": "j5"`); it is the object now, its id in `job.id`. `jobs wait`:
+each job's `{"type", "state"}` under its id, `succeeded`, `jobs` (the
+count), and the fields of what each job made. `jobs output ID`: no fields
+(the rows go to standard output); with `--out FILE`: `file`, `bytes` (it
+goes on from the part an interrupted run left in `FILE.part`). `jobs cancel`: `jobs`, `cancelled`, and for each job cancelled its `job` under its id. `release`: `freed_mb`, `held_mb`,
 `context_released`.
 
 ```json
@@ -256,7 +311,18 @@ $ printf 'load xor.nmz\npredict 1 1\n' | neuromz --jsonl
 ```
 
 A failure outside every step (a bad option) is one line `{"ok": false,
+"error": {...}}`; Ctrl-C (above) one line `{"ok": false, "stopped": true,
 "error": {...}}`.
+
+## Changes in 2.3.0
+
+`show server` (`--full`, or an admin's), `user show` and `project show`
+have every field of their text; `user list` has every user (it stopped at
+1000); a job run with `--detach` has the job object in `job` (it was the
+id: **a script that read it as the id reads `job.id` now**);
+Ctrl-C prints the `stopped` object (it printed nothing); `upload_bytes`
+and `upload_wire_bytes` are in a step once, their sum (a step that sent
+two files had each twice).
 
 ## Changes from 2.0.0
 

@@ -22,6 +22,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the plan waits): "paused: it failed (CODE): MESSAGE (`jobs resume ID` runs
   it again, `jobs cancel ID` cancels it and the jobs after it)". `help jobs`
   says so.
+- `models grow --add N` takes any number of blocks (it stopped at 1000): the
+  memory the new blocks take is checked before they are made. A server built
+  before this round still refuses more than 1000 and says so.
+- client.conf's `reply_timeout_ms` sets how long a server's answer is waited
+  for (the default, 600000, is the time it was fixed at).
+
+### Fixed
+
+- **A change that scripts must follow:** under `--json` and `--jsonl`, a
+  job run with `--detach` writes `job` as the job object, as `jobs show`
+  does (`"job": {"id": "j5", "state": "queued", ...}`), not as the id
+  string (`"job": "j5"`). A script that read `job` as the id reads
+  `job.id` now.
+- `--json`: `show server` (`--full`, or an admin's), `user show` and
+  `project show` have every field their text shows; a step
+  that sent two files (the data and `--val-file`) had `upload_bytes` and
+  `upload_wire_bytes` twice: once now, their sum. docs/JSON.md says what
+  every command writes.
+- Ctrl-C that ends a run under `--json` or `--jsonl` prints an object that
+  says the run was stopped (`"stopped": true`), with the text mode's exit
+  code; it printed nothing.
+- `user list` lists every user (it stopped at 1000).
+- Ctrl-C stops an upload at once while it waits to try again after a lost
+  connection.
+- `jobs output ID --out FILE` goes on from where an interrupted run stopped
+  (the part it left in `FILE.part`), against a server with
+  `download-resume`; it started again from zero.
+- `chat`: a turn that fails is said, and the chat goes on to the next
+  prompt; it stopped there.
+- Keys typed while `generate` writes its text no longer appear in it.
 
 ## 2.2.0 — 2026-12-21
 

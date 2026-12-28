@@ -6,6 +6,7 @@
  *   UTF-8 console        (the terminal's own)     SetConsoleOutputCP(CP_UTF8)
  *   UTF-8 argv           (already UTF-8)          GetCommandLineW → UTF-8
  *   a password           termios, no echo         _getwch
+ *   no echo of keys      termios ~ECHO            SetConsoleMode ~ENABLE_ECHO_INPUT
  *   Ctrl-C               sigaction                signal
  *   `! CMD`              system (sh -c)           _wsystem (cmd.exe /c) on the UTF-16 line
  *
@@ -183,6 +184,44 @@ void cli_on_sigint(void (*fn)(int)) {
 #endif
 }
 
+
+/* the echo turned off by cli_echo(0), and the terminal's settings to put back */
+static volatile sig_atomic_t g_echo_off;
+#if defined(_WIN32)
+static DWORD g_echo_mode;
+#elif defined(NMZ_POSIX)
+static struct termios g_echo_tio;
+#endif
+
+void cli_echo(int on) {
+    if (!on && !g_echo_off) {
+#if defined(_WIN32)
+        HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+        if (_isatty(_fileno(stdin)) && GetConsoleMode(in, &g_echo_mode) &&
+            SetConsoleMode(in, g_echo_mode & ~(DWORD)ENABLE_ECHO_INPUT))
+            g_echo_off = 1;
+#elif defined(NMZ_POSIX)
+        struct termios quiet;
+        if (isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &g_echo_tio) == 0) {
+            quiet = g_echo_tio;
+            quiet.c_lflag &= ~(tcflag_t)ECHO;
+            if (tcsetattr(STDIN_FILENO, TCSANOW, &quiet) == 0) g_echo_off = 1; /* (what was typed stays to be read) */
+        }
+#endif
+    } else if (on) {
+        cli_echo_back();
+    }
+}
+
+void cli_echo_back(void) {
+    if (!g_echo_off) return;
+#if defined(_WIN32)
+    SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), g_echo_mode);
+#elif defined(NMZ_POSIX)
+    tcsetattr(STDIN_FILENO, TCSANOW, &g_echo_tio); /* (async-signal-safe) */
+#endif
+    g_echo_off = 0;
+}
 
 int cli_is_dir(const char *path) {
 #if defined(_WIN32)

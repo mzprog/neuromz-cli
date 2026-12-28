@@ -184,7 +184,8 @@ The first six rules are the same in every NeuroMZ repository.
   `--token` override.
 - **`--host H` without `--profile`** uses only the command line and client.conf's top-level keys
   (the program's preferences `cpu_kernels`, `gpu_driver`, `cudnn_path`, `cuda_module`, `compress`,
-  `compress_level`), never a profile, whose token would go to another server. All but `cuda_module`
+  `compress_level`, `reply_timeout_ms`: how long a server's answer is waited for, default 600000),
+  never a profile, whose token would go to another server. All but `cuda_module`
   may also sit in a profile; a command-line flag wins.
 - **No password is written down.** With `user = NAME` it comes from `password_command` (its first
   output line, e.g. `pass show neuromz/alice`), else the variable `password_env` names (default

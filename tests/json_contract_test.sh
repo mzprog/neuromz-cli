@@ -37,8 +37,14 @@ cat >"$T/check.py" <<'EOF'
 import json, sys
 want, path = sys.argv[1], sys.argv[2]
 text = open(path, encoding="utf-8").read()
+def once(pairs): # the upload counts once in an object (round 4a, item 9)
+    keys = [k for k, _ in pairs]
+    for k in ("upload_bytes", "upload_wire_bytes"):
+        if keys.count(k) > 1:
+            sys.exit("the key %r twice in an object" % k)
+    return dict(pairs)
 try:
-    d = json.loads(text)
+    d = json.loads(text, object_pairs_hook=once)
 except ValueError as e:
     sys.exit("not one JSON object: %s: %r" % (e, text[:300]))
 if not isinstance(d, dict):
@@ -167,6 +173,35 @@ else
     echo "FAIL --jsonl: $(cat "$T/why")"
     fails=$((fails + 1))
 fi
+# Ctrl-C while a --json shell waits for its next line: the stopped object with the steps that ended (round 4a,
+# item 6; POSIX). Python starts it with Ctrl-C's default (a background job of sh ignores it, and so does the
+# program then)
+if [ -z "$(command -v cygpath)" ]; then
+    count=$((count + 1))
+    if why=$("$PY" - "$B" 2>&1 <<'PYEOF'
+import json, signal, subprocess, sys, time
+p = subprocess.Popen([sys.argv[1], "--json"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                     preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+p.stdin.write(b"load xor.nmz\npredict 1 1\n")
+p.stdin.flush()
+time.sleep(2)
+p.send_signal(signal.SIGINT)
+out = p.stdout.read()
+rc = p.wait()
+p.stdin.close()
+d = json.loads(out)
+if d.get("ok") is not False or d.get("stopped") is not True or [s["step"] for s in d["steps"]] != ["load", "predict"]:
+    sys.exit("%r" % d)
+if d["error"]["message"] != "Stopped (Ctrl-C)" or not d["model"] or rc != -signal.SIGINT:
+    sys.exit("exit %d: %r" % (rc, d))
+PYEOF
+    ); then
+        echo "ok   a --json shell, Ctrl-C: the stopped object with its 2 steps, ended by the signal"
+    else
+        echo "FAIL a --json shell, Ctrl-C: $why"
+        fails=$((fails + 1))
+    fi
+fi
 
 # --- the server's commands (a server of the test's own)
 if [ -n "$SRV" ] && [ -f "$SRV" ]; then
@@ -208,6 +243,83 @@ EOF
     else
         echo "FAIL --profile srv train --val: $why"
         fails=$((fails + 1))
+    fi
+    # a step that uploads two files (the data and --val-file): upload_bytes once, their sum (round 4a, item 9)
+    cp xor.csv tr2.csv && printf '0,0,0\n' >>tr2.csv
+    cp xor.csv val.csv && printf '1,1,0\n' >>val.csv
+    run ok --profile srv -m jx train tr2.csv --val-file val.csv --epochs 2
+    # show server's text fields in its JSON (round 4a, item 1)
+    count=$((count + 1))
+    "$B" --json --profile srv show server >"$T/out" 2>"$T/err"
+    if why=$("$PY" - "$T/out" 2>&1 <<'PYEOF'
+import json, sys
+st = json.load(open(sys.argv[1], encoding="utf-8"))["steps"][0]
+want = ["server", "version", "protocol", "library", "library_build", "uptime_s", "auth_mode", "user", "auth",
+        "limits", "datasets", "model_cache", "authentication", "settings", "capabilities"]
+missing = [k for k in want if k not in st]
+if missing:
+    sys.exit("missing %s" % missing)
+PYEOF
+    ); then
+        echo "ok   --profile srv show server: every field of its text"
+    else
+        echo "FAIL --profile srv show server: $why"
+        fails=$((fails + 1))
+    fi
+    # --detach: the job object, as jobs show writes it (round 4a, item 5)
+    "$PY" -c 'import sys
+print("x1,x2,y")
+for i in range(20000): print("%d,%d,%d" % (i % 2, i // 2 % 2, i % 3 == 0))' >long.csv
+    count=$((count + 1))
+    "$B" --json --profile srv -m jx train long.csv --epochs 10000 --detach >"$T/out" 2>"$T/err"
+    JOB=$("$PY" -c 'import json, sys
+j = json.load(open(sys.argv[1], encoding="utf-8"))["steps"][-1].get("job")
+print(j.get("id", "") if isinstance(j, dict) else j or "")' "$T/out" 2>/dev/null)
+    if why=$("$PY" - "$T/out" 2>&1 <<'PYEOF'
+import json, sys
+st = json.load(open(sys.argv[1], encoding="utf-8"))["steps"][-1]
+j = st.get("job")
+if not isinstance(j, dict) or not j.get("id") or "state" not in j or "model" not in j or st.get("detached") is not True:
+    sys.exit("job %r" % (j,))
+PYEOF
+    ); then
+        echo "ok   --profile srv train --detach: the job object"
+    else
+        echo "FAIL --profile srv train --detach: $why"
+        fails=$((fails + 1))
+    fi
+    # Ctrl-C while a job is followed: one object that says the run was stopped, with the text mode's exit code
+    # (130); --jsonl: one line of it (round 4a, item 6)
+    if [ -n "$JOB" ]; then
+        for mode in --json --jsonl; do
+            count=$((count + 1))
+            "$B" "$mode" --profile srv jobs wait "$JOB" >"$T/out" 2>"$T/err" &
+            p=$!
+            sleep 2
+            kill -INT "$p"
+            wait "$p"
+            rc=$?
+            if why=$("$PY" - "$T/out" "$mode" "$rc" 2>&1 <<'PYEOF'
+import json, sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+if sys.argv[3] != "130":
+    sys.exit("exit code %s" % sys.argv[3])
+if len(lines) != 1:
+    sys.exit("%d lines" % len(lines))
+d = json.loads(lines[0])
+if d.get("ok") is not False or d.get("stopped") is not True or not d.get("error", {}).get("message"):
+    sys.exit("%r" % d)
+if sys.argv[2] == "--json" and "steps" not in d:
+    sys.exit("no steps: %r" % d)
+PYEOF
+            ); then
+                echo "ok   --profile srv $mode jobs wait, Ctrl-C: the stopped object, 130"
+            else
+                echo "FAIL --profile srv $mode jobs wait, Ctrl-C: $why"
+                fails=$((fails + 1))
+            fi
+        done
+        "$B" --profile srv jobs cancel "$JOB" >/dev/null 2>&1
     fi
     run ok --profile srv -m xor.nmz predict 1 1
     run ok --profile srv -m xor.nmz predict 1 1          # the same file: not uploaded again

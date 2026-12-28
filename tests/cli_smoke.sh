@@ -691,7 +691,7 @@ check 0 "^Model $T/gr.nmz: 1 block added$" "$B" models grow "$T/gr.nmz" --add 1
 cp "$T/out" "$T/gr.out"
 check 0 "block 16 x3 " cat "$T/gr.out"
 check 0 "^Trained" "$B" -m "$T/gr.nmz" train examples/names_en.txt --limit 300 --epochs 1
-check 1 "^error: --add N: the blocks to add, 1 .. 1000, not '0'$" "$B" -m "$T/gr.nmz" models grow --add 0
+check 1 "^error: --add N: the blocks to add, 1 or more, not '0'$" "$B" -m "$T/gr.nmz" models grow --add 0
 check 1 "exists$" "$B" -m "$T/gr.nmz" models grow --add 1 --as "$T/gr2.nmz"
 check 1 "no Transformer blocks" "$B" -m "$T/n.nmz" models grow --add 1
 # 2.2: without --seed a new seed each run (--verbose prints it, and --seed N repeats it)
@@ -1469,7 +1469,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "block 16 x5 " cat "$T/sgr.out"
     check 1 "already\|exists\|conflict" "$B" --profile srv models grow sm-gr --add 1 --as sm-gr2
     check 1 "no Transformer blocks" "$B" --profile srv models grow sm-xor --add 1
-    check 1 "^error: --add N: the blocks to add, 1 .. 1000, not '0'$" "$B" --profile srv models grow sm-gr --add 0
+    check 1 "^error: --add N: the blocks to add, 1 or more, not '0'$" "$B" --profile srv models grow sm-gr --add 0
     check 0 "^Trained" "$B" --profile srv -m sm-gr2 train examples/names_en.txt --limit 300 --epochs 1
     check 0 "Deleted model sm-gr2" "$B" --profile srv models delete sm-gr2
     check 0 "Deleted model sm-gr" "$B" --profile srv models delete sm-gr

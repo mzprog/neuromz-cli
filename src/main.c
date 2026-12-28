@@ -116,15 +116,106 @@ static void on_progress(const nmzc_progress *p) {
  * its batch and keeps the model, a generation ends with what it made (both put the default handler back, so a
  * second Ctrl-C ends the program at once), importance keeps the groups it finished (it stays caught). While a
  * server's job is followed, Ctrl-C says how to follow it again and ends the program: the job goes on there (only
- * write(2) and _exit are safe in a signal handler). Otherwise Ctrl-C ends the program. */
+ * write(2) and _exit are safe in a signal handler). Otherwise Ctrl-C ends the program.
+ * --json and --jsonl: where Ctrl-C ends the program, it writes first an object that says the run was stopped
+ * (nmzc_stopped_json, made beforehand), and ends it as without them (130 when a job was followed). */
 
 static nmzc_ctx *g_ctx;
 static char g_detach_msg[300];
 static int g_kinds[8], g_n_kinds; /* the stoppable work begun and not ended, the innermost last */
+static int g_json;                /* 1: --json, 2: --jsonl (as nmzc_start takes them) */
+static int g_int_ignored;         /* SIGINT was ignored when the program started (a script's background job) */
+/* what Ctrl-C writes under them: --jsonl its line; --json the run's object with "steps": [] (cut where its steps
+ * go) and the steps so far, kept as they end (the whole object again after each step would cost the square of a
+ * long run's steps). A handler may read them at any time: a step is linked in only once it is whole, and the
+ * object before is kept */
+typedef struct stop_obj {
+    char *s;
+    size_t cut; /* after "steps": [ */
+} stop_obj;
+typedef struct stop_step {
+    char *s;
+    struct stop_step *volatile next;
+} stop_step;
+static stop_obj *volatile g_stop_json;
+static stop_obj *g_stop_before;
+static stop_step *volatile g_steps;
+static stop_step *g_steps_last;
+
+static void stop_obj_free(stop_obj *o) {
+    if (o) free(o->s);
+    free(o);
+}
+
+static void stop_json_make(const char *message) {
+    stop_obj *now, *was;
+    char *at;
+    if (!g_json || !(now = calloc(1, sizeof *now))) return;
+    now->s = nmzc_stopped_json(g_ctx, g_json == 2 ? 1 : 2, message ? message : "Stopped (Ctrl-C)");
+    at = now->s && g_json == 1 ? strstr(now->s, "\"steps\": [") : NULL;
+    now->cut = at ? (size_t)(at - now->s) + strlen("\"steps\": [") : 0;
+    if (!now->s || (g_json == 1 && !at)) {
+        stop_obj_free(now);
+        return;
+    }
+    was = g_stop_json;
+    g_stop_json = now;
+    stop_obj_free(g_stop_before);
+    g_stop_before = was;
+}
+
+static void stop_json_step(const char *step) { /* --json: a step that ended, kept for the object */
+    stop_step *n;
+    size_t len = step ? strlen(step) : 0;
+    if (g_json != 1 || !len || !(n = calloc(1, sizeof *n))) return;
+    if (!(n->s = malloc(len + 1))) {
+        free(n);
+        return;
+    }
+    memcpy(n->s, step, len + 1);
+    if (g_steps_last) g_steps_last->next = n;
+    else g_steps = n;
+    g_steps_last = n;
+}
+
+static void put_fd1(const char *s, size_t n) {
+    if (n && cli_write_fd(1, s, (unsigned)n) < 0) { /* nothing more to do */
+    }
+}
+
+static void stop_json_write(void) {
+    const stop_obj *o = g_stop_json;
+    const stop_step *k;
+    if (!o || !o->s) return;
+    if (!o->cut) { /* --jsonl: the line */
+        put_fd1(o->s, strlen(o->s));
+        return;
+    }
+    put_fd1(o->s, o->cut);
+    for (k = g_steps; k; k = k->next) {
+        if (k != g_steps) put_fd1(", ", 2);
+        put_fd1(k->s, strlen(k->s));
+    }
+    put_fd1(o->s + o->cut, strlen(o->s + o->cut));
+}
+
+/* Ctrl-C that ends the program: the terminal's echo back (cli_echo), --json's object, then the end Ctrl-C gives
+ * without a handler */
+static void on_end(int sig) {
+    cli_echo_back();
+    if (g_json) stop_json_write();
+#if defined(_WIN32)
+    (void)sig;
+    cli_exit_now((int)0xC000013A); /* STATUS_CONTROL_C_EXIT, as the console's own Ctrl-C */
+#else
+    signal(sig, SIG_DFL);
+    raise(sig); /* (delivered when the handler returns) */
+#endif
+}
 
 static void on_stop_once(int sig) {
     nmzc_request_stop(g_ctx);
-    signal(sig, SIG_DFL); /* async-signal-safe; Windows puts the default back itself */
+    signal(sig, on_end); /* async-signal-safe; the next Ctrl-C ends the program */
 }
 
 static void on_stop_repeat(int sig) {
@@ -138,7 +229,9 @@ static void on_stop_repeat(int sig) {
 
 static void on_detach(int sig) {
     (void)sig;
-    if (cli_write_fd(2, g_detach_msg, (unsigned)strlen(g_detach_msg)) < 0) { /* nothing more to do */
+    cli_echo_back();
+    if (g_json) stop_json_write();
+    else if (cli_write_fd(2, g_detach_msg, (unsigned)strlen(g_detach_msg)) < 0) { /* nothing more to do */
     }
     cli_exit_now(130);
 }
@@ -147,7 +240,7 @@ static void catch_kind(int kind) {
     if (kind == NMZC_STOP_TRAIN || kind == NMZC_STOP_GENERATE) cli_on_sigint(on_stop_once);
     else if (kind == NMZC_STOP_REPEATS) cli_on_sigint(on_stop_repeat);
     else if (kind == NMZC_STOP_DETACH) signal(SIGINT, on_detach);
-    else cli_on_sigint(NULL);
+    else cli_on_sigint(g_json && !g_int_ignored ? on_end : NULL);
 }
 
 static void on_stoppable(const nmzc_event *ev) {
@@ -155,13 +248,26 @@ static void on_stoppable(const nmzc_event *ev) {
         if (ev->stop == NMZC_STOP_DETACH) {
             nmzc_session s;
             nmzc_session_get(g_ctx, &s);
-            /* --json: no message, as before the command layer (a known gap: the stop says nothing then) */
+            /* --json: the message in the object Ctrl-C writes (its blank lines and brackets left out) */
             snprintf(g_detach_msg, sizeof g_detach_msg, "%s", ev->message && !s.json ? ev->message : "");
+            if (s.json) {
+                char m[300];
+                size_t n;
+                const char *at = ev->message ? ev->message : "";
+                while (*at == '\n' || *at == '(') at++;
+                snprintf(m, sizeof m, "%s", at);
+                n = strlen(m);
+                while (n > 0 && (m[n - 1] == '\n' || m[n - 1] == ')')) m[--n] = '\0';
+                stop_json_make(m);
+            }
         }
+        if (ev->stop == NMZC_STOP_GENERATE) cli_echo(0); /* keys typed while it writes stay out of the text */
         if (g_n_kinds < (int)(sizeof g_kinds / sizeof g_kinds[0])) g_kinds[g_n_kinds++] = ev->stop;
         catch_kind(ev->stop);
     } else {
         if (g_n_kinds > 0) g_n_kinds--;
+        if (ev->stop == NMZC_STOP_DETACH) stop_json_make(NULL);
+        if (ev->stop == NMZC_STOP_GENERATE) cli_echo(1);
         catch_kind(g_n_kinds > 0 ? g_kinds[g_n_kinds - 1] : 0); /* the work around it, or the default */
     }
 }
@@ -170,6 +276,10 @@ static void on_event(void *user, const nmzc_event *ev) {
     (void)user;
     if (ev->kind == NMZC_EVENT_PROGRESS) on_progress(ev->progress);
     else if (ev->kind == NMZC_EVENT_STOPPABLE) on_stoppable(ev);
+    else if (ev->kind == NMZC_EVENT_STEP) { /* the step for the object, and its server and model as they are now */
+        stop_json_step(ev->step_json);
+        stop_json_make(NULL);
+    }
 }
 
 /* ------------------------------------------------------------ the shell */
@@ -289,10 +399,31 @@ int main(int argc, char **argv) {
     o.progress = o.stdout_terminal; /* the line in place, on a terminal */
     if (!(g_ctx = nmzc_create(&cb, &o))) return 2;
     cli_console_init(&argc, &argv);
+    {
+        void (*was)(int) = signal(SIGINT, SIG_IGN); /* (how it came: an ignored Ctrl-C stays ignored) */
+        g_int_ignored = was == SIG_IGN;
+        signal(SIGINT, was);
+    }
+    if ((g_json = nmzc_args_json(argc, argv)) != 0) { /* --json or --jsonl: Ctrl-C writes its object */
+        stop_json_make(NULL);
+        if (!g_int_ignored) cli_on_sigint(on_end);
+    }
     rc = nmzc_start(g_ctx, argc, argv, &shell);
     if (shell) rc = repl(g_ctx);
     rc = nmzc_finish(g_ctx, rc);
+    cli_on_sigint(NULL);
+    cli_echo(1);
     nmzc_destroy(g_ctx);
     g_ctx = NULL;
+    stop_obj_free(g_stop_json);
+    stop_obj_free(g_stop_before);
+    g_stop_json = g_stop_before = NULL;
+    while (g_steps) {
+        stop_step *n = g_steps->next;
+        free(g_steps->s);
+        free(g_steps);
+        g_steps = n;
+    }
+    g_steps_last = NULL;
     return rc;
 }

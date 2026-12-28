@@ -20,6 +20,10 @@ int cli_home_dir(char *out, size_t n); /* HOME / USERPROFILE; 0 = found */
 /* Windows: UTF-8 console output and UTF-8 argv; elsewhere nothing */
 void cli_console_init(int *argc, char ***argv);
 void cli_on_sigint(void (*fn)(int)); /* SIGINT's handler, kept; NULL = the default */
+/* the terminal's echo of typed keys: off while a command writes (keys typed ahead stay out of its output), on
+ * again after; nothing when standard input is not a terminal. cli_echo_back is safe in a signal handler */
+void cli_echo(int on);
+void cli_echo_back(void);
 /* a password from the terminal without echo, else a line of stdin; 0 = ok */
 int cli_read_password(const char *prompt, char *out, size_t n);
 /* an environment variable as UTF-8 (Windows: not the ANSI code page); 0 = set and not empty */
