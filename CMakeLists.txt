@@ -29,7 +29,7 @@ if(NOT NMZ_CLI_VERSION_STRING MATCHES "^${PROJECT_VERSION}(-|$)")
   message(FATAL_ERROR "NMZ_CLI_VERSION_STRING (${NMZ_CLI_VERSION_STRING}) does not match VERSION ${PROJECT_VERSION}")
 endif()
 
-set(NMZ_LIBRARY_REF "4214157ba5cd345c5b25e9b577f8c064bf499b46" CACHE STRING
+set(NMZ_LIBRARY_REF "09d51cb25b23baa2c21b7a0e57bde8eb8b4e8480" CACHE STRING
     "Commit of the NeuroMZ library fetched from GitHub (a full SHA on its 2.3.0-dev; a branch or tag to try one)")
 set(NMZ_LIBRARY_REPO "https://github.com/mzprog/neuromz.git" CACHE STRING "Git URL of the NeuroMZ library")
 set(NMZ_LOCAL_PATH "" CACHE PATH "Use a local checkout of the library instead of fetching it (e.g. ../neuromz)")
@@ -42,7 +42,7 @@ set(NMZP_REF "5a037f138db5a472c0291331b1bd652df42d13db" CACHE STRING
     "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 2.3.0-dev; a branch or tag to try one)")
 set(NMZP_REPO "https://github.com/mzprog/neuromz-protocol.git" CACHE STRING "Git URL of neuromz-protocol")
 set(NMZP_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-protocol instead (e.g. ../neuromz-protocol)")
-set(NMZ_CLIENT_REF "cf77a8f15db37429e2d11e85cc4403cca5e8c66a" CACHE STRING
+set(NMZ_CLIENT_REF "4d630736deca93a4bc8e0d1e93b362a1710b697a" CACHE STRING
     "Commit of neuromz-client fetched from GitHub (a full SHA on its 2.0.0-dev; a branch or tag to try one)")
 set(NMZ_CLIENT_REPO "https://github.com/mzprog/neuromz-client.git" CACHE STRING "Git URL of neuromz-client")
 set(NMZ_CLIENT_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-client instead (e.g. ../neuromz-client)")

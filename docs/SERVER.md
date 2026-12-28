@@ -387,9 +387,10 @@ only (mode 600, or the access list on Windows): a reader could guess
 passwords offline.
 
 A profile that logs in with a password names the user and where the
-password comes from: `password_command` (a password manager),
-`password_env` (a variable) or, on a terminal, a prompt. `password =` in
-`client.conf` is refused.
+password comes from: `password =` (saved in `client.conf`, as NeuroMZ Lab
+saves it when its user asks), `password_command` (a password manager),
+`password_env` (a variable) or, on a terminal, a prompt. `--user` and
+`--token` on the command line come before the profile's.
 
 ```ini
 default = work
@@ -1115,7 +1116,7 @@ Without a password source and without a terminal:
 
 ```
 error: no password for alice
-hint: password_command or password_env in the profile, the variable NMZ_ALICE_PW, or a terminal to be asked on
+hint: password, password_command or password_env in the profile, the variable NMZ_ALICE_PW, or a terminal to be asked on
 ```
 
 **A token client and a server without authentication:**

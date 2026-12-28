@@ -27,8 +27,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   before this round still refuses more than 1000 and says so.
 - client.conf's `reply_timeout_ms` sets how long a server's answer is waited
   for (the default, 600000, is the time it was fixed at).
+- A profile may keep its password: `password = ...` in `client.conf` (as
+  NeuroMZ Lab saves it when its user asks) logs the profile's user in. It
+  was refused, so a profile that Lab had saved could not be used here.
+  `--user` and `--token` on the command line come before it.
 
 ### Fixed
+
+- **A change that scripts must follow:** under `--json`, `step` wrote the
+  step's number as a second `step` key, beside the step's name; it is
+  `step_number` now. A training split into stages on a server wrote `jobs`
+  twice (the stages' ids, then their count); the count is left out now: it
+  is the length of `jobs`. Each object has each key once.
+- `projects list`, `jobs queue`, `status` and `jobs wait` read every page
+  the server sends; they read the first page only.
+- Ctrl-C stops the download of a model from a server at once while it
+  waits to ask again for the rest after the connection broke off; it waited
+  out the pause first.
 
 - **A change that scripts must follow:** under `--json` and `--jsonl`, a
   job run with `--detach` writes `job` as the job object, as `jobs show`

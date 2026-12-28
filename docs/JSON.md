@@ -108,9 +108,9 @@ validation rows of items and CSV rows are taken at random). On a server:
 `upload_bytes` and `upload_wire_bytes` when it sent files, `job` (the job's
 id) and the fields above from the job's result; a training the program
 splits into stages (a plan): `jobs` (the stages' ids), each stage's
-`{"type", "state"}` under its id and `succeeded`, as `jobs wait`, and
-then `jobs` a second time, the count (the one key that is twice in an
-object: a reader that keeps the last sees the count). A local run stopped
+`{"type", "state"}` under its id and `succeeded`, as `jobs wait` (the
+count of stages is the length of `jobs`; until 2.3.0 a second `jobs` key
+gave it, and an object had that key twice). A local run stopped
 by Ctrl-C has `history` (the epochs it finished), `interrupted` (`true`)
 and, when `-o FILE` saved the model as it is, `file`; the summary fields
 are left out.
@@ -146,7 +146,8 @@ it sent the file.
 
 ### `trace`, `step`
 
-`loss`, `applied` (`step`: true); `step` also `step` (its number),
+`loss`, `applied` (`step`: true); `step` also `step_number` (its number;
+until 2.3.0 it was a second `step` key, beside the step's name),
 `loss_after` (the same input after the update), `update_norm` and
 `update_max` (the update's L2 norm and largest change); with `--out
 FILE.json`: `file`, `bytes`.

@@ -212,7 +212,7 @@ save = server              ; where trained models go: server (its store) or clie
 
 [work]                     ; a server with user accounts
 host = 192.168.1.20
-user = alice               ; the password: password_command, password_env or a prompt (never here)
+user = alice               ; the password: password_command, password_env, password (saved here) or a prompt
 password_command = pass show neuromz/alice
 project = forecasts        ; optional: the project to work in
 

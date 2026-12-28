@@ -187,11 +187,14 @@ The first six rules are the same in every NeuroMZ repository.
   `compress_level`, `reply_timeout_ms`: how long a server's answer is waited for, default 600000),
   never a profile, whose token would go to another server. All but `cuda_module`
   may also sit in a profile; a command-line flag wins.
-- **No password is written down.** With `user = NAME` it comes from `password_command` (its first
+- **A password is written down only when the user saves it.** With `user = NAME` it comes from the
+  profile's `password =` key (saved there by NeuroMZ Lab when its user asks, or by hand; the file is
+  the user's only, and the program warns when others can read it), else `password_command` (its first
   output line, e.g. `pass show neuromz/alice`), else the variable `password_env` names (default
-  `NEUROMZ_PASSWORD`), else a prompt without echo; a `password =` key is refused with the reason. A
-  manager is best; a variable avoids files but is readable by the same user and in shell history if
-  typed inline (fine for CI); a prompt needs a person. It stays in memory for reconnects; PBKDF2
+  `NEUROMZ_PASSWORD`), else a prompt without echo. `--user` and `--token` on the command line come
+  first: a saved password is used only for the profile's own user. A manager is best; a variable
+  avoids files but is readable by the same user and in shell history if typed inline (fine for CI);
+  a saved password is as safe as the file; a prompt needs a person. It stays in memory for reconnects; PBKDF2
   runs once per session.
 - **client.conf is the user's:** never written, with a warning once per run when others can read it
   (POSIX group/other bits): `warning: PATH can be read by other users of this computer (mode 0644);

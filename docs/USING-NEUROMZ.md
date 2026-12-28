@@ -68,7 +68,7 @@ save = client              ; where trained models go: client (keep for download)
 [work]                     ; a server with user accounts ([auth] mode = users)
 host = 192.168.1.20
 user = alice               ; a password login instead of a token
-password_command = pass show neuromz/alice   ; or password_env = VARIABLE, or nothing: it asks
+password_command = pass show neuromz/alice   ; or password = (saved), password_env = VARIABLE, or nothing: it asks
 project = forecasts        ; the project to work in (default: your own)
 
 [local]
@@ -125,16 +125,19 @@ How remote work is organised:
 
 ### Passwords
 
-A profile with `user =` logs in with a password; the program never stores
-it. Where it comes from, best first:
+A profile with `user =` logs in with a password. Where it comes from, best
+first:
 
 | source | how | trade-off |
 |---|---|---|
 | a password manager | `password_command = pass show neuromz/alice` | stays in the manager; the command runs once per session |
 | an environment variable | `password_env = NAME` (default `NEUROMZ_PASSWORD`) | not in a file, but visible to your own processes and in shell history if typed inline: good for CI secrets |
-| a prompt | neither of the above, on a terminal | safest, but needs a person |
+| saved in the profile | `password = ...` (NeuroMZ Lab writes it when you ask it to save the password) | as safe as `client.conf`, which only you may read (the program warns when others can) |
+| a prompt | none of the above, on a terminal | safest, but needs a person |
 
-`password = ...` in `client.conf` is refused. The password never crosses
+`--user NAME` and `--token TOKEN` on the command line come before the
+profile's login: a saved password is used only for the profile's own
+user. The password never crosses
 the network: the program derives keys from it (PBKDF2, 600 000 rounds on
 the reference server — a fraction of a second, once per session) and
 answers the server's challenge.

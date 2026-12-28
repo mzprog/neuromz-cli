@@ -2077,13 +2077,15 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         exit 1 ;;
     esac
     NMZ_TEST_PORTS="$NMZ_TEST_PORTS $UPORT"
-    printf '[root]\nhost = 127.0.0.1:%s\nuser = root\npassword_env = SMOKE_ROOT_PW\n[alice]\nhost = 127.0.0.1:%s\nuser = alice\npassword_env = SMOKE_ALICE_PW\n[bob]\nhost = 127.0.0.1:%s\nuser = bob\npassword_env = SMOKE_BOB_PW\n[bad]\nhost = 127.0.0.1:%s\nuser = root\npassword = plain\n' \
+    printf '[root]\nhost = 127.0.0.1:%s\nuser = root\npassword_env = SMOKE_ROOT_PW\n[alice]\nhost = 127.0.0.1:%s\nuser = alice\npassword_env = SMOKE_ALICE_PW\n[bob]\nhost = 127.0.0.1:%s\nuser = bob\npassword_env = SMOKE_BOB_PW\n[saved]\nhost = 127.0.0.1:%s\nuser = root\npassword = root password 1234\n' \
         "$UPORT" "$UPORT" "$UPORT" "$UPORT" >"$T/client3.conf"
     NEUROMZ_CLIENT_CONFIG="$T/client3.conf"
     SMOKE_ROOT_PW="root password 1234"
     SMOKE_ALICE_PW="alice password 1"
     export NEUROMZ_CLIENT_CONFIG SMOKE_ROOT_PW SMOKE_ALICE_PW
-    check 2 "never kept in client.conf" "$B" --profile bad show server
+    # a password saved in the profile (as NeuroMZ Lab saves it) signs in; --user before it is another user's login
+    check 0 "^You: root (password)" "$B" --profile saved show server
+    check 1 "no password for alice" sh -c "env -u SMOKE_ALICE_PW '$B' --profile saved --user alice show server </dev/null"
     # no password to be had (no variable, no terminal): that error alone, not a misleading "out of memory"
     check 1 "no password for bob" sh -c "env -u SMOKE_BOB_PW '$B' --profile bob show server </dev/null"
     check_not 1 "out of memory" sh -c "env -u SMOKE_BOB_PW '$B' --profile bob show server </dev/null"
