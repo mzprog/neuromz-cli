@@ -38,15 +38,17 @@ option(NMZ_CLI_WERROR "Treat compiler warnings in the CLI as errors" ON)
 option(NMZ_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(NMZ_OPENMP "Multi-threaded CPU kernels in the library (OpenMP, when the compiler has it; the fast kernels' threads)" ON)
 option(NMZ_CUDA "Build the library's CUDA backend: --device cuda trains on an NVIDIA GPU" OFF)
-set(NMZP_REF "5a037f138db5a472c0291331b1bd652df42d13db" CACHE STRING
+set(NMZP_REF "f28f91fe52ee2430a56c8d621809007986f7025c" CACHE STRING
     "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 2.3.0-dev; a branch or tag to try one)")
 set(NMZP_REPO "https://github.com/mzprog/neuromz-protocol.git" CACHE STRING "Git URL of neuromz-protocol")
 set(NMZP_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-protocol instead (e.g. ../neuromz-protocol)")
-set(NMZ_CLIENT_REF "4d630736deca93a4bc8e0d1e93b362a1710b697a" CACHE STRING
+set(NMZ_CLIENT_REF "122731c465c66432bfd35193ba198d19ac036111" CACHE STRING
     "Commit of neuromz-client fetched from GitHub (a full SHA on its 2.0.0-dev; a branch or tag to try one)")
 set(NMZ_CLIENT_REPO "https://github.com/mzprog/neuromz-client.git" CACHE STRING "Git URL of neuromz-client")
 set(NMZ_CLIENT_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-client instead (e.g. ../neuromz-client)")
 set(NMZ_SERVER "" CACHE FILEPATH "A neuromz-server program for the smoke test's remote section (else skipped)")
+set(NMZ_OLDER_SERVER "" CACHE FILEPATH
+    "A neuromz-server before 2.2.0, for the JSON contract test's older-server section (else skipped)")
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -182,6 +184,10 @@ set_tests_properties(build PROPERTIES FIXTURES_SETUP built)
 add_executable(duration_test tests/duration_test.c src/duration.c)
 target_link_libraries(duration_test PRIVATE neuromz_client::neuromz_client cli_flags $<$<NOT:$<PLATFORM_ID:Windows>>:m>) # libm: part of the C runtime on Windows (MSVC and clang-cl)
 add_test(NAME duration COMMAND duration_test)
+if(NMZP_LOCAL_PATH) # the pin is the commit of the protocol this is built and tested with
+  add_test(NAME protocol_pin COMMAND ${CMAKE_COMMAND} -DREF=${NMZP_REF} -DCHECKOUT=${_proto}
+           -P ${PROJECT_SOURCE_DIR}/cmake/protocol_pin.cmake)
+endif()
 add_test(NAME version COMMAND neuromz_cli --version)
 set_tests_properties(version PROPERTIES FIXTURES_REQUIRED built PASS_REGULAR_EXPRESSION "^neuromz 2\\.[0-9]+\\.[0-9]+[^ \n]*\n$")
 add_test(NAME version_full COMMAND neuromz_cli --version --full)
@@ -248,9 +254,13 @@ if(NMZ_SH AND (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32))
   # the --json contract (docs/JSON.md): every command prints exactly one JSON object, checked by Python; the
   # server's commands too when NMZ_SERVER names a neuromz-server program (not on Windows). Without a Python 3
   # that runs, the test says so and is skipped
+  set(_nmz_old "") # (after the server: an older one beside it)
+  if(_nmz_srv AND NMZ_OLDER_SERVER)
+    set(_nmz_old "${NMZ_OLDER_SERVER}")
+  endif()
   if(Python3_Interpreter_FOUND)
     add_test(NAME json_contract COMMAND ${NMZ_SH} tests/json_contract_test.sh $<TARGET_FILE:neuromz_cli>
-             ${Python3_EXECUTABLE} ${_nmz_srv} WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+             ${Python3_EXECUTABLE} ${_nmz_srv} ${_nmz_old} WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(json_contract PROPERTIES SKIP_RETURN_CODE 77)
   else()
     add_test(NAME json_contract COMMAND ${CMAKE_COMMAND} -E echo

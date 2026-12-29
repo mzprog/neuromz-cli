@@ -3,12 +3,14 @@
 # --json, prints exactly ONE JSON object on standard output, of the run's shape:
 #   {"ok", "server", "model", "steps": [{"step", "ok", ...}], "error": {"message", "hint"?} when not ok}
 # and no step has the text it printed ("output") or empty "messages". --jsonl prints one object per line.
-#   sh tests/json_contract_test.sh NEUROMZ PYTHON [NEUROMZ_SERVER]
+#   sh tests/json_contract_test.sh NEUROMZ PYTHON [NEUROMZ_SERVER [OLDER_SERVER]]
 # (Linux and Windows; on Windows from Git for Windows' sh, without the server.)
-# With NEUROMZ_SERVER: the server's commands too, against a server of its own (port 0, a temporary folder).
-B=${1:?usage: json_contract_test.sh NEUROMZ PYTHON [NEUROMZ_SERVER]}
-PY=${2:?usage: json_contract_test.sh NEUROMZ PYTHON [NEUROMZ_SERVER]}
+# With NEUROMZ_SERVER: the server's commands too, against a server of its own (port 0, a temporary folder). With
+# OLDER_SERVER (a neuromz-server before 2.2.0, without train-plans): the program's paths for such a server too.
+B=${1:?usage: json_contract_test.sh NEUROMZ PYTHON [NEUROMZ_SERVER [OLDER_SERVER]]}
+PY=${2:?usage: json_contract_test.sh NEUROMZ PYTHON [NEUROMZ_SERVER [OLDER_SERVER]]}
 SRV=${3:-}
+OLD_SRV=${4:-}
 # exit 77 (the test skipped): PYTHON does not run Python 3 (on Windows, say, the Microsoft Store's python.exe alias)
 if ! "$PY" -c 'import json, sys; sys.exit(sys.version_info[0] != 3)' >/dev/null 2>&1; then
     echo "json_contract_test: skipped: $PY does not run Python 3 (it checks each JSON object)"
@@ -19,7 +21,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/nmz_json.XXXXXX") || exit 2
 umask 077
 if command -v cygpath >/dev/null 2>&1; then T=$(cygpath -m "$T"); fi
 SRV_PID=
-trap '[ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null; rm -rf "$T"' EXIT
+OLD_PID=
+trap '[ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null; [ -n "$OLD_PID" ] && kill "$OLD_PID" 2>/dev/null; rm -rf "$T"' EXIT
 NMZ_ISOLATE_SH="$here/isolate.sh"
 . "$NMZ_ISOLATE_SH"
 NMZ_TEST_PORTS=
@@ -37,9 +40,9 @@ cat >"$T/check.py" <<'EOF'
 import json, sys
 want, path = sys.argv[1], sys.argv[2]
 text = open(path, encoding="utf-8").read()
-def once(pairs): # the upload counts once in an object (round 4a, item 9)
+def once(pairs): # each key once in an object (round 4a, item 9; round 4b, item 6; round 4c, item 20)
     keys = [k for k, _ in pairs]
-    for k in ("upload_bytes", "upload_wire_bytes"):
+    for k in keys:
         if keys.count(k) > 1:
             sys.exit("the key %r twice in an object" % k)
     return dict(pairs)
@@ -348,7 +351,37 @@ PYEOF
     run ok --profile srv -m jx reinit 3
     run ok --profile srv -m names.nmz compare names --text anna
     run fail --profile srv import gpt2-dir                       # local only: refused before anything is sent
+    # a training in stages: each key once in its step (round 4b, item 6)
+    cp xor.csv st1.csv
+    cp xor.csv st2.csv
+    run ok --profile srv new 2 4 1 --name js
+    run ok --profile srv -m js train st1.csv st2.csv --stages --epochs 2
+    run ok --profile srv models delete js
     run ok --profile srv models delete jx
+fi
+
+# --- a server before 2.2.0 (no train-plans): the program queues the stages itself (round 4c, item 20)
+if [ -n "$SRV" ] && [ -n "$OLD_SRV" ] && [ -f "$OLD_SRV" ]; then
+    O="$T/old"
+    mkdir -p "$O"
+    printf 'admin admin %s\n' "$TOK" >"$O/tokens.conf"
+    "$OLD_SRV" --port 0 --port-file "$O/port" --models-dir "$O/models" --datasets-dir "$O/datasets" \
+        --tokens-file "$O/tokens.conf" --log-file "$O/server.log" --set "auth.accounts_file=$O/accounts.json" \
+        --set "jobs.dir=$O/jobs" --set "logging.audit_file=$O/audit.log" >"$O/out" 2>&1 &
+    OLD_PID=$!
+    i=0
+    while [ ! -s "$O/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    OPORT=$(tr -d '\r\n' <"$O/port" 2>/dev/null)
+    case $OPORT in '' | *[!0-9]* | 0)
+        echo "FAIL: the older test server did not write its port"
+        exit 1 ;;
+    esac
+    NMZ_TEST_PORTS="$PORT $OPORT"
+    export NMZ_TEST_PORTS
+    printf '[old]\nhost = 127.0.0.1:%s\ntoken = %s\n' "$OPORT" "$TOK" >>"$T/client.conf"
+    run ok --profile old new 2 4 1 --name js
+    run ok --profile old -m js train st1.csv st2.csv --stages --epochs 2
+    run ok --profile old -m js train st1.csv st2.csv --stages --epochs 2 --detach
 fi
 
 echo

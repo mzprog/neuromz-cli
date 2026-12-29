@@ -44,6 +44,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Ctrl-C stops the download of a model from a server at once while it
   waits to ask again for the rest after the connection broke off; it waited
   out the pause first.
+- `batch list` and `show progress-status` read every page the server sends,
+  with no cap; they read the first page only (1000 batches).
+- `train --stages` under `--json`, against a server without plans (older
+  than 2.3.0): each stage wrote its own `job`, `state` and `detached` into
+  the one step, so those keys came several times. The step has `jobs`, the
+  stages' ids, once, as against a newer server.
+- `settings set KEY VALUE --system` (and `quota set` and `retention set`
+  with `--system`) asks the server for the system level, which a server
+  keeps to its configuration file: it refuses, and its message is shown as
+  it wrote it. `--system` was dropped there, and the default project's
+  setting was changed in its place.
+- The program, the layer and the server are built with the same commit of
+  neuromz-protocol (f28f91f); the server had another one.
 
 - **A change that scripts must follow:** under `--json` and `--jsonl`, a
   job run with `--detach` writes `job` as the job object, as `jobs show`
