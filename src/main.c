@@ -40,9 +40,9 @@ static char *on_read_line(void *user) {
     return cli_read_line(stdin);
 }
 
-static int on_read_secret(void *user, const char *prompt, char *out, size_t n) {
+static char *on_read_password(void *user, const char *prompt) { /* (whole: read_secret's buffer was 512 bytes) */
     (void)user;
-    return cli_read_password(prompt, out, n);
+    return cli_read_password(prompt);
 }
 
 /* ------------------------------------------------------------ the progress line
@@ -91,13 +91,17 @@ static void prog_line(const nmzc_progress *p) {
 }
 
 static void on_progress(const nmzc_progress *p) {
-    char line[320];
+    char *line;
+    size_t n;
     switch (p->what) {
     case NMZC_PROGRESS_LINE: prog_line(p); break;
-    case NMZC_PROGRESS_TEXT:
-        if (p->timed) snprintf(line, sizeof line, "  %s%s  %s", p->lead, p->text, CLI_DUR(p->elapsed));
-        else snprintf(line, sizeof line, "  %s%s", p->lead, p->text);
+    case NMZC_PROGRESS_TEXT: /* (as long as the text is, then cut to the terminal's width: it was line[320]) */
+        n = strlen(p->lead) + strlen(p->text) + 64;
+        if (!(line = malloc(n))) break;
+        if (p->timed) snprintf(line, n, "  %s%s  %s", p->lead, p->text, CLI_DUR(p->elapsed));
+        else snprintf(line, n, "  %s%s", p->lead, p->text);
         prog_put(line);
+        free(line);
         break;
     case NMZC_PROGRESS_CLEAR:
         if (g_drawn > 0) {
@@ -121,8 +125,11 @@ static void on_progress(const nmzc_progress *p) {
  * (nmzc_stopped_json, made beforehand), and ends it as without them (130 when a job was followed). */
 
 static nmzc_ctx *g_ctx;
-static char g_detach_msg[300];
-static int g_kinds[8], g_n_kinds; /* the stoppable work begun and not ended, the innermost last */
+/* what Ctrl-C writes while a job is followed (whole: it was 300 bytes); the one before is kept until the next, so a
+ * handler that read the pointer just before a new one came still has it */
+static char *volatile g_detach_msg;
+static char *g_detach_before;
+static int *g_kinds, g_n_kinds, g_kinds_cap; /* the stoppable work begun and not ended, the innermost last */
 static int g_json;                /* 1: --json, 2: --jsonl (as nmzc_start takes them) */
 static int g_int_ignored;         /* SIGINT was ignored when the program started (a script's background job) */
 /* what Ctrl-C writes under them: --jsonl its line; --json the run's object with "steps": [] (cut where its steps
@@ -231,7 +238,10 @@ static void on_detach(int sig) {
     (void)sig;
     cli_echo_back();
     if (g_json) stop_json_write();
-    else if (cli_write_fd(2, g_detach_msg, (unsigned)strlen(g_detach_msg)) < 0) { /* nothing more to do */
+    else {
+        const char *m = g_detach_msg;
+        if (m && cli_write_fd(2, m, (unsigned)strlen(m)) < 0) { /* nothing more to do */
+        }
     }
     cli_exit_now(130);
 }
@@ -249,20 +259,34 @@ static void on_stoppable(const nmzc_event *ev) {
             nmzc_session s;
             nmzc_session_get(g_ctx, &s);
             /* --json: the message in the object Ctrl-C writes (its blank lines and brackets left out) */
-            snprintf(g_detach_msg, sizeof g_detach_msg, "%s", ev->message && !s.json ? ev->message : "");
+            char *now = cli_strdup(ev->message && !s.json ? ev->message : "");
+            if (now) {
+                free(g_detach_before);
+                g_detach_before = g_detach_msg;
+                g_detach_msg = now;
+            }
             if (s.json) {
-                char m[300];
-                size_t n;
                 const char *at = ev->message ? ev->message : "";
+                char *m;
+                size_t n;
                 while (*at == '\n' || *at == '(') at++;
-                snprintf(m, sizeof m, "%s", at);
-                n = strlen(m);
-                while (n > 0 && (m[n - 1] == '\n' || m[n - 1] == ')')) m[--n] = '\0';
-                stop_json_make(m);
+                if ((m = cli_strdup(at)) != NULL) { /* (whole: it was m[300]) */
+                    n = strlen(m);
+                    while (n > 0 && (m[n - 1] == '\n' || m[n - 1] == ')')) m[--n] = '\0';
+                    stop_json_make(m);
+                    free(m);
+                }
             }
         }
         if (ev->stop == NMZC_STOP_GENERATE) cli_echo(0); /* keys typed while it writes stay out of the text */
-        if (g_n_kinds < (int)(sizeof g_kinds / sizeof g_kinds[0])) g_kinds[g_n_kinds++] = ev->stop;
+        if (g_n_kinds == g_kinds_cap) { /* (as deep as the work goes: it was 8, the rest dropped) */
+            int cap = g_kinds_cap ? g_kinds_cap * 2 : 8, *k = realloc(g_kinds, (size_t)cap * sizeof *k);
+            if (k) {
+                g_kinds = k;
+                g_kinds_cap = cap;
+            }
+        }
+        if (g_n_kinds < g_kinds_cap) g_kinds[g_n_kinds++] = ev->stop;
         catch_kind(ev->stop);
     } else {
         if (g_n_kinds > 0) g_n_kinds--;
@@ -285,25 +309,35 @@ static void on_event(void *user, const nmzc_event *ev) {
 /* ------------------------------------------------------------ the shell */
 
 /* the prompt: coloured on a terminal unless NO_COLOR is set (Windows: VT processing, term.c) */
-static void prompt_text(const nmzc_session *s, char *out, size_t n) {
+static char *prompt_text(const nmzc_session *s) { /* malloc'd (whole: it was p[1400], a long file name cut) */
     int colour = cli_colour();
     const char *on = colour ? "\x1b[1;36m" : "", *model_on = colour ? "\x1b[33m" : "", *off = colour ? "\x1b[0m" : "";
+    size_t n = (s->host ? strlen(s->host) : 0) + (s->model ? strlen(s->model) : 0) + (s->file ? strlen(s->file) : 0) + 64;
+    char *out = malloc(n);
+    if (!out) return NULL;
     if (s->remote) /* the server and the current model on it */
         snprintf(out, n, "%sneuromz@%s:%d%s%s%s%s%s%s> ", on, s->host, s->port, off, s->model[0] ? "[" : "", model_on,
                  s->model, off, s->model[0] ? "]" : "");
     else
         snprintf(out, n, "%sneuromz%s%s%s%s%s%s> ", on, off, s->file ? "[" : "", model_on, s->file ? s->file : "", off,
                  s->file ? "]" : "");
+    return out;
 }
 
 /* a line of the shell: on a terminal the line editor (Tab completes file names), else a plain line */
 static char *shell_line(const nmzc_session *s) {
-    char p[1400];
+    char *p, *line;
     if (!s->interactive) return cli_read_line(stdin);
-    prompt_text(s, p, sizeof p);
-    if (cli_stdout_is_tty()) return cli_edit_line(p);
-    fputs(p, stdout);
+    p = prompt_text(s);
+    cli_edit_history(s->history);
+    if (cli_stdout_is_tty()) {
+        line = cli_edit_line(p ? p : "neuromz> ");
+        free(p);
+        return line;
+    }
+    fputs(p ? p : "neuromz> ", stdout);
     fflush(stdout);
+    free(p);
     return cli_read_line(stdin);
 }
 
@@ -389,7 +423,7 @@ int main(int argc, char **argv) {
     cb.flush = on_flush;
     cb.event = on_event;
     cb.read_line = on_read_line;
-    cb.read_secret = on_read_secret;
+    cb.read_password = on_read_password;
     memset(&o, 0, sizeof o);
     o.program = "neuromz-cli";
     o.program_version = NMZ_CLI_VERSION;

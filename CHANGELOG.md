@@ -31,8 +31,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   NeuroMZ Lab saves it when its user asks) logs the profile's user in. It
   was refused, so a profile that Lab had saved could not be used here.
   `--user` and `--token` on the command line come before it.
+- The numbers that were fixed are client.conf keys, at the top or in a
+  profile, each with its old value as the default: `checkpoint_minutes`
+  (30), `transfer_retries` (3), `hashes_kept` (500), `poll_ms` (1000),
+  `detach_wait_s` (5) and `history` (200, the shell's remembered lines).
+  A wrong value stops the command and names the key.
+- No other fixed limits: a password of any length (from a terminal or
+  stdin), client.conf lines of any length, `--stop` as often as wanted,
+  a 5th `--tag` refused rather than dropped, `generate --count`,
+  `--length`, `--top-k`, `--context`, `--layer`, `--unit`, `--limit`,
+  `--sample`, `--every`, `--shuffle-files-from`, `--checkpoint-every`
+  (locally) and a duration of any size; `--stages` of any number of files
+  against an older server. The limits the protocol sets stay (4 tags, 64
+  validation files, 16 import files, a server's `--checkpoint-every` up to
+  100000, `--sample-length` on a server up to 4000).
 
 ### Fixed
+
+- Texts are no longer cut: the server's error words, its build, a job's
+  waiting reason, a chat session id, cursors, setting values, a model's
+  summary of many blocks (`block 4 x1002`, it said `x63`), the members and
+  projects of `user show` and `project show`, every model `models delete`
+  put back, every job of `batch show` and `batch cancel` (they stopped at
+  1000), a trace's inputs, the accuracy of every output, a terminal wider
+  than 1000 columns, a long prompt, and file names in messages.
 
 - **A change that scripts must follow:** under `--json`, `step` wrote the
   step's number as a second `step` key, beside the step's name; it is

@@ -901,7 +901,7 @@ owners every job, readers none. `help jobs`,
 **Uploads survive a dropped link.** Against a server with `upload-resume`
 the program sends a file so that the server keeps what arrived: when the
 link goes (noticed within ten seconds: nothing went out and nothing came
-in), it tries again three times, from the server's byte, and later the
+in), it tries again three times (`transfer_retries`, below), from the server's byte, and later the
 same command resumes there too (the server keeps the bytes for 24 hours).
 The whole file is checked against its SHA-256 at the end. A 2.1 server
 whose disk holds back a write says meanwhile that it lives, and the
@@ -921,6 +921,22 @@ compress_level = 9     ; 1 (fastest) .. 19 (smallest, slow)
 ```
 
 above every profile (for all) or inside one.
+
+The program's other numbers are client.conf keys too (2.3.0), above every
+profile or inside one, each a whole number; without them it does as
+before:
+
+```ini
+checkpoint_minutes = 30   ; a local run's checkpoint every N minutes (0: none; --checkpoint-every wins)
+transfer_retries = 3      ; an upload, download or import whose link broke is tried again N times
+hashes_kept = 500         ; the files whose SHA-256 client.hashes remembers
+poll_ms = 1000            ; how often a followed job's status is asked for its progress line
+detach_wait_s = 5         ; --detach: how long a queued job with nothing ahead of it is waited for
+history = 200             ; the lines the shell's line editor keeps (0: none)
+```
+
+A wrong value stops the command: `error: client.conf: poll_ms is a whole
+number of milliseconds, 1 or more, not 'fast'`.
 
 `--host HOST --token T` uses only what the command line says, not the
 default profile (its token is for its own server), and errors name no

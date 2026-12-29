@@ -187,6 +187,15 @@ The first six rules are the same in every NeuroMZ repository.
   `compress_level`, `reply_timeout_ms`: how long a server's answer is waited for, default 600000),
   never a profile, whose token would go to another server. All but `cuda_module`
   may also sit in a profile; a command-line flag wins.
+- **Settings that were fixed numbers** (2.3.0) are client.conf keys too, at the top level or in a
+  profile, each a whole number with its old value as the default: `checkpoint_minutes` (a local
+  run's checkpoints, default 30; 0 = none; `--checkpoint-every` wins), `transfer_retries` (an
+  upload, download or import whose connection broke is tried again, default 3), `hashes_kept`
+  (the files whose SHA-256 `client.hashes` remembers, default 500), `poll_ms` (how often a followed
+  job's status is asked for its progress line, default 1000), `detach_wait_s` (how long `--detach`
+  waits for a queued job with nothing ahead of it, default 5) and `history` (the lines the shell's
+  line editor keeps, default 200; 0 = none). A wrong value stops the command with
+  `error: client.conf: KEY is WHAT, not 'VALUE'`.
 - **A password is written down only when the user saves it.** With `user = NAME` it comes from the
   profile's `password =` key (saved there by NeuroMZ Lab when its user asks, or by hand; the file is
   the user's only, and the program warns when others can read it), else `password_command` (its first

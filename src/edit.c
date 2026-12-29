@@ -36,14 +36,24 @@
 #include <unistd.h>
 #endif
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define HIST_MAX 200
+/* the lines kept: client.conf's history (cli_edit_history; 200 unless it says) */
+static char **g_hist;
+static int g_n_hist, g_hist_cap, g_hist_max = 200;
 
-static char *g_hist[HIST_MAX];
-static int g_n_hist;
+void cli_edit_history(int max) {
+    if (max < 0) max = 0;
+    g_hist_max = max;
+    while (g_n_hist > g_hist_max) { /* (a smaller one: the oldest go) */
+        free(g_hist[0]);
+        memmove(g_hist, g_hist + 1, (size_t)(g_n_hist - 1) * sizeof *g_hist);
+        g_n_hist--;
+    }
+}
 
 typedef struct {
     char *s;
@@ -336,26 +346,39 @@ static int is_sep(char c) {
 static void complete(const char *prompt, buf *b, int second) {
     int quoted, n = 0, i, home = 0;
     size_t ws = word_start(b, &quoted), wl = b->cur - ws, common;
-    char *word = malloc(wl + 1), pat[2048], **m = NULL, hbuf[1024], sep = '/';
-    const char *h = cli_home_dir(hbuf, sizeof hbuf) == 0 ? hbuf : NULL; /* HOME; on Windows USERPROFILE */
-    if (!word) return;
+    char *word = malloc(wl + 1), *pat, **m = NULL, sep = '/'; /* (whole: they were pat[2048] and hbuf[1024]) */
+    char *h = cli_home_dir(); /* HOME; on Windows USERPROFILE */
+    size_t pn;
+    if (!word) {
+        free(h);
+        return;
+    }
     memcpy(word, b->s + ws, wl);
     word[wl] = '\0';
 #if defined(_WIN32)
     if (strchr(word, '\\') && !strchr(word, '/')) sep = '\\'; /* a folder completed the way the word writes them */
 #endif
+    pn = wl + (h ? strlen(h) : 0) + 2;
+    if (!(pat = malloc(pn))) {
+        free(word);
+        free(h);
+        return;
+    }
     if (word[0] == '~' && (is_sep(word[1]) || !word[1]) && h) { /* ~/x: the shell's own (cli_expand_home) */
-        snprintf(pat, sizeof pat, "%s%s*", h, word + 1);
+        snprintf(pat, pn, "%s%s*", h, word + 1);
         home = 1;
     } else {
-        snprintf(pat, sizeof pat, "%s*", word);
+        snprintf(pat, pn, "%s*", word);
     }
     if (strpbrk(word, "*?[") || cli_glob_all(pat, &m, &n) || n == 0) {
         fputs("\a", stdout); /* nothing to add */
         fflush(stdout);
         free(word);
+        free(pat);
+        free(h);
         return;
     }
+    free(pat);
     common = strlen(m[0]); /* the matches' common start */
     for (i = 1; i < n; i++) {
         size_t k = 0;
@@ -390,17 +413,26 @@ static void complete(const char *prompt, buf *b, int second) {
     for (i = 0; i < n; i++) free(m[i]);
     free(m);
     free(word);
+    free(h);
     redraw(prompt, b);
 }
 
 static void remember(const char *line) {
-    if (!line[0] || (g_n_hist && !strcmp(g_hist[g_n_hist - 1], line))) return;
-    if (g_n_hist == HIST_MAX) {
+    char *s;
+    if (!line[0] || g_hist_max <= 0 || (g_n_hist && !strcmp(g_hist[g_n_hist - 1], line))) return;
+    if (g_n_hist >= g_hist_max) {
         free(g_hist[0]);
-        memmove(g_hist, g_hist + 1, (HIST_MAX - 1) * sizeof *g_hist);
+        memmove(g_hist, g_hist + 1, (size_t)(g_n_hist - 1) * sizeof *g_hist);
         g_n_hist--;
     }
-    g_hist[g_n_hist++] = cli_strdup(line);
+    if (g_n_hist == g_hist_cap) { /* (grown as lines come, up to g_hist_max) */
+        int cap = g_hist_cap ? (g_hist_cap <= INT_MAX / 2 ? g_hist_cap * 2 : INT_MAX) : 16;
+        char **p = cap > g_hist_cap ? realloc(g_hist, (size_t)cap * sizeof *p) : NULL;
+        if (!p) return;
+        g_hist = p;
+        g_hist_cap = cap;
+    }
+    if ((s = cli_strdup(line)) != NULL) g_hist[g_n_hist++] = s;
 }
 
 /* ------------------------------------------------------------- the keys */

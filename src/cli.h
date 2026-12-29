@@ -16,7 +16,7 @@ int cli_stdout_is_tty(void);
 int cli_stdin_is_tty(void);
 int cli_term_width(void); /* columns of the terminal (80 if unknown) */
 int cli_colour(void);     /* ANSI colours on stdout: a terminal, no NO_COLOR */
-int cli_home_dir(char *out, size_t n); /* HOME / USERPROFILE; 0 = found */
+char *cli_home_dir(void); /* HOME / USERPROFILE, malloc'd; NULL = not set */
 /* Windows: UTF-8 console output and UTF-8 argv; elsewhere nothing */
 void cli_console_init(int *argc, char ***argv);
 void cli_on_sigint(void (*fn)(int)); /* SIGINT's handler, kept; NULL = the default */
@@ -24,10 +24,11 @@ void cli_on_sigint(void (*fn)(int)); /* SIGINT's handler, kept; NULL = the defau
  * again after; nothing when standard input is not a terminal. cli_echo_back is safe in a signal handler */
 void cli_echo(int on);
 void cli_echo_back(void);
-/* a password from the terminal without echo, else a line of stdin; 0 = ok */
-int cli_read_password(const char *prompt, char *out, size_t n);
+/* a password from the terminal without echo, else a line of stdin, whole: malloc'd (wiped and freed by the caller),
+ * NULL = none */
+char *cli_read_password(const char *prompt);
 /* an environment variable as UTF-8 (Windows: not the ANSI code page); 0 = set and not empty */
-int cli_env_utf8(const char *name, char *out, size_t n);
+char *cli_env_utf8(const char *name); /* malloc'd (whole); NULL = not set or empty */
 /* CMD through the system's shell on this machine (`! CMD`); its exit code, or -1 */
 int cli_shell_run(const char *cmd, int out_to_err);
 int cli_is_dir(const char *path); /* 1: a folder */
@@ -37,6 +38,7 @@ char *cli_strdup(const char *s);
 
 /* edit.c: the shell's line on a terminal: Tab, arrows, history */
 char *cli_edit_line(const char *prompt);
+void cli_edit_history(int max); /* the lines it keeps (client.conf's history; 0 = none) */
 
 /* build.c: this program's build: "SHA DATE" */
 const char *cli_build_id(void);

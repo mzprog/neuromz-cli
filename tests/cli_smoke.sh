@@ -125,6 +125,24 @@ if ! command -v cygpath >/dev/null 2>&1; then
     chmod 600 "$T/open.conf"
     check_not 0 "can be read by other users" env NEUROMZ_CLIENT_CONFIG="$T/open.conf" "$B" show device
 fi
+# 2.3.0: no fixed limits. client.conf's lines whole (a 5,000-byte comment and value: before, the rest of a line past
+# 1,023 bytes was read as a line of its own); the numbers that were fixed are its keys, a wrong one refused
+LONG5K=$(head -c 5000 /dev/zero | tr '\0' 'c')
+printf '; %s\ndefault = here\n[here]\nmode = local\ncudnn_path = /x%s\npoll_ms = 250\nhistory = 300\n' "$LONG5K" "$LONG5K" >"$T/long.conf"
+chmod 600 "$T/long.conf"
+check 0 "^Device: " env NEUROMZ_CLIENT_CONFIG="$T/long.conf" "$B" show device
+printf '[here]\nmode = local\n' >"$T/key.conf"
+for kv in "checkpoint_minutes = 0" "transfer_retries = 10" "hashes_kept = 2000" "poll_ms = 1" "detach_wait_s = 0" "history = 0"; do
+    printf '%s\n[here]\nmode = local\n' "$kv" >"$T/key.conf"
+    chmod 600 "$T/key.conf"
+    check 0 "^Device: " env NEUROMZ_CLIENT_CONFIG="$T/key.conf" "$B" show device
+done
+printf 'poll_ms = fast\n' >"$T/key.conf"
+chmod 600 "$T/key.conf"
+check 2 "^error: client.conf: poll_ms is a whole number of milliseconds, 1 or more, not 'fast'$" env NEUROMZ_CLIENT_CONFIG="$T/key.conf" "$B" show device
+printf 'history = -1\n' >"$T/key.conf"
+chmod 600 "$T/key.conf"
+check 2 "^error: client.conf: history is a whole number of lines, 0 or more, not '-1'$" env NEUROMZ_CLIENT_CONFIG="$T/key.conf" "$B" show device
 check 0 "^neuromz 2\.[0-9]*\.[0-9]*[^ ]*$" "$B" --version   # the version alone
 check 0 "^neuromz-cli 2\.[0-9]*\.[0-9]*[^ ]* (build [^ ]* [0-9-]*; library 2\.[^ ]*, build [^;]*; protocol 1\.[^ ]*, build [^)]*)" "$B" --version --full   # the builds
 check 0 "^neuromz-cli 2\." "$B" version --full
@@ -673,6 +691,13 @@ check 0 " 5\. " "$B" -m "$T/n.nmz" generate --count 5 --data examples/names_en.t
 "$B" -m "$T/n.nmz" generate --seed 7 --count 3 >"$T/g1" 2>&1
 "$B" -m "$T/n.nmz" generate --seed 7 --count 3 >"$T/g2" 2>&1
 check 0 "" cmp "$T/g1" "$T/g2"                     # same seed, same names
+# 2.3.0: more --stop texts than 16, and a model of 1,002 blocks named whole (it was "block 4 x63": 64 items at most)
+check 0 "" "$B" -m "$T/n.nmz" generate --seed 7 --count 2 --stop a --stop b --stop c --stop d --stop e --stop f --stop g \
+    --stop h --stop i --stop j --stop k --stop l --stop m --stop n --stop o --stop p --stop q --stop r
+BLOCKS=$(i=0; while [ $i -lt 1002 ]; do printf '4 '; i=$((i + 1)); done)
+# shellcheck disable=SC2086
+check 0 "^text 4 -> embed 4 -> block 4 x1002 -> out 53   (244,777 parameters)$" "$B" new text 4 4:embed $BLOCKS 53:out --vocab examples/names_en.txt --items --seed 42 -o "$T/b1002.nmz"
+check 0 "^  layers  *text 4 -> embed 4 -> block 4 x1002 -> out 53$" "$B" -m "$T/b1002.nmz" show
 # 2.2: models grow: Transformer blocks that pass their input through: the same test loss and the same names; a
 # new model with --as, in place without; a model without blocks, --add 0 and a taken --as refused
 check 0 "^text 16 -> embed 16 -> block 16 -> block 16 -> out 53 " "$B" new text 16 16:embed 16 16 53:out --vocab examples/names_en.txt --items --seed 42 -o "$T/gr.nmz"
@@ -1083,7 +1108,7 @@ check 0 "byte-level BPE tokens as ids" "$B" new --explain text 32 16:embed 16:he
 check 0 "a learned vector per token" "$B" new --explain text 32 16:embed 16:heads=2 300:out --tokenizer "$T/b.nmz"
 check 0 "no bias, GPT-2" "$B" new --explain text 32 16:embed 16:heads=2:gelu_tanh 300:out:nobias --tokenizer "$T/b.nmz"
 check 1 "not both" "$B" new text 32 16:embed 16 300:out --vocab "$T/dlg.txt" --bpe 300 --tokenizer "$T/b.nmz"
-check 1 "257 .. 1000000" "$B" new text 32 16:embed 16 300:out --vocab "$T/dlg.txt" --bpe 10
+check 1 "257 .. 16777216" "$B" new text 32 16:embed 16 300:out --vocab "$T/dlg.txt" --bpe 10
 check 1 "learns the tokenizer from a text: --vocab FILE" "$B" new text 32 16:embed 16 300:out --bpe 300
 # import FILE|DIR: the format detected, the architecture from config.json; import-gpt2 is gone
 check 1 "usage: import FILE|DIR" "$B" import
@@ -1654,6 +1679,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^Presets (" "$B" --profile srv preset list
     # tags, jobs list --tag, jobs show --follow
     check 0 "detached" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag exp-1 --tag night --detach
+    # (2.3.0: a 5th --tag is refused, not dropped; PROTOCOL.md: at most 4)
+    check 1 "^error: at most 4 --tag names on a job (got a 5th: 'e')$" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag a --tag b --tag c --tag d --tag e
     check 0 "tagged night" "$B" --profile srv jobs list --tag night
     check_not 0 "sm-xor" "$B" --profile srv jobs list --tag nothing-such
     JF=$("$B" --profile srv jobs list --tag exp-1 2>/dev/null | awk '/^  j[0-9]/ {print $1; exit}')
@@ -2093,6 +2120,15 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^Capabilities:" "$B" --profile root show server
     check 0 "password" "$B" --profile root show server
     check 0 "Created user alice" sh -c "printf 'alice password 1\n' | '$B' --profile root user create alice --password-stdin"
+    # 2.3.0: a password of 2,000 bytes from stdin, whole (before: its first 511 bytes, the rest left in stdin)
+    LONGPW=$(head -c 2000 /dev/zero | tr '\0' 'q')
+    printf '%s\n' "$LONGPW" >"$U/longpw"
+    check 0 "Created user carol" sh -c "'$B' --profile root user create carol --password-stdin < '$U/longpw'"
+    printf '[carol]\nhost = 127.0.0.1:%s\nuser = carol\npassword_env = SMOKE_CAROL_PW\n' "$UPORT" >"$T/carol.conf"
+    chmod 600 "$T/carol.conf"
+    check 0 "^You: carol" env NEUROMZ_CLIENT_CONFIG="$T/carol.conf" SMOKE_CAROL_PW="$LONGPW" "$B" --profile carol show server
+    check 1 "user name or the password" env NEUROMZ_CLIENT_CONFIG="$T/carol.conf" SMOKE_CAROL_PW="$(printf '%s' "$LONGPW" | head -c 511)" "$B" --profile carol show server
+    check 0 "Deleted user carol" "$B" --profile root user delete carol
     check 0 "alice" "$B" --profile root user list
     check 1 "at least 8" sh -c "printf 'short\n' | '$B' --profile root user create bob --password-stdin"
     check 0 "^You: alice, owner in project alice, " "$B" --profile alice show server   # a user: role, storage, limits

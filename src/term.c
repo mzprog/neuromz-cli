@@ -105,7 +105,7 @@ int cli_term_width(void) {
         const char *c = getenv("COLUMNS");
         w = c ? atoi(c) : 0;
     }
-    return w >= 20 && w <= 1000 ? w : 80;
+    return w >= 20 ? w : 80; /* (any width a terminal has: it was at most 1000) */
 }
 
 #if defined(_WIN32)
@@ -129,12 +129,12 @@ int cli_colour(void) {
 #endif
 }
 
-/* the home folder: HOME, on Windows USERPROFILE (UTF-8); 0 = found */
-int cli_home_dir(char *out, size_t n) {
+/* the home folder: HOME, on Windows USERPROFILE (UTF-8), malloc'd; NULL = not set */
+char *cli_home_dir(void) {
 #if defined(_WIN32)
-    return cli_env_utf8("USERPROFILE", out, n);
+    return cli_env_utf8("USERPROFILE");
 #else
-    return cli_env_utf8("HOME", out, n);
+    return cli_env_utf8("HOME");
 #endif
 }
 
@@ -235,10 +235,43 @@ int cli_is_dir(const char *path) {
 #endif
 }
 
-/* a password: from the terminal without echo (prompt on stderr), else a line of stdin; 0 = ok */
-int cli_read_password(const char *prompt, char *out, size_t n) {
-    size_t len;
-    int ok;
+/* a line of stdin, whole, for a secret: what it grows out of is wiped first; malloc'd, without its newline (and a CR
+ * before it); NULL at EOF or without memory */
+static char *secret_line(void) {
+    size_t len = 0, cap = 128;
+    char *s = malloc(cap);
+    int c;
+    if (!s) return NULL;
+    while ((c = fgetc(stdin)) != EOF && c != '\n') {
+        if (len + 1 >= cap) {
+            char *p = cap <= ((size_t)-1) / 2 ? malloc(cap * 2) : NULL;
+            if (!p) {
+                memset(s, 0, cap);
+                free(s);
+                while (c != EOF && c != '\n') c = fgetc(stdin); /* (the rest of the line is not left for the next read) */
+                return NULL;
+            }
+            memcpy(p, s, len);
+            memset(s, 0, cap);
+            free(s);
+            s = p;
+            cap *= 2;
+        }
+        s[len++] = (char)c;
+    }
+    if (c == EOF && len == 0) {
+        free(s);
+        return NULL;
+    }
+    while (len && (s[len - 1] == '\r')) s[--len] = '\0';
+    s[len] = '\0';
+    return s;
+}
+
+/* a password, whole: from the terminal without echo (prompt on stderr), else a line of stdin; malloc'd (the caller
+ * wipes and frees it), NULL = none */
+char *cli_read_password(const char *prompt) {
+    char *out;
 #if defined(_WIN32)
     HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
     DWORD mode = 0;
@@ -247,7 +280,7 @@ int cli_read_password(const char *prompt, char *out, size_t n) {
         fprintf(stderr, "%s", prompt);
         SetConsoleMode(in, mode & ~(DWORD)ENABLE_ECHO_INPUT);
     }
-    ok = fgets(out, (int)n, stdin) != NULL;
+    out = secret_line();
     if (tty) {
         SetConsoleMode(in, mode);
         fprintf(stderr, "\n");
@@ -261,37 +294,33 @@ int cli_read_password(const char *prompt, char *out, size_t n) {
         quiet.c_lflag &= ~(tcflag_t)ECHO;
         tcsetattr(STDIN_FILENO, TCSAFLUSH, &quiet);
     }
-    ok = fgets(out, (int)n, stdin) != NULL;
+    out = secret_line();
     if (tty) {
         tcsetattr(STDIN_FILENO, TCSAFLUSH, &old);
         fprintf(stderr, "\n");
     }
 #else
     fprintf(stderr, "%s", prompt);
-    ok = fgets(out, (int)n, stdin) != NULL;
+    out = secret_line();
 #endif
-    if (!ok) return -1;
-    len = strlen(out);
-    while (len && (out[len - 1] == '\n' || out[len - 1] == '\r')) out[--len] = '\0';
-    return 0;
+    return out;
 }
 
-int cli_env_utf8(const char *name, char *out, size_t n) {
+char *cli_env_utf8(const char *name) {
 #if defined(_WIN32)
     /* getenv gives the ANSI code page's bytes (1256, 1252, ...): a password's UTF-8 is in the wide value */
     wchar_t *wn = widen(name), *wv = wn ? _wgetenv(wn) : NULL;
-    int k = wv && *wv ? WideCharToMultiByte(CP_UTF8, 0, wv, -1, out, (int)n, NULL, NULL) : 0;
+    int k = wv && *wv ? WideCharToMultiByte(CP_UTF8, 0, wv, -1, NULL, 0, NULL, NULL) : 0; /* (its size first) */
+    char *out = k > 1 ? malloc((size_t)k) : NULL;
+    if (out && WideCharToMultiByte(CP_UTF8, 0, wv, -1, out, k, NULL, NULL) != k) {
+        free(out);
+        out = NULL;
+    }
     free(wn);
-    if (k <= 0) out[0] = '\0';
-    return k > 1 ? 0 : -1;
+    return out;
 #else
     const char *v = getenv(name);
-    if (!v || !*v) {
-        out[0] = '\0';
-        return -1;
-    }
-    snprintf(out, n, "%s", v);
-    return 0;
+    return v && *v ? cli_strdup(v) : NULL;
 #endif
 }
 
