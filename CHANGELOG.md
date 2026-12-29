@@ -45,6 +45,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   against an older server. The limits the protocol sets stay (4 tags, 64
   validation files, 16 import files, a server's `--checkpoint-every` up to
   100000, `--sample-length` on a server up to 4000).
+- Every size is 64-bit (with the library's 2.3.0): `--limit`, `--sample`,
+  `--window`, `--stride`, `--horizon`, `--pos`, `--at`, `--from`,
+  `--chars`, `--length`, `--context`, `set length` and `show sample N`
+  take values past 2147483647 (2^31 − 1) and past 2^32, and messages and
+  views print them whole. To a server before 2.3 (without the protocol's
+  `wide-sizes`) a request with such a size is not sent; the command says
+  "payload_too_large: --limit of N is past 2^31-1 (2147483647), which the
+  server at HOST:PORT (...) cannot read: it needs a newer NeuroMZ server
+  (2.3 or later)", and everything within 32 bits works as before. The same
+  for `train --batch`, `--seq-len` and `--warmup` on a server. A 2.3
+  server's answers in 64-bit numbers (a parameter's shape of 2^32 or more
+  for the views, `compare`'s units kept past 2^31 − 1) are read whole.
 
 ### Fixed
 
@@ -55,6 +67,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   put back, every job of `batch show` and `batch cancel` (they stopped at
   1000), a trace's inputs, the accuracy of every output, a terminal wider
   than 1000 columns, a long prompt, and file names in messages.
+- On Windows, where a `long` is 32-bit, numbers past 2147483647 were cut:
+  a server setting in bytes (`settings set KEY N`), `--limit` and
+  `--sample` on a server, and the sizes of the data in messages. They are
+  64-bit everywhere now.
 
 - **A change that scripts must follow:** under `--json`, `step` wrote the
   step's number as a second `step` key, beside the step's name; it is

@@ -148,6 +148,11 @@ The first six rules are the same in every NeuroMZ repository.
   possible; server errors pass through (`unknown_operation`, `invalid_argument`, ...).
 - **Capabilities first,** so an older server fails clearly instead of ignoring an argument; the
   error or note names its build (asked once, `server.capabilities`) and everything it lacks.
+- **Sizes past 2^31 − 1 only to a server that reads them** (2.3.0): every size the program keeps is
+  64-bit, so `--limit`, `--sample`, `--window` and the like take any value the data allows. A
+  request with such a size goes only to a server with `wide-sizes`; an older one would cut it, so
+  the program does not send that request and says why (`payload_too_large`: which size, and that the
+  server needs a newer NeuroMZ). Everything within 32 bits works with every 2.x server.
 - **A remote `train` is a job with the program's own option arguments,** parsed by the server with
   the library's parser, so an option means the same and a bad one gets the same message; its epoch
   events print as local epoch lines. Training always updates the model it trains, as a new version

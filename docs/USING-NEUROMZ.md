@@ -886,6 +886,14 @@ B's jobs, held ones included. Outside a batch a full queue still says
 commit and the build date) of the program, the server and their libraries;
 an older server is named by its build, with the capabilities it lacks.
 
+Sizes (a `--limit`, a `--sample`, a `--window`, a length, a dimension) may
+go past 2147483647 (2^31 − 1). A server before NeuroMZ 2.3 cannot read
+such a size, so the program does not send it there and says so:
+"payload_too_large: --limit of 3000000000 is past 2^31-1 (2147483647),
+which the server at HOST:PORT (...) cannot read: it needs a newer NeuroMZ
+server (2.3 or later)". The connection stays, and every smaller size works
+as before.
+
 A job is `queued`, then `preparing` (reading its model and data; `jobs
 show` and `jobs list` show the time so far), then `running`, then
 `succeeded`, `failed` or `cancelled`. Progress counts mini-batches for
