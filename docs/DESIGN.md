@@ -152,7 +152,7 @@ The first six rules are the same in every NeuroMZ repository.
   64-bit, so `--limit`, `--sample`, `--window` and the like take any value the data allows. A
   request with such a size goes only to a server with `wide-sizes`; an older one would cut it, so
   the program does not send that request and says why (`payload_too_large`: which size, and that the
-  server needs a newer NeuroMZ). Everything within 32 bits works with every 2.x server.
+  server lacks: the capability wide-sizes). Everything within 32 bits works with every 2.x server.
 - **No fixed limits but an older server's** (round 5c): names, `--as`, `--label`, tags, validation
   files, an import's files, a server's `--checkpoint-every`, `--sample-length` and `test --batch` have
   no limit here. A server without `no-fixed-limits` keeps the protocol's old ones (names of 64, a
@@ -474,7 +474,7 @@ The first six rules are the same in every NeuroMZ repository.
   chunks of one stream, one forward pass), its half-life ln 0.5 / ln f̄ an intuition, not a
   measurement; `show attention` gives a heatmap and the head patterns; without a text both use a
   2000-character excerpt of the model's stored training file, and CRLF reads as LF. `show params`
-  lists parameters per component. `compare A.nmz B.nmz ...` (up to six models, Transformers
+  lists parameters per component. `compare A.nmz B.nmz ...` (any number of models, Transformers
   included) encodes one text with each model's vocabulary and normalisation and shows a table,
   log-scale sparklines and a summary (per-step factor over all steps and from 16 back, what is left
   after 10 and after all steps, steps until below 1 %).

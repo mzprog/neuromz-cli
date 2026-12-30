@@ -890,8 +890,8 @@ Sizes (a `--limit`, a `--sample`, a `--window`, a length, a dimension) may
 go past 2147483647 (2^31 − 1). A server before NeuroMZ 2.3 cannot read
 such a size, so the program does not send it there and says so:
 "payload_too_large: --limit of 3000000000 is past 2^31-1 (2147483647),
-which the server at HOST:PORT (...) cannot read: it needs a newer NeuroMZ
-server (2.3 or later)". The connection stays, and every smaller size works
+which the server at HOST:PORT (...) cannot read: the server does not have
+the capability wide-sizes". The connection stays, and every smaller size works
 as before.
 
 Names (of models, datasets, projects, `--as`, `--label`), `--tag`, the
@@ -903,9 +903,10 @@ server says how long one may be. An older server keeps the old limits
 (names of 64 characters, a label of 24, 4 tags of 24, 64 validation files,
 16 import files, 100000, 4000 and 1000000): the program sends nothing past
 them and says so, e.g. "bad_request: --tag: 5 tags, more than the server
-at HOST:PORT (...) takes (at most 4 tags on a job): it needs a newer
-NeuroMZ server (2.3 or later)". A user name has at most 64 characters on
-every server.
+at HOST:PORT (...) takes (at most 4 tags on a job): the server does not
+have the capability no-fixed-limits". A user name is of any length with such
+a server too; to an older one a password login with a longer name than 64
+characters is refused before the password is sent, the same way.
 
 Ctrl-C while `jobs wait` (or a `train` that waits for its job) follows a
 job detaches: the program says "detached: job J goes on ..." and exits 130.
@@ -957,6 +958,8 @@ hashes_kept = 500         ; the files whose SHA-256 client.hashes remembers
 poll_ms = 1000            ; how often a followed job's status is asked for its progress line
 detach_wait_s = 5         ; --detach: how long a queued job with nothing ahead of it is waited for
 history = 200             ; the lines the shell's line editor keeps (0: none)
+page_size = 1000          ; a listing's page: the most items asked of the server at once
+generate_attempts = 50    ; generate --count N of items here: at most N x 50 texts tried for N distinct ones
 ```
 
 A wrong value stops the command: `error: client.conf: poll_ms is a whole

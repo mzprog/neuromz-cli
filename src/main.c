@@ -56,8 +56,10 @@ static int g_drawn; /* characters of the live line now on screen (0 = none) */
 
 /* the line in place of the one drawn, cut to the terminal's width */
 static void prog_put(char *line) {
-    int n = (int)strlen(line), width = cli_term_width();
-    if (n > width - 1) n = width - 1; /* ASCII only, so bytes = columns */
+    size_t len = strlen(line);
+    int n, width = cli_term_width();
+    /* ASCII only, so bytes = columns; at most the terminal's width (an int, as the system gives it), so n fits */
+    n = len > (size_t)(width > 1 ? width - 1 : 0) ? (width > 1 ? width - 1 : 0) : (int)len;
     line[n] = '\0';
     printf("\r%s", line);
     if (g_drawn > n) printf("%*s\r%s", g_drawn - n, "", line); /* a shorter line: blank the old tail */
@@ -68,27 +70,32 @@ static void prog_put(char *line) {
 /* the line: how much of the run is done (it never goes back), the epoch, what it is at (its phase, with its own
  * percentage), the losses, the time and the time left */
 static void prog_line(const nmzc_progress *p) {
-    char line[320];
+    /* (the room: the two texts whole, and 256 for the numbers and words around them, which take at most 200; it was
+     * line[320], so a wide terminal saw the line cut there) */
+    size_t room = strlen(p->lead) + strlen(p->phase) + 256;
+    char *line = malloc(room);
     int n = 0;
     double left = p->left;
-    n += snprintf(line + n, sizeof line - (size_t)n, "  %s", p->lead);
-    if (p->max_epochs > 0) n += snprintf(line + n, sizeof line - (size_t)n, "%d%%  epoch %" PRId64 "/%d", (int)(100 * p->fraction),
+    if (!line) return;
+    n += snprintf(line + n, room - (size_t)n, "  %s", p->lead);
+    if (p->max_epochs > 0) n += snprintf(line + n, room - (size_t)n, "%d%%  epoch %" PRId64 "/%d", (int)(100 * p->fraction),
                                          p->epoch, p->max_epochs);
-    else if (p->epoch > 0) n += snprintf(line + n, sizeof line - (size_t)n, "epoch %" PRId64, p->epoch);
-    else n += snprintf(line + n, sizeof line - (size_t)n, "%d%%", (int)(100 * p->fraction)); /* (not by epochs) */
-    if (p->phase[0]) n += snprintf(line + n, sizeof line - (size_t)n, "  %s", p->phase);
+    else if (p->epoch > 0) n += snprintf(line + n, room - (size_t)n, "epoch %" PRId64, p->epoch);
+    else n += snprintf(line + n, room - (size_t)n, "%d%%", (int)(100 * p->fraction)); /* (not by epochs) */
+    if (p->phase[0]) n += snprintf(line + n, room - (size_t)n, "  %s", p->phase);
     if (p->lead[0] && left >= 0) { /* a plan's stage: its time left, then the plan's (before the losses, which its
                                     * stage's own line gives too, so a narrow terminal cuts those) */
-        n += snprintf(line + n, sizeof line - (size_t)n, "  %s left", CLI_DUR(left));
-        if (p->after >= 0) n += snprintf(line + n, sizeof line - (size_t)n, ", plan %s", CLI_DUR(left + p->after));
+        n += snprintf(line + n, room - (size_t)n, "  %s left", CLI_DUR(left));
+        if (p->after >= 0) n += snprintf(line + n, room - (size_t)n, ", plan %s", CLI_DUR(left + p->after));
     }
-    if (!isnan(p->loss) && n < (int)sizeof line) n += snprintf(line + n, sizeof line - (size_t)n, "  loss %.5g", p->loss);
-    if (!isnan(p->val) && n < (int)sizeof line) n += snprintf(line + n, sizeof line - (size_t)n, "  val %.5g", p->val);
-    if (!p->lead[0] && n < (int)sizeof line) { /* the run's time so far and left */
-        n += snprintf(line + n, sizeof line - (size_t)n, "  %s", CLI_DUR(p->elapsed));
-        if (left >= 0 && n < (int)sizeof line) snprintf(line + n, sizeof line - (size_t)n, ", %s left", CLI_DUR(left));
+    if (!isnan(p->loss) && n < (int)room) n += snprintf(line + n, room - (size_t)n, "  loss %.5g", p->loss);
+    if (!isnan(p->val) && n < (int)room) n += snprintf(line + n, room - (size_t)n, "  val %.5g", p->val);
+    if (!p->lead[0] && n < (int)room) { /* the run's time so far and left */
+        n += snprintf(line + n, room - (size_t)n, "  %s", CLI_DUR(p->elapsed));
+        if (left >= 0 && n < (int)room) snprintf(line + n, room - (size_t)n, ", %s left", CLI_DUR(left));
     }
     prog_put(line);
+    free(line);
 }
 
 static void on_progress(const nmzc_progress *p) {
@@ -130,7 +137,8 @@ static nmzc_ctx *g_ctx;
  * handler that read the pointer just before a new one came still has it */
 static char *volatile g_detach_msg;
 static char *g_detach_before;
-static int *g_kinds, g_n_kinds, g_kinds_cap; /* the stoppable work begun and not ended, the innermost last */
+static int *g_kinds; /* the stoppable work begun and not ended, the innermost last */
+static size_t g_n_kinds, g_kinds_cap;
 static int g_json;                /* 1: --json, 2: --jsonl (as nmzc_start takes them) */
 static int g_int_ignored;         /* SIGINT was ignored when the program started (a script's background job) */
 /* what Ctrl-C writes under them: --jsonl its line; --json the run's object with "steps": [] (cut where its steps
@@ -278,10 +286,12 @@ static void on_stoppable(const nmzc_event *ev) {
                     free(m);
                 }
             }
+            nmzc_session_free(&s);
         }
         if (ev->stop == NMZC_STOP_GENERATE) cli_echo(0); /* keys typed while it writes stay out of the text */
         if (g_n_kinds == g_kinds_cap) { /* (as deep as the work goes: it was 8, the rest dropped) */
-            int cap = g_kinds_cap ? g_kinds_cap * 2 : 8, *k = realloc(g_kinds, (size_t)cap * sizeof *k);
+            size_t cap = g_kinds_cap ? g_kinds_cap * 2 : 8;
+            int *k = realloc(g_kinds, cap * sizeof *k);
             if (k) {
                 g_kinds = k;
                 g_kinds_cap = cap;
@@ -372,13 +382,20 @@ static int repl(nmzc_ctx *ctx) {
         printf("NeuroMZ %s. `help` lists the commands; Ctrl-D quits.\n", NMZ_CLI_VERSION);
         if (s.remote) printf("=> %s\n", s.server_line);
     }
-    while (nmzc_session_get(ctx, &s), !s.quit) {
+    nmzc_session_free(&s); /* (the caller's copy: round 5d) */
+    for (;;) {
         char *line, **tok = NULL;
         const char *err = NULL;
         int n, bang;
+        nmzc_session_get(ctx, &s);
+        if (s.quit) {
+            nmzc_session_free(&s);
+            break;
+        }
         line = shell_line(&s);
         if (!line) { /* EOF (Ctrl-D or end of a piped script) */
             if (s.interactive) printf("\n");
+            nmzc_session_free(&s);
             break;
         }
         if (first && !strncmp(line, "\xEF\xBB\xBF", 3)) /* a UTF-8 BOM: Windows PowerShell 5.1 writes one into */
@@ -409,9 +426,11 @@ static int repl(nmzc_ctx *ctx) {
         }
         nmzc_free_words(tok, n > 0 ? n : 0);
         free(line);
+        nmzc_session_free(&s);
     }
     nmzc_session_get(ctx, &s);
     if (s.has_model && s.unsaved && s.interactive) printf("(unsaved changes)\n");
+    nmzc_session_free(&s);
     return errors ? 1 : 0;
 }
 

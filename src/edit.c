@@ -43,14 +43,13 @@
 
 /* the lines kept: client.conf's history (cli_edit_history; 200 unless it says) */
 static char **g_hist;
-static int g_n_hist, g_hist_cap, g_hist_max = 200;
+static size_t g_n_hist, g_hist_cap, g_hist_max = 200; /* (counts: they were ints, the setting cut at 2^31 - 1) */
 
-void cli_edit_history(int max) {
-    if (max < 0) max = 0;
-    g_hist_max = max;
+void cli_edit_history(int64_t max) {
+    g_hist_max = max <= 0 ? 0 : (uint64_t)max >= SIZE_MAX ? SIZE_MAX : (size_t)max;
     while (g_n_hist > g_hist_max) { /* (a smaller one: the oldest go) */
         free(g_hist[0]);
-        memmove(g_hist, g_hist + 1, (size_t)(g_n_hist - 1) * sizeof *g_hist);
+        memmove(g_hist, g_hist + 1, (g_n_hist - 1) * sizeof *g_hist);
         g_n_hist--;
     }
 }
@@ -419,15 +418,15 @@ static void complete(const char *prompt, buf *b, int second) {
 
 static void remember(const char *line) {
     char *s;
-    if (!line[0] || g_hist_max <= 0 || (g_n_hist && !strcmp(g_hist[g_n_hist - 1], line))) return;
+    if (!line[0] || g_hist_max == 0 || (g_n_hist && !strcmp(g_hist[g_n_hist - 1], line))) return;
     if (g_n_hist >= g_hist_max) {
         free(g_hist[0]);
-        memmove(g_hist, g_hist + 1, (size_t)(g_n_hist - 1) * sizeof *g_hist);
+        memmove(g_hist, g_hist + 1, (g_n_hist - 1) * sizeof *g_hist);
         g_n_hist--;
     }
-    if (g_n_hist == g_hist_cap) { /* (grown as lines come, up to g_hist_max) */
-        int cap = g_hist_cap ? (g_hist_cap <= INT_MAX / 2 ? g_hist_cap * 2 : INT_MAX) : 16;
-        char **p = cap > g_hist_cap ? realloc(g_hist, (size_t)cap * sizeof *p) : NULL;
+    if (g_n_hist == g_hist_cap) { /* (grown as lines come, up to g_hist_max; the memory the only bound) */
+        size_t cap = g_hist_cap ? (g_hist_cap <= SIZE_MAX / 2 / sizeof *g_hist ? g_hist_cap * 2 : 0) : 16;
+        char **p = cap > g_hist_cap ? realloc(g_hist, cap * sizeof *p) : NULL;
         if (!p) return;
         g_hist = p;
         g_hist_cap = cap;
@@ -653,7 +652,8 @@ static int read_key(key *out) {
 char *cli_edit_line(const char *prompt) {
     buf b;
     key k;
-    int hist = g_n_hist, tabs = 0;
+    size_t hist = g_n_hist;
+    int tabs = 0;
     char *saved = NULL; /* the line being typed, while Up shows older ones */
     const char *term = getenv("TERM");
     memset(&b, 0, sizeof b);

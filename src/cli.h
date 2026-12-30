@@ -38,7 +38,7 @@ char *cli_strdup(const char *s);
 
 /* edit.c: the shell's line on a terminal: Tab, arrows, history */
 char *cli_edit_line(const char *prompt);
-void cli_edit_history(int max); /* the lines it keeps (client.conf's history; 0 = none) */
+void cli_edit_history(int64_t max); /* the lines it keeps (client.conf's history; 0 = none) */
 
 /* build.c: this program's build: "SHA DATE" */
 const char *cli_build_id(void);

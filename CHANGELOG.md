@@ -22,6 +22,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the plan waits): "paused: it failed (CODE): MESSAGE (`jobs resume ID` runs
   it again, `jobs cancel ID` cancels it and the jobs after it)". `help jobs`
   says so.
+- `compare` takes any number of models (it took 6 at most, lettered A to F):
+  past Z they are lettered AA, AB, ... as a spreadsheet's columns.
 - `models grow --add N` takes any number of blocks (it stopped at 1000): the
   memory the new blocks take is checked before they are made. A server built
   before this round still refuses more than 1000 and says so.
@@ -54,10 +56,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   old limits: there the command is refused before anything is sent, with
   the limit and what it needs, e.g. "bad_request: --tag: 5 tags, more than
   the server at HOST:PORT (neuromz-server 2.3.0-dev) takes (at most 4 tags
-  on a job): it needs a newer NeuroMZ server (2.3 or later)". The local
+  on a job): the server does not have the capability no-fixed-limits". The local
   limits that copied the server's are gone (`test --batch`, `show
-  importance --repeats`). A user name stays at most 64 characters: the
-  protocol library logs in with that (a longer one is refused, not cut).
+  importance --repeats`). A user name is of any length too with such a
+  server (`--user`, `user = ` in a profile); to an older one a password
+  login with a name longer than 64 characters is refused before the
+  password is sent, the same way.
+- The last fixed sizes of the client are gone: a profile's name (it was
+  cut at 63 bytes, a longer `[name]` a bad line) and every text of a
+  profile, a preset's name (it was at most 64 characters; the file
+  system's own limit is the one there is) and its summary, a model's name
+  made from its file's (`load FILE`, `train ... -o FILE`, `import`; cut at
+  64 characters, which an older server still takes), a dataset name the
+  server holds a file under, a job's id and a job's model, dataset and
+  output model in `jobs wait`, and the program's name and version in the
+  handshake. client.conf's number settings take any 64-bit value. `set
+  temperature` takes any number above 0 that a float holds (it stopped at
+  1000; `generate --temperature` never did), `generate
+  --repetition-penalty` any of 1 or more (it was 1..100), a diffusion
+  model's `--guidance` any of 0 or more (it was 0..100) and `--count` any
+  number of images (it was 1..1024; an older server is refused past 1024
+  before anything is sent, naming the capability), and `--noise` any sigma
+  above 0 (it was at most 255; the noisy image is still clipped to
+  0..255), as the library's 2.3.0 takes them. A `--lr-steps` schedule of any
+  number of steps (with the library's 2.3.0) is printed whole by
+  `--verbose` and `new --explain`, as is `show device`'s reason for the
+  device (they were cut at 600 and 320 bytes).
+- client.conf's `generate_attempts` (default 50, the number it was fixed
+  at) sets how many texts `generate --count N` of a model of items tries
+  for each of the N distinct items here (a server has its own, `[limits]
+  generate_attempts`).
+- client.conf's `page_size` (default 1000, the page every listing asked
+  for) sets how many items a listing asks the server for at once: a server
+  whose admin set a smaller page limit (`[limits] max_page`) can be asked
+  for pages of that size, and a larger one is refused by the server with
+  its own message ("limit is 1 to N"). An older server (without
+  `no-fixed-limits`, whose page is at most 1000) is asked for pages of 1000
+  when `page_size` is larger. `batch create --jobs N` takes any number
+  (it was 1..100000): the server says whether they fit; an older server is
+  refused past 100000 before anything is sent, naming the capability.
 - `jobs wait` (and `train` that waits for a job's stages) on Ctrl-C always
   says "detached: job J goes on" and exits 130; a Ctrl-C while it was
   still connecting, or between one job and the next, could end it with 130
@@ -69,8 +106,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   views print them whole. To a server before 2.3 (without the protocol's
   `wide-sizes`) a request with such a size is not sent; the command says
   "payload_too_large: --limit of N is past 2^31-1 (2147483647), which the
-  server at HOST:PORT (...) cannot read: it needs a newer NeuroMZ server
-  (2.3 or later)", and everything within 32 bits works as before. The same
+  server at HOST:PORT (...) cannot read: the server does not have the
+  capability wide-sizes", and everything within 32 bits works as before. The same
   for `train --batch`, `--seq-len` and `--warmup` on a server. A 2.3
   server's answers in 64-bit numbers (a parameter's shape of 2^32 or more
   for the views, `compare`'s units kept past 2^31 − 1) are read whole.
@@ -84,6 +121,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   put back, every job of `batch show` and `batch cancel` (they stopped at
   1000), a trace's inputs, the accuracy of every output, a terminal wider
   than 1000 columns, a long prompt, and file names in messages.
+- The shell (and a program's line) no longer frees a word twice when a
+  command's option is followed by more words: `train FILE --tag a --epochs
+  1`, `--detach` or `--queue-batch` then more options, `trace --no-weights`
+  with words after it, `train --help`. It crashed (a double free) or
+  ran the command with words missing.
+- A program that calls the layer from more than one thread (NeuroMZ Lab)
+  reads the session's connection safely while another thread's request
+  changes it: `nmzc_link_get` and `nmzc_session_get` read it without the
+  lock, and could read texts being freed. They, `nmzc_failure_get`,
+  `nmzc_result` and `nmzc_result_text` now give the caller copies of its
+  own, made under the lock (`nmzc_link_free`, `nmzc_session_free`,
+  `nmzc_failure_free`, `free`), so a context kept for a whole run does not
+  grow with each file or server it names.
+- A refusal because the server lacks a newer feature names the capability
+  it lacks ("the server does not have the capability no-fixed-limits", or
+  "wide-sizes"), not a version: it read "needs a newer NeuroMZ server (2.3
+  or later)" against a 2.3.0-dev server.
 - On Windows, where a `long` is 32-bit, numbers past 2147483647 were cut:
   a server setting in bytes (`settings set KEY N`), `--limit` and
   `--sample` on a server, and the sizes of the data in messages. They are

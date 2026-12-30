@@ -315,6 +315,9 @@ check 0 "Training on 3 files: 180 samples" "$B" --verbose -m "$T/st.nmz" train "
 check 0 "Training on 4 files: 240 samples" "$B" --verbose -m "$T/st.nmz" train "$T/gl/*.csv*" --epochs 1
 check 0 "rate steps 0.1 x2, 0.01" "$B" --verbose -m "$T/st.nmz" train "$T/m1.csv" --lr-steps 0.1x2,0.01 --epochs 3
 check 1 "lr-steps" "$B" -m "$T/st.nmz" train "$T/m1.csv" --lr-steps 0.1,0.01x2
+# (round 5d) a schedule of 80 steps (past the library's old 16), its line whole (it was cut at 600 bytes)
+LRS=$(awk 'BEGIN { for (k = 0; k < 79; k++) printf "%.4fx1,", 0.1 - k * 0.001; printf "0.0123" }')
+check 0 "rate steps 0.1 x1, 0.099 x1, .*, 0.022 x1, 0.0123" "$B" --verbose -m "$T/st.nmz" train "$T/m1.csv" --lr-steps "$LRS" --epochs 3
 check 0 "^Trained 1 epoch: loss " "$B" -m "$T/st.nmz" train "$T/m1.csv" --inputs a,b --targets y --epochs 1
 check 0 "Training on" "$B" -m "$T/st.nmz" train "$T/m1.csv" --inputs a,b --targets y --epochs 1 --verbose
 check_not 0 "Training on\|epoch  *1 \|device" "$B" -m "$T/st.nmz" train "$T/m1.csv" --inputs a,b --targets y --epochs 2   # one line without a terminal
@@ -636,7 +639,9 @@ check 1 "trains on noisy copies of its images: give --noise N" "$B" -m "$T/den.n
 check 1 "needs --noise N" "$B" -m "$T/den.nmz" test tests/data/img/caps.csv
 check 1 "needs --image FILE and --out FILE.png" "$B" -m "$T/den.nmz" generate --image tests/data/img/red-left.png
 check 1 "'--length': an image-output model's generate takes" "$B" -m "$T/den.nmz" generate --image tests/data/img/red-left.png --out "$T/x.png" --length 3
-check 1 "--noise needs the noise's sigma" "$B" -m "$T/den.nmz" test tests/data/img/caps.csv --noise 300
+# (round 5d) any noise above 0, as the library takes (still clipped to 0..255): it was at most 255
+check 0 "PSNR [0-9.]* dB (the noisy input: [0-9.]* dB)" "$B" -m "$T/den.nmz" test tests/data/img/caps.csv --noise 300 --seed 3
+check 1 "--noise needs the noise's sigma" "$B" -m "$T/den.nmz" test tests/data/img/caps.csv --noise 0
 check 1 "--noise is for an image-output model" "$B" -m "$T/img.nmz" test "$T/img.csv" --noise 25
 # text to image: --diffusion, unpatch, the noise drawn for each row, test's mse, generate "TEXT" --out (DDIM)
 check 0 "unpatch 3x4x4" "$B" new "join( text 12 8:embed + image 3x4x4 8:patch:k=2 )" 8:attn=full 3:unpatch:k=2 3:out --diffusion --seed 1 -o "$T/dif.nmz"
@@ -647,6 +652,10 @@ check 0 "^Wrote $T/dif.png (3x4x4, seed 1, 5 steps, guidance 3)$" "$B" -m "$T/di
 check 0 "^Wrote $T/dif-2.png (3x4x4, seed 1, 5 steps, guidance 3)$" "$B" -m "$T/dif.nmz" generate "red left" --out "$T/dif-{n}.png" --steps 5 --seed 1 --count 2
 check 0 "" cmp "$T/dif.png" "$T/dif-1.png"   # image 1 of 2 is the one image of the seed
 check 0 "guidance 1)" "$B" -m "$T/dif.nmz" generate "" --out "$T/dif-g1.png" --steps 5 --guidance 1
+# (round 5d) --guidance past the old 100 and --count past the old 1024: what the library takes, and memory
+check 0 "guidance 500)" "$B" -m "$T/dif.nmz" generate "red left" --out "$T/dif-g500.png" --steps 2 --guidance 500
+check 1 "^error: --guidance is a number, 0 or more (1: none), got '-1'$" "$B" -m "$T/dif.nmz" generate "red left" --out "$T/dif-g.png" --guidance -1
+check 0 "^Wrote $T/many/dif-1030.png (3x4x4, seed 1, 2 steps, guidance 3)$" "$B" -m "$T/dif.nmz" generate "red left" --out "$T/many/dif-{n}.png" --steps 2 --seed 1 --count 1030
 check 0 "diffusion  *1000 timesteps" "$B" -m "$T/dif.nmz" show
 check 1 "put {n}" "$B" -m "$T/dif.nmz" generate "red left" --out "$T/dif.png" --count 2
 check 1 "generate writes a PNG" "$B" -m "$T/dif.nmz" generate "red left"
@@ -697,6 +706,13 @@ check 0 " 5\. " "$B" -m "$T/n.nmz" generate --count 5 --data examples/names_en.t
 "$B" -m "$T/n.nmz" generate --seed 7 --count 3 >"$T/g1" 2>&1
 "$B" -m "$T/n.nmz" generate --seed 7 --count 3 >"$T/g2" 2>&1
 check 0 "" cmp "$T/g1" "$T/g2"                     # same seed, same names
+# (round 5d) client.conf's generate_attempts (50 an item, it was fixed): 100 one-letter names cannot all differ
+printf 'generate_attempts = 2\n[here]\nmode = local\n' >"$T/att.conf"
+chmod 600 "$T/att.conf"
+check 0 "^(only [0-9]* distinct item(s) after 200 attempts)$" env NEUROMZ_CLIENT_CONFIG="$T/att.conf" "$B" -m "$T/n.nmz" generate --seed 7 --count 100 --length 1
+check 0 "^(only [0-9]* distinct item(s) after 5000 attempts)$" "$B" -m "$T/n.nmz" generate --seed 7 --count 100 --length 1
+printf 'generate_attempts = 0\n' >"$T/att.conf"
+check 2 "^error: client.conf: generate_attempts is a whole number of tries an item, 1 or more, not '0'$" env NEUROMZ_CLIENT_CONFIG="$T/att.conf" "$B" -m "$T/n.nmz" generate --count 2
 # 2.3.0: more --stop texts than 16, and a model of 1,002 blocks named whole (it was "block 4 x63": 64 items at most)
 check 0 "" "$B" -m "$T/n.nmz" generate --seed 7 --count 2 --stop a --stop b --stop c --stop d --stop e --stop f --stop g \
     --stop h --stop i --stop j --stop k --stop l --stop m --stop n --stop o --stop p --stop q --stop r
@@ -887,6 +903,9 @@ check 0 "" cmp "$T/gs1" "$T/gs2"                                    # the stored
 check 0 '"length": 12' "$B" --json -m "$T/asc2.nmz" show
 check 0 "^Generation: length none (generate --length N, or set length N), temperature 0.7 (default), end none$" "$B" -m "$T/asc2.nmz" set length none temperature none end ""
 check 1 "set length needs" "$B" -m "$T/asc2.nmz" set length -3
+# (round 5d) set temperature takes any float above 0, as generate --temperature does: it was at most 1000
+check 0 "^Generation: .*temperature 5000," "$B" -m "$T/asc2.nmz" set temperature 5000 -o "$T/asc3.nmz"
+check 1 "set temperature needs a number > 0" "$B" -m "$T/asc2.nmz" set temperature 1e40
 check 0 "^step 1 done in " "$B" -m "$T/asc.nmz" step --text 'two\nlines'
 check_not 1 "^a" "$B" -m "$T/st.nmz" generate 'a\\b' --length 5   # a text the model refuses is not printed
 # generate --out FILE: each result in its file, not on the screen ({n} with --count above 1; folders made);
@@ -964,6 +983,17 @@ check 1 "fewer recurrent layers" "$B" -m "$T/st.nmz" trace --text "سارة" --l
 check 1 "no gated layer" "$B" -m "$T/n.nmz" show gates --text "Anna"
 check 1 "not in the vocabulary" "$B" compare "$T/nl.nmz" "$T/st.nmz" --text "Anna"
 check 1 "usage: compare" "$B" compare
+# (round 5d) compare takes any number of models (it took 6 at most, lettered A..F): 30, lettered A..Z, AA..AD
+set --
+for k in 1 2 3 4 5 6 7 8 9 10; do set -- "$@" "$T/n.nmz" "$T/nl.nmz" "$T/ng.nmz"; done
+check 0 "^  AD  ng.nmz " "$B" compare "$@" --text "Maximilian"
+cp "$T/out" "$T/compare30.out"
+check 0 "^  Z  nl.nmz " cat "$T/compare30.out"
+check 0 "^  AD gru h " cat "$T/compare30.out"
+check 0 "^  AA: [0-9]* of " cat "$T/compare30.out"
+check_not 0 "^  AE \|^  \[" cat "$T/compare30.out" # (no 31st model; no letter past Z as 'A' + 26)
+check 0 "^  G  n.nmz " cat "$T/compare30.out"
+set --
 check 1 "embed takes pos=learned|sin and an init" "$B" new text 16 4:embed:orthogonal 53:out --vocab examples/names_en.txt
 check 1 "forget_bias" "$B" new text 16 4:embed 4:lstm:forget_bias=x 53:out --vocab examples/names_en.txt
 check 1 "^       new text 16 4:embed 4:gru 53:out$" "$B" new text 16 4:embed gru 53:out --vocab examples/names_en.txt
@@ -1065,7 +1095,8 @@ check 0 "User:" cat "$T/gen1"
 check_not 0 "Assistant:" "$B" -m "$T/b.nmz" $G --continuation   # a stop text never printed
 check_not 0 "User:" "$B" -m "$T/b.nmz" $G --continuation
 check 1 "top-p must be in 0..1" "$B" -m "$T/b.nmz" generate --top-p 1.5 --length 5
-check 1 "repetition-penalty must be in 1..100" "$B" -m "$T/b.nmz" generate --repetition-penalty 0.5 --length 5
+check 1 "repetition-penalty must be 1 or more (1: off)" "$B" -m "$T/b.nmz" generate --repetition-penalty 0.5 --length 5
+check 0 "" "$B" -m "$T/b.nmz" generate User: --repetition-penalty 1000 --length 5 --seed 1   # (round 5d: it was at most 100)
 printf 'User: Hi there\nAssistant:' >"$T/prime.txt"
 check 0 "Assistant:" "$B" -m "$T/b.nmz" generate --file "$T/prime.txt" --length 6 --seed 1
 check 1 "^error: --file: no file $(abs_pat "$T/no-such-prime")$" "$B" -m "$T/b.nmz" generate --file "$T/no-such-prime" --length 5
@@ -1696,7 +1727,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         check 0 "tags: a,b,c,d,e,$T30$" "$B" --profile srv jobs show "$("$B" --profile srv jobs list --tag e 2>/dev/null | awk '/^  j[0-9]/ {print $1; exit}')"
         check 0 "^Model sm-x$T30$T30$T30: a copy of sm-xor" "$B" --profile srvc -m sm-xor train examples/xor.csv --epochs 1 --as "sm-x$T30$T30$T30"
     else
-        check 1 "^error: server 127.0.0.1:[0-9]*: bad_request: --tag: 5 tags, more than the server at 127.0.0.1:[0-9]* (.*) takes (at most 4 tags on a job): it needs a newer NeuroMZ server (2.3 or later)$" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag a --tag b --tag c --tag d --tag e
+        check 1 "^error: server 127.0.0.1:[0-9]*: bad_request: --tag: 5 tags, more than the server at 127.0.0.1:[0-9]* (.*) takes (at most 4 tags on a job): the server does not have the capability no-fixed-limits$" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag a --tag b --tag c --tag d --tag e
         check 1 "bad_request: --tag '$T30' has 30 characters, more than the server .* (a tag of at most 24 characters)" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag "$T30"
         check 1 "bad_request: --as 'sm-x$T30$T30$T30' has 94 characters, more than the server .* (a name of at most 64 characters)" "$B" --profile srvc -m sm-xor train examples/xor.csv --epochs 1 --as "sm-x$T30$T30$T30"
     fi
@@ -1712,6 +1743,14 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     BE=$("$B" --profile srv batch list 2>/dev/null | awk '$1 ~ /^b[0-9]+$/ {print $1; exit}')
     check 0 "Created batch" "$B" --profile srv batch create smoke
     check 1 "a batch of 100000 jobs does not fit: [0-9]* fit now" "$B" --profile srv batch create whole --jobs 100000   # refused whole, never half submitted
+    # (round 5d) --jobs past the old 100000: the server's queue decides (queue_full, naming how many fit); an older server
+    # (without no-fixed-limits) is told nothing: the client refuses it as that server would
+    if "$B" --json --profile srv show server --full 2>/dev/null | grep -q '"no-fixed-limits"'; then
+        check 1 "a batch of 3000000000 jobs does not fit: [0-9]* fit now" "$B" --profile srv batch create whole --jobs 3000000000
+    else
+        check 1 "^error: server 127.0.0.1:[0-9]*: bad_request: --jobs 3000000000, more than the server at 127.0.0.1:[0-9]* (.*) takes (a batch of 100000 jobs at most): the server does not have the capability no-fixed-limits$" "$B" --profile srv batch create whole --jobs 3000000000
+    fi
+    check 1 "^error: --jobs N: the number of jobs the batch will have, 1 or more, not '0'$" "$B" --profile srv batch create whole --jobs 0
     BD=$("$B" --profile srv batch list 2>/dev/null | awk '$1 ~ /^b[0-9]+$/ {print $1; exit}')
     # batch show B1 B2: every batch given, each reported; non-zero when one is refused
     check 0 "^2 of 2 batch(es) shown$" "$B" --profile srv batch show "$BD" "$BE"
@@ -2246,6 +2285,58 @@ head -c 20000 /dev/urandom | LC_ALL=C tr -d '\032!' >"$T/random"
 check 1 "" sh -c "\"$B\" < \"$T/random\""       # binary garbage
 : >"$T/empty"
 stdin_check 0 "" "$T/empty"                     # immediate EOF
+
+# every option of every command in every place on a shell line (round 5d): a line with an option that the command takes
+# out of its words (--verbose, --full, --help, --detach, --tag, --queue-batch, trace's --no-weights, ...) and more
+# words after it freed a word twice. The options are the commands' own, from their help (the option tables), each one
+# first, in the middle, last, last without its value, twice and as a flag; quit (which ends the shell) comes last, and
+# `!` lines are the system shell's
+mkdir "$T/words"
+"$B" help 2>/dev/null | awk '/^  [a-z]/ { print $1 }' | sort -u | grep -v '^quit$' >"$T/words/cmds"
+"$B" help options 2>/dev/null >"$T/words/global"
+: >"$T/words/lines"
+while read -r c; do
+    "$B" help "$c" >"$T/words/help" 2>&1
+    awk -v c="$c" -v first="$(head -1 "$T/words/cmds")" -v gfile="$T/words/global" '
+    function opts(text,   t, m) { # --word, --word=, -x
+        t = " " text
+        while (match(t, /[^A-Za-z0-9-](--[a-z][a-z0-9-]*=?|-[a-z][^A-Za-z0-9-])/)) {
+            m = substr(t, RSTART + 1, RLENGTH - 1)
+            if (m ~ /^-[a-z].$/) m = substr(m, 1, 2)
+            seen[m] = 1
+            t = substr(t, RSTART + RLENGTH - 1)
+        }
+    }
+    { text = text " " $0; if (!usage && sub(/^usage: /, "")) usage = $0 }
+    END {
+        opts(text)
+        if (c == first) { while ((getline g < gfile) > 0) opts(g) }
+        n = split("--verbose --full --explain --help -h -- --detach --tag --queue-batch --queue-batch=nmzv --no-weights --user --project", sp, " ")
+        for (i = 1; i <= n; i++) seen[sp[i]] = 1
+        nf = split(usage, f, / \| /)
+        np = 0
+        for (i = 1; i <= nf; i++) { # each form: the command and a subcommand of it
+            k = split(f[i], w, " ")
+            if (w[1] != c) continue
+            p = c
+            if (k > 1 && w[2] ~ /^[a-z][a-z|-]*$/) { sub(/\|.*/, "", w[2]); p = c " " w[2] }
+            if (!(p in pre)) { pre[p] = 1; prefix[++np] = p }
+        }
+        if (!(c in pre)) prefix[++np] = c
+        for (i = 1; i <= np; i++)
+            for (o in seen) {
+                P = prefix[i]
+                print P " " o " nmzv nmzw nmzw"; print P " nmzw " o " nmzv nmzw"; print P " nmzw nmzw " o " nmzv"
+                print P " nmzw nmzw " o; print P " " o " nmzv nmzw " o " nmzv nmzw"; print P " " o " nmzw nmzw"
+            }
+    }' "$T/words/help" >>"$T/words/lines"
+done <"$T/words/cmds"
+echo 'quit --verbose nmzw nmzw' >>"$T/words/lines"
+words_n=$(wc -l <"$T/words/lines" | tr -d ' ')
+check 1 "" sh -c "cd '$T/words' && '$B' --marker @@words@@ <lines >out 2>err; rc=\$?; grep 'Sanitizer\|runtime error' err >&2; exit \$rc"
+words_m=$(grep -c '^@@words@@$' "$T/words/out")
+check 0 "" test "$words_n" -gt 8000 -a "$words_m" -eq "$words_n" # (each line ran: none ended the shell)
+echo "     (the shell: $words_n lines of every option in every place, $words_m ran)"
 
 echo
 echo "$count CLI checks, $fails failure(s)"
