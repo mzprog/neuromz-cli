@@ -166,10 +166,10 @@ neuromz --profile work token create ci --scope read   # an API token for scripts
 | `show progress-status` | one line per batch and job: id, state, done/total batches |
 | `jobs list [--state S] [--queue-batch B] [--all-projects] [--limit N]` | the queue, newest first, read page by page |
 | `jobs show ID` / `jobs cancel ID...` / `jobs retry ID...` | one job (cancel, retry: each one given); retry runs a failed, cancelled or interrupted job again (`jobs wait\|output\|delete`, `batch ...`: section 7) |
-| `datasets list` / `datasets upload FILE...` / `datasets delete NAME...` | the project's datasets (`upload [--format csv\|nmzd\|text] [--images]`: section 7) |
+| `datasets list` / `datasets upload FILE...` / `datasets delete NAME...` | the project's datasets (`upload [--format csv\|nmzd\|text] [--images]`: section 7); `delete NAME*` those whose names start with NAME, `delete -m MODEL...` the datasets that trained those models (one another model also used only loses its link), `datasets truncate` every one. Each lists what it deletes and the space it really frees, then asks y/n (`--yes`: no question; `--dry-run`: the list only; no terminal or `--json`: nothing deleted without `--yes`) |
 | `datasets derive NEW --from OLD --columns-file FILE` | a new dataset on the server: OLD (CSV) with FILE's columns replacing those of the same names or added; OLD unchanged |
 | `models grow [NAME] --add N [--as NEW]` | N Transformer blocks added after the last, each passing its input through: the same outputs, and training goes on from there; a new version, or the new model NEW (locally NAME is a file, default `-m`) |
-| `models list` / `models rename OLD NEW` / `models delete [--latest] NAME...` | the project's models; `rename` gives a model and its saved versions a new name (`OLD@stage1` becomes `NEW@stage1`) and keeps them in the server's store; `delete NAME` removes it with its saved versions, `NAME@LABEL` one version, `--latest NAME` goes back to the newest version; `new ... --overwrite` replaces one |
+| `models list` / `models rename OLD NEW` / `models delete [--latest] NAME...` | the project's models; `rename` gives a model and its saved versions a new name (`OLD@stage1` becomes `NEW@stage1`) and keeps them in the server's store; `delete NAME` removes it with its saved versions, `NAME@LABEL` one version, `--latest NAME` goes back to the newest version (each lists and asks first, as `datasets delete`); `new ... --overwrite` replaces one; a version marked "weights only" keeps no optimizer state (training from it starts that from zero) |
 | `project create\|list\|show\|delete\|use` | projects (`create NAME --owner USER`; `delete --force` with their contents; `use -` forgets the choice) |
 | `grant USER ROLE` / `revoke USER` | members of the current (or `--project`) project |
 | `user create\|list\|show\|delete\|passwd` | accounts (an admin's: `create NAME [--admin] [--password-stdin \| --no-password]`; `passwd [NAME] [--password-stdin]` changes your own) |
@@ -960,6 +960,8 @@ detach_wait_s = 5         ; --detach: how long a queued job with nothing ahead o
 history = 200             ; the lines the shell's line editor keeps (0: none)
 page_size = 1000          ; a listing's page: the most items asked of the server at once
 generate_attempts = 50    ; generate --count N of items here: at most N x 50 texts tried for N distinct ones
+max_payload_values = 262144 ; the most values the program reads in one answer of a server (round 5e)
+max_payload_depth = 32    ; ... and its deepest nesting (more is said to a server with payload-limits)
 ```
 
 A wrong value stops the command: `error: client.conf: poll_ms is a whole

@@ -1152,6 +1152,9 @@ check 1 "257 .. 16777216" "$B" new text 32 16:embed 16 300:out --vocab "$T/dlg.t
 check 1 "learns the tokenizer from a text: --vocab FILE" "$B" new text 32 16:embed 16 300:out --bpe 300
 # import FILE|DIR: the format detected, the architecture from config.json; import-gpt2 is gone
 check 1 "usage: import FILE|DIR" "$B" import
+# --name and --overwrite name the model on a server: here they are refused in plain words, not by the usage line
+check 1 "^error: --name and --overwrite are for an import on a server" "$B" import tests/data/tiny-gpt2 --name tiny
+check 1 "^hint: import FILE|DIR, then .save FILE. (or -o FILE) keeps it" "$B" import tests/data/tiny-gpt2 --overwrite
 check 1 "no file $(abs_pat "$T/no-such-dir")" "$B" import "$T/no-such-dir"
 check 1 "unknown command 'import-gpt2'" "$B" import-gpt2 "$T"
 check_not 0 "import-gpt2\|gpt2\|GPT-2" "$B" help
@@ -1412,6 +1415,10 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     cp "$T/z1.csv" "$T/z2.csv"; echo "1.000,2.000,1" >>"$T/z2.csv"
     cp "$T/z1.csv" "$T/z3.csv"; echo "1.000,2.000,2" >>"$T/z3.csv"
     check 0 "sent zstd-compressed" "$B" --verbose --profile srv datasets upload "$T/z1.csv"
+    # several files, two of them missing: the count of those uploaded (it was the count less the return code)
+    check 1 "^1 of 3 file(s) on server" "$B" --profile srv datasets upload "$T/z1.csv" "$T/no-such-1.csv" "$T/no-such-2.csv"
+    check_not 0 "file(s) on server" "$B" --profile srv datasets upload "$T/z1.csv"   # (one file, the server holds it already)
+    check 1 "^error: unknown option '--as' for datasets upload" "$B" --profile srv datasets upload "$T/z1.csv" --as foo
     # the upload's figures inside the file's object, not loose in the array (invalid JSON before)
     check 0 '"datasets": \[{"file": "[^"]*z2\.csv", "upload_bytes": [0-9]*, "upload_wire_bytes": [0-9]*, "name": "[^"]*", "ok": true}\]' \
         "$B" --profile srv --json datasets upload "$T/z2.csv"
@@ -1509,14 +1516,14 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^  stage 1/3  j[0-9]*  *@stage1  *succeeded" cat "$T/pwait.out"
     check 0 "^Plan of model sm-pw on .*: 3 stages (batch b[0-9]*), 3 done" "$B" --profile srv jobs wait sm-pw
     check 0 "^Model sm-none on .*: no job running or waiting" "$B" --profile srv jobs wait sm-none
-    check 0 "Deleted model sm-pw" "$B" --profile srv models delete sm-pw
+    check 0 "Deleted model sm-pw" "$B" --profile srv models delete sm-pw --yes
     # 2.2: models copy: a version as a new, trainable model; locally a file
     check 0 "^Copied sm-xor@stage2 to the new model sm-copy on " "$B" --profile srv models copy sm-xor@stage2 sm-copy
     check 0 "^Trained" "$B" --profile srv -m sm-copy train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1
     check 1 "exists.*overwrite" "$B" --profile srv models copy sm-xor sm-copy
     check 0 "^Copied" "$B" --profile srv models copy sm-xor sm-copy --overwrite
     check 1 "read-only" "$B" --profile srv models copy sm-xor sm-copy@x
-    check 0 "Deleted model sm-copy" "$B" --profile srv models delete sm-copy
+    check 0 "Deleted model sm-copy" "$B" --profile srv models delete sm-copy --yes
     # 2.2: models grow on the server: the same test loss and names, a new version; --as a new model; refusals
     check 0 "^text 16 -> embed 16 -> block 16 -> block 16 -> out 96 " "$B" --profile srv new text 16 16:embed 16 16 96:out --vocab ascii --items --seed 42 --name sm-gr
     check 0 "^Trained" "$B" --profile srv -m sm-gr train examples/names_en.txt --limit 300 --epochs 2
@@ -1536,8 +1543,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 1 "no Transformer blocks" "$B" --profile srv models grow sm-xor --add 1
     check 1 "^error: --add N: the blocks to add, 1 or more, not '0'$" "$B" --profile srv models grow sm-gr --add 0
     check 0 "^Trained" "$B" --profile srv -m sm-gr2 train examples/names_en.txt --limit 300 --epochs 1
-    check 0 "Deleted model sm-gr2" "$B" --profile srv models delete sm-gr2
-    check 0 "Deleted model sm-gr" "$B" --profile srv models delete sm-gr
+    check 0 "Deleted model sm-gr2" "$B" --profile srv models delete sm-gr2 --yes
+    check 0 "Deleted model sm-gr" "$B" --profile srv models delete sm-gr --yes
     # 2.2: a window option without --window, on the server
     for c in "train examples/xor.csv --epochs 1" "test examples/xor.csv" "predict --data examples/xor.csv" "show sample 1 --data examples/xor.csv"; do
         check 1 "^error: --series needs --window N$" "$B" --profile srv -m sm-xor $c --inputs 0-1 --targets 2 --series 0
@@ -1548,6 +1555,9 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^  2/2 *j[0-9]* *train *@stage2 .*succeeded *done in [0-9.]*s$" "$B" --profile srv status sm-xor
     check 0 '"stages": \[{"job": ' "$B" --json --profile srv status sm-xor
     check 1 "is a neuromz-server's command" "$B" --profile local status x
+    # (round 5e) the deletes are a server's: locally they say so, and that no file here is deleted
+    check 1 "^note: here a model is a .nmz file and a dataset a file of yours: this program deletes no file" "$B" --profile local models delete "$T/x.nmz" --yes
+    check 1 "^error: .datasets truncate. is a neuromz-server's command; this is local mode" "$B" --profile local datasets truncate --yes
     # saved versions: each stage's, --as, read-only, usable while the model trains
     check 0 "sm-xor@stage2 .*made by j[0-9]" "$B" --profile srv models list
     check_not 0 "saved as" "$B" --profile srv status sm-xor   # the version column says it
@@ -1580,22 +1590,22 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^  sm-xas  *client " "$B" --profile srv models list
     check 1 "conflict: model sm-xas exists" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --as sm-xas
     check 1 "--as NAME trains a copy of a server.s model" "$B" -m "$T/reg.nmz" train examples/xor.csv --as x
-    check 0 "Deleted model sm-xas" "$B" --profile srv models delete sm-xas
+    check 0 "Deleted model sm-xas" "$B" --profile srv models delete sm-xas --yes
     # status MODEL: not the jobs of a model of that name deleted since (jobs show says so)
     check 0 "^17 parameters" "$B" --profile srv new 2 4 1 --name sm-gone
     check 0 "^Trained" "$B" --profile srv -m sm-gone train examples/xor.csv --epochs 1
     JG=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
-    check 0 "Deleted model sm-gone" "$B" --profile srv models delete sm-gone
+    check 0 "Deleted model sm-gone" "$B" --profile srv models delete sm-gone --yes
     check 0 "^17 parameters" "$B" --profile srv new 2 4 1 --name sm-gone
     check 0 "^Model sm-gone on server .*: 0 jobs" "$B" --profile srv status sm-gone
     check 0 "model sm-gone: deleted (or replaced) since" "$B" --profile srv jobs show "$JG"
-    check 0 "Deleted model sm-gone" "$B" --profile srv models delete sm-gone
-    check 0 "Deleted model sm-xor@best" "$B" --profile srv models delete sm-xor@best
+    check 0 "Deleted model sm-gone" "$B" --profile srv models delete sm-gone --yes
+    check 0 "Deleted model sm-xor@best" "$B" --profile srv models delete sm-xor@best --yes
     # --latest goes back to the newest version (which stays); NAME deletes the model with its versions (below)
-    check 0 "Model sm-xor now continues from sm-xor@stage4" "$B" --profile srv models delete --latest sm-xor
-    check 0 '"restored": \[{"model": "sm-xor", "from": "sm-xor@stage4"' "$B" --json --profile srv models delete --latest sm-xor
+    check 0 "Model sm-xor now continues from sm-xor@stage4" "$B" --profile srv models delete --latest sm-xor --yes
+    check 0 '"restored": \[{"model": "sm-xor", "from": "sm-xor@stage4"' "$B" --json --profile srv models delete --latest sm-xor --yes
     check 0 "sm-xor@stage2" "$B" --profile srv models list
-    check 1 "not a saved version" "$B" --profile srv models delete --latest sm-xor@stage1
+    check 1 "not a saved version" "$B" --profile srv models delete --latest sm-xor@stage1 --yes
     # names: new --name makes a server model whatever the profile's save; models rename takes the versions along
     check 0 "^17 parameters" "$B" --profile srvc new 2 4 1 --name sm-named
     check 0 "^  sm-named  *server " "$B" --profile srv models list
@@ -1612,7 +1622,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 '"renamed": \[' "$B" --json --profile srv models rename sm-renamed sm-renamed2
     # the session's model follows its rename (a version: its new name, so training it is refused by that name)
     check 1 "sm-renamed3@stage1 is a saved version" sh -c "printf 'load sm-renamed2@stage1\nmodels rename sm-renamed2 sm-renamed3\ntrain examples/xor.csv --epochs 1\n' | '$B' --profile srv 2>&1"
-    check 0 "Deleted model sm-renamed3" "$B" --profile srv models delete sm-renamed3 sm-named
+    check 0 "Deleted model sm-renamed3" "$B" --profile srv models delete sm-renamed3 sm-named --yes
     # the queue: a long job, one behind it on the same model; pause, move, resume, cancel
     awk 'BEGIN { for (i = 0; i < 16000; i++) printf "%d,%d,%d\n", int(i / 2) % 2, i % 2, (int(i / 2) + i) % 2 }' > "$T/qbig.csv"
     "$B" --profile srv -m sm-xor train "$T/qbig.csv" --inputs 0-1 --targets 2 --epochs 10000 --target-loss 0 --no-split --detach >/dev/null 2>&1
@@ -1676,7 +1686,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         check 0 "^Stopped (Ctrl-C)" sigint_after 2 "$B" --profile srv -m gw16 generate ab --length 1000000 --end ""
         check 0 "^Stopped (Ctrl-C)" sigint_after 2 "$B" --profile srv -m gw16 generate ab --length 1000000 --end "" --count 2
         check 0 "^ab" "$B" --profile srv -m gw16 generate ab --length 3 --end ""
-        check 0 "Deleted model gw16" "$B" --profile srv models delete gw16
+        check 0 "Deleted model gw16" "$B" --profile srv models delete gw16 --yes
     fi
     check 0 "^  AUC per output (validation)" "$B" --profile srv -m "$T/bce.nmz" train "$T/bce.csv" --inputs 0-1 --targets 2-3 --epochs 4 --val 0.2 --checkpoint-every 2
     JC=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
@@ -1715,7 +1725,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     "$B" --profile srv new 2 32:relu 32:relu 1 --seed 1 --name sm-c1 --overwrite >/dev/null 2>&1   # a server job's warnings
     check 0 "^warning: [0-9]* of 64 relu units output 0 for every sample" "$B" --profile srv -m sm-c1 train "$T/c1.csv" --epochs 20 --lr 5
     check 0 '"code": "dead_units"' "$B" --json --profile srv jobs show "$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')"
-    check 0 "Deleted model sm-c1" "$B" --profile srv models delete sm-c1
+    check 0 "Deleted model sm-c1" "$B" --profile srv models delete sm-c1 --yes
     check 0 "^Presets (" "$B" --profile srv preset list
     # tags, jobs list --tag, jobs show --follow
     check 0 "detached" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag exp-1 --tag night --detach
@@ -1816,13 +1826,61 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 1 "exists" "$B" --profile srv datasets derive sm-derived3 --from "$DB" --columns-file "$T/dcols.csv"
     printf 'z\n1\n' > "$T/dshort.csv"
     check 1 "the column file has 1 row(s), the dataset 2" "$B" --profile srv datasets derive sm-derived2 --from "$DB" --columns-file "$T/dshort.csv"
-    check 0 "Deleted dataset sm-derived" "$B" --profile srv datasets delete sm-derived sm-derived3
+    check 0 "Deleted dataset sm-derived" "$B" --profile srv datasets delete sm-derived sm-derived3 --yes
+    # (round 5e) a delete lists what it deletes and what it frees, then asks y/n; --yes skips the question; with no
+    # terminal (a pipe) or --json it refuses without --yes; --dry-run lists only (--json: as data)
+    DX=$("$B" --profile srv datasets upload "$T/dcols.csv" 2>/dev/null | awk '/^Dataset/ {sub(":", "", $2); print $2; exit}')
+    check 0 "^Would delete in [^ ]* on server 127.0.0.1:[0-9]*: 1" "$B" --profile srv datasets delete "$DX" --dry-run
+    check 0 "^  dataset  $DX  *[0-9]* B" "$B" --profile srv datasets delete "$DX" --dry-run
+    check 0 '"dry_run": true, "items": \[{"name": "'"$DX"'"' "$B" --json --profile srv datasets delete "$DX" --dry-run
+    check 1 "^error: datasets delete asks before it deletes, and there is no terminal to ask on: nothing deleted" sh -c "'$B' --profile srv datasets delete '$DX' </dev/null"
+    check 1 "^hint: --yes deletes without asking; --dry-run lists what it would delete" sh -c "'$B' --profile srv datasets delete '$DX' </dev/null"
+    check 1 '"message": "datasets delete asks before it deletes, and with --json it cannot ask: nothing deleted"' "$B" --json --profile srv datasets delete "$DX"
+    check 0 "$DX" "$B" --profile srv datasets list   # (still there)
+    check 1 "a pattern is the start of a dataset's name followed by \*" "$B" --profile srv datasets delete '*'
+    check 1 "not both" "$B" --profile srv datasets delete "$DX" -m sm-st
+    if ! "$B" --json --profile srv show server --full 2>/dev/null | grep -q '"lacks": \[[^]]*"datasets-delete-many"'; then
+        check 0 "frees [0-9]" "$B" --profile srv datasets delete "$DX" --dry-run
+        check 1 "not_found" "$B" --profile srv datasets delete no-such-prefix-zz'*' --dry-run
+        check 0 '"models": \[{"name": "sm-st"' "$B" --json --profile srv datasets delete -m sm-st --dry-run
+        check 0 "^Would delete in " "$B" --profile srv datasets truncate --dry-run
+        # a dataset a plan still reads, and its model: the dry runs warn, the deletes are refused (the server's words)
+        awk 'BEGIN { print "x1,x2,y"; srand(2); for (i = 0; i < 20000; i++) print rand() "," rand() "," int(rand() * 2) }' > "$T/rnd.csv"
+        DR=$("$B" --profile srv datasets upload "$T/rnd.csv" 2>/dev/null | awk '/^Dataset/ {sub(":", "", $2); print $2; exit}')
+        "$B" --profile srv new 2 4 1 --name sm-blk >/dev/null 2>&1
+        BB=$("$B" --json --profile srv -m sm-blk train "$DR" --epochs 10000 --detach 2>/dev/null | sed -n 's/.*"batch": "\(b[0-9]*\)".*/\1/p')
+        check 0 "^warning: dataset $DR is used by [0-9]* jobs (j[0-9]* ... j[0-9]*; --verbose names them), of batch $BB: the delete is refused until they end" "$B" --profile srv datasets delete "$DR" --dry-run
+        check 0 "^warning: model sm-blk is used by job j[0-9]*: the delete is refused until it ends" "$B" --profile srv models delete sm-blk --dry-run
+        check 0 "^warning: project [^ ]* has waiting or running [0-9]* jobs (j.*), of batch.* $BB.*: datasets truncate is refused" "$B" --profile srv datasets truncate --dry-run
+        check 0 '"waiting_or_running": {"jobs": \["j' "$B" --json --profile srv datasets truncate --dry-run
+        check 1 "conflict: " "$B" --profile srv datasets delete "$DR" --yes
+        check 1 "conflict: " "$B" --profile srv datasets truncate --yes
+        "$B" --profile srv batch cancel "$BB" >/dev/null 2>&1
+        "$B" --profile srv jobs wait sm-blk >/dev/null 2>&1   # (its jobs ended: cancelled)
+    else
+        check 1 "cannot do datasets delete PREFIX\* (no capability datasets-delete-many" "$B" --profile srv datasets delete "sm-*"
+        check 1 "cannot do datasets delete -m MODEL (no capability datasets-delete-many" "$B" --profile srv datasets delete -m sm-st
+        check 1 "cannot do datasets truncate (no capability datasets-delete-many" "$B" --profile srv datasets truncate
+        check 0 "^note: .*cannot tell how much space a delete really frees (no capability datasets-delete-many)" "$B" --profile srv datasets delete "$DX" --dry-run
+    fi
+    # the y/n on a terminal (a pseudo-terminal: POSIX, with a Python 3): no keeps it, yes deletes it
+    if [ "$can_sigint" = 1 ] && command -v python3 >/dev/null 2>&1; then
+        check 1 "Delete it? \[y/N\]" python3 tests/pty_answer.py n "$B" --profile srv datasets delete "$DX"
+        check 1 "nothing deleted (the answer was not yes)" python3 tests/pty_answer.py - "$B" --profile srv datasets delete "$DX"
+        check 0 "Deleted dataset $DX" python3 tests/pty_answer.py y "$B" --profile srv datasets delete "$DX"
+        check 0 "Deleted model sm-yn" sh -c "'$B' --profile srv models copy sm-st sm-yn >/dev/null && python3 tests/pty_answer.py yes '$B' --profile srv models delete sm-yn"
+    else
+        check 0 "Deleted dataset $DX" "$B" --profile srv datasets delete "$DX" --yes
+    fi
+    check_not 0 "$DX" "$B" --profile srv datasets list
     # jobs on one model queue in order: both accepted, the second waits for the first
     check 0 "detached" "$B" --profile srv -m sm-st train "$DS1" --epochs 3 --detach
     check 0 "detached" "$B" --profile srv -m sm-st train "$DS1" --epochs 1 --detach
     J2=$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')
     check 0 "Job $J2 (train of sm-st" "$B" --profile srv jobs wait "$J2"
     check 0 "seeds of the repeats" "$B" --profile srv -m sm-st show importance --data "$T/m1.csv" --groups @"$T/groups.txt" --repeats 2
+    # --sample 1 with --groups @FILE: refused, and the groups' buffer not leaked (a sanitizer build says so if it is)
+    check 1 "^error: --sample N: 2 or more rows" "$B" --profile srv -m sm-st show importance --data "$T/m1.csv" --groups @"$T/groups.txt" --sample 1
     check 0 "in this order for epoch 1" sh -c "'$B' --verbose --profile local -m '$T/smst.nmz' train '$T/m1.csv' '$T/m2.csv' --shuffle-files-from 2 --epochs 2"
     check 0 "Training model sm-st" "$B" --verbose --profile srv -m sm-st train "$T/m1.csv" "$T/m2.csv" --shuffle-files-from 2 --epochs 2
     "$B" --profile local new 2 6 1 --seed 3 -o "$T/es.nmz" >/dev/null 2>&1   # as st.nmz was at the local check
@@ -1962,7 +2020,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^text 16 -> embed 16 -> block 16 -> out 53 " "$B" --profile srv new text 16 16:embed 16 53:out --vocab examples/names_en.txt --items --seed 3 --name sm-tf
     check 0 "running on device .*warm-up [0-9]* batches then cosine to 0.0003 (per batch)" "$B" --profile srv --verbose -m sm-tf train examples/names_en.txt --epochs 1 --lr 0.003
     check 0 "running on device .*warm-up 7 batches then cosine to 0.0002 " "$B" --profile srv --verbose -m sm-tf train examples/names_en.txt --epochs 1 --lr 0.003 --warmup 7 --min-lr 0.0002
-    check 0 "Deleted model sm-tf" "$B" --profile srv models delete sm-tf
+    check 0 "Deleted model sm-tf" "$B" --profile srv models delete sm-tf --yes
     # --out and --run with a server's model: the files and the commands are this machine's
     check 0 "Wrote $T/rgo/n-1.txt.*ran 1 Wrote $T/rgo/n-2.txt.*ran 2" sh -c "'$B' --profile srv -m sm-names generate --count 2 --seed 4 --out '$T/rgo/n-{n}.txt' --run 'echo ran {n}' | tr -d '\r' | tr '\n' ' '"
     check 0 " 1\. $(cat "$T/rgo/n-1.txt" 2>/dev/null)$" "$B" --profile srv -m sm-names generate --count 2 --seed 4   # the item shown
@@ -2029,7 +2087,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "  config.json: on the server already\|uploaded" "$B" --verbose --profile srv import tests/data/tiny-gpt2 --name sm-tiny --overwrite
     check 1 "not a model file NeuroMZ knows" "$B" --profile srv import tests/data/tiny-gpt2/config.json --name sm-x
     check 0 "" "$B" --profile srv -m sm-tiny generate "the" --length 3 --seed 1
-    check 0 "Deleted" "$B" --profile srv models delete sm-tiny2
+    check 0 "Deleted" "$B" --profile srv models delete sm-tiny2 --yes
     "$B" --profile srv -m b generate User: --seed 2 --continuation 2>/dev/null | tr -d '\r' | grep -a -v "^Using model\|^(generated on\|^=> " >"$T/rgs"
     "$B" -m "$T/b.nmz" generate User: --seed 2 --continuation --length 7 --temperature 0.6 --end x 2>/dev/null | tr -d '\r' >"$T/lgs"
     check 0 "" cmp "$T/rgs" "$T/lgs"
@@ -2148,11 +2206,11 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "from system" "$B" --profile srv settings show
     check 0 "default" "$B" --profile srv project list
     check 1 "mode users or both" "$B" --profile srv user list
-    check 0 "Deleted model sm-xor2" "$B" --profile srv models delete sm-xor2
-    check 0 "Deleted model sm-xor and its [0-9]* saved version" "$B" --profile srv models delete sm-xor
+    check 0 "Deleted model sm-xor2" "$B" --profile srv models delete sm-xor2 --yes
+    check 0 "Deleted model sm-xor and its [0-9]* saved version" "$B" --profile srv models delete sm-xor --yes
     check 1 "no model named 'sm-xor@stage1'" "$B" --profile srv -m sm-xor@stage1 show
     DSN=$("$B" --profile srv datasets list 2>/dev/null | awk '/xor-csv/ {print $1; exit}')
-    check 0 "Deleted dataset $DSN" "$B" --profile srv datasets delete "$DSN"
+    check 0 "Deleted dataset $DSN" "$B" --profile srv datasets delete "$DSN" --yes
     check 1 "is a neuromz-server.s command" "$B" --profile local jobs list
     kill "$SRV_PID" 2>/dev/null
     wait "$SRV_PID" 2>/dev/null

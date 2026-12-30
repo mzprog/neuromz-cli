@@ -38,11 +38,11 @@ option(NMZ_CLI_WERROR "Treat compiler warnings in the CLI as errors" ON)
 option(NMZ_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 option(NMZ_OPENMP "Multi-threaded CPU kernels in the library (OpenMP, when the compiler has it; the fast kernels' threads)" ON)
 option(NMZ_CUDA "Build the library's CUDA backend: --device cuda trains on an NVIDIA GPU" OFF)
-set(NMZP_REF "72188029a32bde0a840570636cc63fe858643ba3" CACHE STRING
+set(NMZP_REF "0eba163a5c453e7c4b0fe70a94a8a2bda12dedf8" CACHE STRING
     "Commit of neuromz-protocol fetched from GitHub (a full SHA on its 2.3.0-dev; a branch or tag to try one)")
 set(NMZP_REPO "https://github.com/mzprog/neuromz-protocol.git" CACHE STRING "Git URL of neuromz-protocol")
 set(NMZP_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-protocol instead (e.g. ../neuromz-protocol)")
-set(NMZ_CLIENT_REF "8f88c0d94b7dc47d44c02bed13063ebc448ae4d5" CACHE STRING
+set(NMZ_CLIENT_REF "13a0ec21069f82ba8cc1ab47a7678cfa9c278b88" CACHE STRING
     "Commit of neuromz-client fetched from GitHub (a full SHA on its 2.0.0-dev; a branch or tag to try one)")
 set(NMZ_CLIENT_REPO "https://github.com/mzprog/neuromz-client.git" CACHE STRING "Git URL of neuromz-client")
 set(NMZ_CLIENT_LOCAL_PATH "" CACHE PATH "A local checkout of neuromz-client instead (e.g. ../neuromz-client)")

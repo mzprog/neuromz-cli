@@ -111,9 +111,62 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   for `train --batch`, `--seq-len` and `--warmup` on a server. A 2.3
   server's answers in 64-bit numbers (a parameter's shape of 2^32 or more
   for the views, `compare`'s units kept past 2^31 − 1) are read whole.
+- Deleting (round 5e): `models delete`, `datasets delete` and the new
+  `datasets truncate` first list what they delete, with its listed size and
+  the space the delete really frees, then ask "Delete these 3? [y/N]".
+  `--yes` deletes without asking; `--dry-run` only lists (with `--json`, as
+  data: each item, its listed size, the bytes freed and why files stay).
+  With no terminal to ask on (a pipe) or with `--json`, nothing is deleted
+  without `--yes`, and the command says so. **Scripts that delete must add
+  `--yes`.** The space freed is the server's figure (capabilities
+  `delete-preview` and `datasets-delete-many`), its reasons shown as it
+  wrote them; an older server's delete shows the listed size with a note
+  that the server cannot tell the space really freed.
+- `datasets delete NAME*` deletes the datasets whose names start with
+  NAME (`*` alone is refused; the server refuses a pattern that matches
+  the datasets of more than one model, naming them), and `datasets delete
+  -m MODEL...` the datasets that trained those models, their validation
+  files too: one that another model also used is kept, and only its link
+  to the named models goes. `datasets truncate` deletes every dataset of
+  the project, refused while a job waits, runs or is paused. The list warns
+  of a job that waits, runs or is paused and reads a dataset (the delete is
+  refused while it does). These need a server with `datasets-delete-many`;
+  an older one is told plainly. With plain names an older server deletes
+  one at a time: every name is checked first, and if one fails partway the
+  command says which were deleted and which were not.
+- A server that keeps only the newest version's optimizer state (round 5e,
+  `weights-only-versions`): `models list` marks an older version "weights
+  only", `show` of it says so, and `jobs show` gives the job's notes as the
+  server wrote them (training from such a version starts the optimizer's
+  state from zero); a job followed prints the server's `note` events. The
+  parts a plan's stage cuts when it starts (`split-on-demand`) are in `jobs
+  show`. Nothing changes with a server that does not send them.
+- A plan's summary says when its server cuts each part as its stage starts
+  and deletes it when the stage ends (`split-on-demand`): "parts: each cut
+  when its stage starts and deleted when it ends (on the server's disk: the
+  dataset and one part)". `help plans` says so.
+- A server that clamps a listing's page to its `max_page` (round 5e) is
+  read to the end; `show server` lists its `max_page` with its other limits.
+- client.conf's `max_payload_values` (262144) and `max_payload_depth` (32):
+  what the program reads of one answer of a server; above them, a server
+  with `payload-limits` is told it may send more.
+- Locally, `import DIR --name X` (or `--overwrite`) says in plain words
+  that those options are for an import on a server; it gave the usage line
+  alone.
 
 ### Fixed
 
+- `datasets upload` of several files, some of which failed, said "2 of 3
+  file(s)" from the return code; it counts the files that failed now ("1
+  of 3").
+- `datasets upload FILE --as NAME` (an option it does not take) is refused
+  and named; the option and its value were taken for two files that did not
+  exist ("1 of 3 file(s)").
+- `datasets upload` finds a file the server holds already under another
+  name in every page of the server's list (it read the first page only, and
+  uploaded the file again when the match was on a later one).
+- `show importance --groups @FILE --sample 1` on a server no longer leaks
+  the groups' buffer when it refuses the sample size.
 - Texts are no longer cut: the server's error words, its build, a job's
   waiting reason, a chat session id, cursors, setting values, a model's
   summary of many blocks (`block 4 x1002`, it said `x63`), the members and

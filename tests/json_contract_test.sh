@@ -75,7 +75,7 @@ for s in d["steps"]:
         sys.exit("empty notes")
 EOF
 
-run() { # run WANT ARGS...: one --json run
+run() { # run WANT ARGS...: one --json run (WANT ok, fail, or any: the shape alone, round 5e)
     want=$1
     shift
     count=$((count + 1))
@@ -356,8 +356,13 @@ PYEOF
     cp xor.csv st2.csv
     run ok --profile srv new 2 4 1 --name js
     run ok --profile srv -m js train st1.csv st2.csv --stages --epochs 2
-    run ok --profile srv models delete js
-    run ok --profile srv models delete jx
+    # (round 5e) a delete's list as data (--dry-run), and its refusal without --yes (--json cannot ask)
+    run ok --profile srv models delete js --dry-run
+    run fail --profile srv models delete js
+    run any --profile srv datasets delete -m js --dry-run     # (an older server: the capability it lacks)
+    run fail --profile srv datasets delete '*'
+    run ok --profile srv models delete js --yes
+    run ok --profile srv models delete jx --yes
 fi
 
 # --- a server before 2.2.0 (no train-plans): the program queues the stages itself (round 4c, item 20)

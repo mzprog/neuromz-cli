@@ -46,6 +46,31 @@ static char *on_read_password(void *user, const char *prompt) { /* (whole: read_
     return cli_read_password(prompt);
 }
 
+/* a yes or no before a delete: asked on the terminal (the question on standard error, so a list on standard output
+ * stays the list); y or yes is a yes, anything else (an empty line, the input's end) a no; -1 without a terminal */
+static int on_confirm(void *user, const char *question) {
+    char *a, *p;
+    size_t n;
+    int yes;
+    (void)user;
+    if (!cli_stdin_is_tty()) return -1;
+    fflush(stdout);
+    fputs(question, stderr);
+    fflush(stderr);
+    if (!(a = cli_read_line(stdin))) {
+        fputc('\n', stderr);
+        return 0;
+    }
+    for (p = a; *p == ' ' || *p == '\t'; p++) {
+    }
+    for (n = strlen(p); n && (p[n - 1] == ' ' || p[n - 1] == '\t' || p[n - 1] == '\r'); n--) {
+    }
+    yes = (n == 1 && (p[0] == 'y' || p[0] == 'Y')) ||
+          (n == 3 && (p[0] == 'y' || p[0] == 'Y') && (p[1] == 'e' || p[1] == 'E') && (p[2] == 's' || p[2] == 'S'));
+    free(a);
+    return yes;
+}
+
 /* ------------------------------------------------------------ the progress line
  *
  * On a terminal: one line updated in place (epoch, loss, val, time; within an epoch how far it is), erased at the
@@ -444,6 +469,7 @@ int main(int argc, char **argv) {
     cb.event = on_event;
     cb.read_line = on_read_line;
     cb.read_password = on_read_password;
+    cb.confirm = on_confirm;
     memset(&o, 0, sizeof o);
     o.program = "neuromz-cli";
     o.program_version = NMZ_CLI_VERSION;

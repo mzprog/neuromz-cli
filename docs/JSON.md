@@ -268,7 +268,31 @@ prune`: `pruned` (`deleted`, `batches`, `followed`, `dry_run`). `quota show`, `r
 `level`, `target`, `settings`, `usage`?. `models delete` and `datasets
 delete`: `deleted` (every name deleted: a model's saved versions too);
 `models delete --latest`: `restored` (`model`, `from`) for each model that
-went back to a version. `models rename`: `model` (the new name), `renamed`
+went back to a version. The deletes (`models delete`, `datasets delete`,
+`datasets truncate`; 2.3.0, round 5e) also have what they listed before
+they deleted: `dry_run` (the command was `--dry-run`: nothing was deleted,
+and there is no `deleted`), `items`, `listed` (the listed bytes in all),
+`freed` (the bytes the delete really frees, the server's figure; null when
+the server cannot tell), `freed_known`, `kept` (each file that stays:
+`what`, `bytes`, `why`, the server's own sentence) and `note` (an older
+server: why `freed` is null). `models delete`'s `items`: one per name given,
+`name`, `kind` (`model`, `version`, `latest`), `deleted` (the names it
+takes), `restored_from`?, `size` (listed), `freed`, `kept`, `blocked_by`? (the
+job that uses the model: the delete itself is refused while it does). `datasets
+delete`'s and `truncate`'s `items`: the server's, `name`, `size`, `freed`
+(its file and its parsed copy: it can be more than `size`), `parts`,
+`models`; with them `unlinked` (`name`, `models`, `kept_for`: a dataset
+another model also used, which only loses its link to those named),
+`models` (`-m`: `name`, `datasets`, `known`, `note`?) and `blocked`
+(`name`, `jobs`, `batches`: the jobs that wait, run or are paused and read
+it; the delete itself is refused while they do); `truncate`'s also
+`waiting_or_running` (`jobs`, `batches`: every one of the project, any of
+which stops it). After a real delete
+`done` has the same keys for what it removed (the figures above are those
+of the list made first, also with `--yes`, which only skips the question;
+an older server has no `done`). An older server's items have `freed` null. Without `--yes`
+and with `--json` nothing is deleted (`error`: the command cannot ask):
+NeuroMZ Lab runs `--dry-run --json`, shows its own dialog, then `--yes`. `models rename`: `model` (the new name), `renamed`
 (`from`, `to` for the model and each version). `datasets upload`: `datasets` (`file`, `name`,
 `upload_bytes`?, `upload_wire_bytes`?, `ok`). A job run with `--detach`:
 `job` (the job object, as `jobs show` gives it; a plan's last stage, with
