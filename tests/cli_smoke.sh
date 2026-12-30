@@ -6,7 +6,13 @@
 B=${1:-./build/neuromz}
 T=$(mktemp -d "${TMPDIR:-/tmp}/nmz_smoke.XXXXXX") || exit 1
 umask 077 # the test's client.conf files hold tokens: private, as a user's should be
-trap 'rm -rf "$T"' EXIT
+# (the test's servers stopped however it ends, also one left stopped by a check of Ctrl-C: kill -CONT first)
+SRV_PID= USR_PID=
+trap '[ -n "$SRV_PID" ] && kill -CONT "$SRV_PID" 2>/dev/null && kill "$SRV_PID" 2>/dev/null
+[ -n "$USR_PID" ] && kill "$USR_PID" 2>/dev/null
+rm -rf "$T"' EXIT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 # Git for Windows' bash: a Windows program cannot open /tmp/...; C:/.../Temp
 # works for both bash and the program (also inside script files)
 if command -v cygpath >/dev/null 2>&1; then T=$(cygpath -m "$T"); fi
@@ -736,7 +742,10 @@ check 0 "^Tested on examples/names_en.txt" "$B" -m "$T/n.nmz" test examples/name
 "$B" -m "$T/n.nmz" test examples/names_en.txt >"$T/tb1" 2>&1
 "$B" -m "$T/n.nmz" test examples/names_en.txt --batch 3 >"$T/tb2" 2>&1
 check 0 "^same loss$" sh -c "[ \"\$(grep -o 'loss [0-9.e+-]*' \"$T/tb1\")\" = \"\$(grep -o 'loss [0-9.e+-]*' \"$T/tb2\")\" ] && echo same loss"
-check 1 "--batch needs 1 to" "$B" -m "$T/n.nmz" test examples/names_en.txt --batch 0
+check 1 "--batch needs a positive number of rows (sequences) a pass, got '0'" "$B" -m "$T/n.nmz" test examples/names_en.txt --batch 0
+# (round 5c: no 1000000 here; the memory check bounds a pass)
+check 0 "^Tested on examples/xor.csv: 4 samples" "$B" -m "$T/xor.nmz" test examples/xor.csv --batch 2000000
+check 0 "1001 permutation(s) each" "$B" -m "$T/xor.nmz" show importance --data examples/xor.csv --repeats 1001   # (it was 1..1000)
 check 0 ", batch 2 x 2 = 4 an update" "$B" -m "$T/xor.nmz" train examples/xor.csv --epochs 2 --batch 2 --accumulate 2
 check 0 "U+000A" "$B" -m "$T/n.nmz" show vocab
 check 0 "perplexity" "$B" -m "$T/n.nmz" test examples/names_en.txt --limit 50
@@ -1534,7 +1543,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "stage 2 of 2 of its plan" "$B" --profile srv jobs show "$("$B" --profile srv jobs list --limit 1 2>/dev/null | awk '$1 ~ /^j[0-9]+$/ {print $1; exit}')"
     check 0 ", batch 2 x 2 = 4 an update" "$B" --profile srv -m sm-split train examples/xor.csv --epochs 1 --batch 2 --accumulate 2
     check 0 "^Tested on" "$B" --profile srv -m sm-split test examples/xor.csv --batch 2
-    check 1 "a name of up to 24" "$B" --profile srv -m sm-xor train examples/xor.csv --label 'a b'
+    check 1 "the version's label is a name (letters, digits, . _ -), not 'a b'" "$B" --profile srv -m sm-xor train examples/xor.csv --label 'a b'
     # --as NAME: a copy trained, the model left as it was; NAME taken: conflict
     check 0 "^Model sm-xas: a copy of sm-xor, trained by job j[0-9]" "$B" --profile srvc -m sm-xor train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --as sm-xas
     check 0 "^  sm-xas  *client " "$B" --profile srv models list
@@ -1679,8 +1688,18 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^Presets (" "$B" --profile srv preset list
     # tags, jobs list --tag, jobs show --follow
     check 0 "detached" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag exp-1 --tag night --detach
-    # (2.3.0: a 5th --tag is refused, not dropped; PROTOCOL.md: at most 4)
-    check 1 "^error: at most 4 --tag names on a job (got a 5th: 'e')$" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag a --tag b --tag c --tag d --tag e
+    # (2.3.0: a 5th --tag is refused, not dropped, by a server before no-fixed-limits (PROTOCOL.md: at most 4 of 24); a
+    # newer one takes any number of any length (round 5c)
+    T30=tttttttttttttttttttttttttttttt
+    if "$B" --json --profile srv show server --full 2>/dev/null | grep -q '"no-fixed-limits"'; then
+        check 0 "detached" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag a --tag b --tag c --tag d --tag e --tag "$T30" --detach
+        check 0 "tags: a,b,c,d,e,$T30$" "$B" --profile srv jobs show "$("$B" --profile srv jobs list --tag e 2>/dev/null | awk '/^  j[0-9]/ {print $1; exit}')"
+        check 0 "^Model sm-x$T30$T30$T30: a copy of sm-xor" "$B" --profile srvc -m sm-xor train examples/xor.csv --epochs 1 --as "sm-x$T30$T30$T30"
+    else
+        check 1 "^error: server 127.0.0.1:[0-9]*: bad_request: --tag: 5 tags, more than the server at 127.0.0.1:[0-9]* (.*) takes (at most 4 tags on a job): it needs a newer NeuroMZ server (2.3 or later)$" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag a --tag b --tag c --tag d --tag e
+        check 1 "bad_request: --tag '$T30' has 30 characters, more than the server .* (a tag of at most 24 characters)" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag "$T30"
+        check 1 "bad_request: --as 'sm-x$T30$T30$T30' has 94 characters, more than the server .* (a name of at most 64 characters)" "$B" --profile srvc -m sm-xor train examples/xor.csv --epochs 1 --as "sm-x$T30$T30$T30"
+    fi
     check 0 "tagged night" "$B" --profile srv jobs list --tag night
     check_not 0 "sm-xor" "$B" --profile srv jobs list --tag nothing-such
     JF=$("$B" --profile srv jobs list --tag exp-1 2>/dev/null | awk '/^  j[0-9]/ {print $1; exit}')
@@ -2030,6 +2049,21 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         check 130 "detached: job $RJ goes on" timeout -s INT --preserve-status 3 "$B" --profile srv jobs wait "$RJ"
         check 0 "running\|queued\|preparing" "$B" --profile srv jobs show "$RJ"
     fi
+    # ... also while it connects (the server stopped: it waits for the greeting): the whole wait is stoppable, from
+    # before its first request (it was not until the job's progress was asked for: Ctrl-C ended it, 130, unsaid). The
+    # Ctrl-C comes once the program has begun the wait (NEUROMZ_TIMING's "subscribed"), however slow it is to start
+    if [ "$can_sigint" = 1 ]; then
+        kill -STOP "$SRV_PID"
+        rm -f "$T/w.pid"
+        : >"$T/err"
+        ( i=0; while ! grep -q "subscribed" "$T/err" 2>/dev/null && [ $i -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+          sleep 0.3; kill -INT "$(cat "$T/w.pid" 2>/dev/null)" 2>/dev/null ) &
+        check 130 "detached: job $RJ goes on" env NEUROMZ_TIMING=1 sh -c 'echo $$ >"$1"; exec "$2" --profile srv jobs wait "$3"' \
+            sh "$T/w.pid" "$B" "$RJ"
+        wait $!
+        kill -CONT "$SRV_PID"
+        check 0 "running\|queued\|preparing" "$B" --profile srv jobs show "$RJ"
+    fi
     check 1 "has a training job queued or running" "$B" --profile srv -m sm-names set lr 0.1
     check 1 "has a training job queued or running" "$B" --profile srv -m sm-names reinit 3
     "$B" --profile srv jobs cancel "$RJ" >/dev/null 2>&1
@@ -2083,6 +2117,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 1 "is a neuromz-server.s command" "$B" --profile local jobs list
     kill "$SRV_PID" 2>/dev/null
     wait "$SRV_PID" 2>/dev/null
+    SRV_PID= # (stopped: not again at the end)
     # --- users mode: an admin made with --create-admin, users, projects, tokens
     U="$T/usr"
     mkdir -p "$U"
@@ -2177,6 +2212,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "action=user_created" cat "$U/audit.log"
     kill "$USR_PID" 2>/dev/null
     wait "$USR_PID" 2>/dev/null
+    USR_PID=
     unset SMOKE_ROOT_PW SMOKE_ALICE_PW
     NEUROMZ_CLIENT_CONFIG="$T/no-client.conf"
 else

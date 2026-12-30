@@ -42,9 +42,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `--length`, `--top-k`, `--context`, `--layer`, `--unit`, `--limit`,
   `--sample`, `--every`, `--shuffle-files-from`, `--checkpoint-every`
   (locally) and a duration of any size; `--stages` of any number of files
-  against an older server. The limits the protocol sets stay (4 tags, 64
-  validation files, 16 import files, a server's `--checkpoint-every` up to
-  100000, `--sample-length` on a server up to 4000).
+  against an older server.
+- The protocol's own limits are gone too, with a server that announces
+  `no-fixed-limits` (2.3 from round 5c): model, dataset and project names,
+  `--as` and `--label` of any length, any number of `--tag` of any length,
+  any number of `--val-file` and of files in one `import`, and a server's
+  `--checkpoint-every` past 100000, `--sample-length` past 4000 and
+  `test --batch` past 1000000. A name that becomes a file name on the
+  server is bounded by its file system, and the server says so
+  (`invalid_name`). An older server (2.2, or 2.3 before round 5c) keeps the
+  old limits: there the command is refused before anything is sent, with
+  the limit and what it needs, e.g. "bad_request: --tag: 5 tags, more than
+  the server at HOST:PORT (neuromz-server 2.3.0-dev) takes (at most 4 tags
+  on a job): it needs a newer NeuroMZ server (2.3 or later)". The local
+  limits that copied the server's are gone (`test --batch`, `show
+  importance --repeats`). A user name stays at most 64 characters: the
+  protocol library logs in with that (a longer one is refused, not cut).
+- `jobs wait` (and `train` that waits for a job's stages) on Ctrl-C always
+  says "detached: job J goes on" and exits 130; a Ctrl-C while it was
+  still connecting, or between one job and the next, could end it with 130
+  and no message.
 - Every size is 64-bit (with the library's 2.3.0): `--limit`, `--sample`,
   `--window`, `--stride`, `--horizon`, `--pos`, `--at`, `--from`,
   `--chars`, `--length`, `--context`, `set length` and `show sample N`

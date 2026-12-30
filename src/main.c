@@ -8,6 +8,7 @@
  * place, and the layer's output written to standard output and standard error as it comes. */
 #include "cli.h"
 
+#include <inttypes.h>
 #include <math.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -71,9 +72,9 @@ static void prog_line(const nmzc_progress *p) {
     int n = 0;
     double left = p->left;
     n += snprintf(line + n, sizeof line - (size_t)n, "  %s", p->lead);
-    if (p->max_epochs > 0) n += snprintf(line + n, sizeof line - (size_t)n, "%d%%  epoch %ld/%d", (int)(100 * p->fraction),
+    if (p->max_epochs > 0) n += snprintf(line + n, sizeof line - (size_t)n, "%d%%  epoch %" PRId64 "/%d", (int)(100 * p->fraction),
                                          p->epoch, p->max_epochs);
-    else if (p->epoch > 0) n += snprintf(line + n, sizeof line - (size_t)n, "epoch %ld", p->epoch);
+    else if (p->epoch > 0) n += snprintf(line + n, sizeof line - (size_t)n, "epoch %" PRId64, p->epoch);
     else n += snprintf(line + n, sizeof line - (size_t)n, "%d%%", (int)(100 * p->fraction)); /* (not by epochs) */
     if (p->phase[0]) n += snprintf(line + n, sizeof line - (size_t)n, "  %s", p->phase);
     if (p->lead[0] && left >= 0) { /* a plan's stage: its time left, then the plan's (before the losses, which its

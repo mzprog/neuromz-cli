@@ -153,6 +153,14 @@ The first six rules are the same in every NeuroMZ repository.
   request with such a size goes only to a server with `wide-sizes`; an older one would cut it, so
   the program does not send that request and says why (`payload_too_large`: which size, and that the
   server needs a newer NeuroMZ). Everything within 32 bits works with every 2.x server.
+- **No fixed limits but an older server's** (round 5c): names, `--as`, `--label`, tags, validation
+  files, an import's files, a server's `--checkpoint-every`, `--sample-length` and `test --batch` have
+  no limit here. A server without `no-fixed-limits` keeps the protocol's old ones (names of 64, a
+  label of 24, 4 tags of 24, 64 validation files, 16 import files, 100000, 4000, 1000000): the
+  program asks the server's capabilities (connecting first if it must), and past such a limit sends
+  nothing and says it as the server would (`bad_request`, the limit, and that the server needs a newer
+  NeuroMZ). A name the program makes itself (from a file's name) stays within 64, so it is the same on
+  every server.
 - **A remote `train` is a job with the program's own option arguments,** parsed by the server with
   the library's parser, so an option means the same and a bad one gets the same message; its epoch
   events print as local epoch lines. Training always updates the model it trains, as a new version
@@ -569,7 +577,10 @@ In local mode they say they need a server.
   reason; the job's own elapsed time, so the line is right however late the program comes): the
   subscription pushes only a training job's epochs. Then the subscription for the end. `jobs show ID
   --follow` is `jobs wait ID`. Ctrl-C detaches (`(detached: job j7 goes on on server
-  ...; jobs wait j7 follows it again, ...)`, status 130). `jobs wait MODEL` (not `jN`) follows the
+  ...; jobs wait j7 follows it again, ...)`, status 130): from before the first connection to the
+  last job's end the wait is one detachable span (the client's detach_depth counts nested begins, so
+  the step from the progress lines to the subscription, or from one job to the next, never leaves a
+  gap where Ctrl-C would end the program without the message; round 5c). `jobs wait MODEL` (not `jN`) follows the
   model's plan: the stages of the batch of its oldest unfinished job, else its waiting jobs in turn,
   each polled every second into one line (`stage 6/87`, the job's line, its time left and the
   plan's: the stage's plus the stages after it at the mean time of those done, or the stage's own

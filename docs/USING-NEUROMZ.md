@@ -894,6 +894,22 @@ which the server at HOST:PORT (...) cannot read: it needs a newer NeuroMZ
 server (2.3 or later)". The connection stays, and every smaller size works
 as before.
 
+Names (of models, datasets, projects, `--as`, `--label`), `--tag`, the
+number of `--val-file` and of files in one `import`, and a server's
+`--checkpoint-every`, `--sample-length` and `test --batch` have no fixed
+limit with a server that has `no-fixed-limits` (2.3 from round 5c). Its
+file system still bounds a name that becomes a file name there, and the
+server says how long one may be. An older server keeps the old limits
+(names of 64 characters, a label of 24, 4 tags of 24, 64 validation files,
+16 import files, 100000, 4000 and 1000000): the program sends nothing past
+them and says so, e.g. "bad_request: --tag: 5 tags, more than the server
+at HOST:PORT (...) takes (at most 4 tags on a job): it needs a newer
+NeuroMZ server (2.3 or later)". A user name has at most 64 characters on
+every server.
+
+Ctrl-C while `jobs wait` (or a `train` that waits for its job) follows a
+job detaches: the program says "detached: job J goes on ..." and exits 130.
+
 A job is `queued`, then `preparing` (reading its model and data; `jobs
 show` and `jobs list` show the time so far), then `running`, then
 `succeeded`, `failed` or `cancelled`. Progress counts mini-batches for
