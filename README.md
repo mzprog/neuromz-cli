@@ -281,7 +281,9 @@ them — once: datasets are named after the file and its SHA-256, so a file
 the server already has is not sent again. `--device` asks the server for a
 device; `save = client` in the profile keeps trained models out of the
 server's store (download them with `save FILE`). In the shell the prompt
-names the server and the model (`neuromz@192.168.1.20:6769[digits]>`).
+names you as the server knows you, the server and the model
+(`laptop@192.168.1.20[digits]>`). `show device` there is the server's device;
+`set device` is this computer's.
 
 ## The beginner path
 

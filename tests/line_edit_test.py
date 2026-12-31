@@ -399,10 +399,12 @@ with tempfile.TemporaryDirectory() as d:
         out, t0, typed, sent = b"", time.time(), False, 0
         while True:
             r, _, _ = select.select([fd], [], [], 0.05)
-            if not typed and time.time() - t0 > 0.3:
+            # (after the generation has begun to write, not after a fixed time: a loaded machine, or a sanitizer
+            # build, may take longer than that to start, and a Ctrl-C before it would end the program)
+            if not typed and len(out) > 200 and time.time() - t0 > 0.3:
                 os.write(fd, b"QZQZ")
                 typed = True
-            if typed and not sent and sigints and time.time() - t0 > 0.6:
+            if typed and not sent and sigints and len(out) > 2000:
                 for _ in range(sigints):  # one after the other
                     os.kill(pid, 2)
                 sent = sigints

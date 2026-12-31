@@ -153,8 +153,52 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Locally, `import DIR --name X` (or `--overwrite`) says in plain words
   that those options are for an import on a server; it gave the usage line
   alone.
+- Round 6a: `tokenize TEXT` shows how the model's tokenizer cuts a text, each
+  token with its id, and their count (a character model: its characters, -1
+  for one it lacks); on a server through `models.tokenize`.
+- Round 6a: `predict TEXT [--top N]` on a text model gives the N most likely
+  next tokens or characters (10 by default, the server's fixed ten before).
+- Round 6a: `new ... --bpe N` takes `--digits grouped|runs|N`, `--max-repeat N`,
+  `--symbols-apart`/`--no-symbols-apart`, `--required FILE` and `--require
+  TOKEN`; to a server the program reads FILE and sends its tokens.
+- Round 6a: the review of a new vocabulary: `show vocab --full` lists every
+  token one a line (id, text, byte / special / required / the merge that makes
+  it) with how it was built and whether it can still change; `vocab remove
+  TOKEN... [--dry-run] [--yes]` takes tokens out with every token built on
+  them, asked y/n as a delete is, and fills their places from the same text.
+  Refused at once, saying why, on a model that has been trained.
+- Round 6a: `test --confusion-max N` (100 by default here and on a server: here it was a fixed 20) and
+  `train --health-rows N` (256) were fixed counts.
+- Round 6a: `models list` has a header and the columns kind, parameters and
+  context; `status MODEL` and `jobs wait MODEL` name each stage's version in
+  full (`mzc127@stage1`, not `@stage1`).
+- Round 6a: `status MODEL --export FILE.csv|FILE.json|-` writes a plan's
+  stages' every epoch; `batch pause B|MODEL` lets the running stage finish
+  and holds the rest of the plan until `batch resume`.
+- Round 6a: with several `--val-file`, each file's validation loss and
+  accuracy, locally and on a server (`val-per-file`): in `--verbose`'s epoch
+  lines, after the summary, and in `--json`.
+- Round 6a: `project show`/`list` give a project's description, its stored
+  size by models, datasets and the rest, and when it was last used;
+  `project set NAME --description TEXT` and `project create --description`.
+- Round 6a: the shell's prompt on a server is `USER@HOST>` (`USER@HOST[MODEL]>`
+  with a model): the name the server knows you by, never the port.
+- Round 6a: `show device` on a server says `Device on server HOST:PORT`;
+  `set device` there is this computer's device and says so (it is no longer
+  sent with each request; `--device D` with a command still asks the server).
+- Round 6a: uploads and downloads show on the terminal how much has gone and
+  the time left (`uploading FILE  3.1 MiB of 12 MiB (26%)  40 s left`).
+- Round 6a: errors are plain sentences: a server's message is shown as it
+  wrote it, without its error's name (`--json`'s error object has it as
+  `code`).
 
 ### Fixed
+
+- Round 6a: a delete that a job blocks (`models delete`, `datasets delete`,
+  `datasets truncate`) is refused at once, before the y/n question. On a
+  server without `delete-preview` (round 4a) `models delete` and
+  `datasets delete` read the server's jobs list for this: a job waiting or
+  running on the model, or whose data or validation data is the dataset.
 
 - `datasets upload` of several files, some of which failed, said "2 of 3
   file(s)" from the return code; it counts the files that failed now ("1

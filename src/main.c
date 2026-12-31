@@ -25,8 +25,11 @@
 
 /* ------------------------------------------------------------ the layer's output */
 
+static void bytes_clear(void);
+
 static void on_write(void *user, int stream, const char *text, size_t n) {
     (void)user;
+    if (stream != NMZC_TRACE) bytes_clear(); /* (a file's line on its way: gone before the text) */
     if (fwrite(text, 1, n, stream == NMZC_OUT ? stdout : stderr) != n) { /* (a closed pipe: nothing to do) */
     }
 }
@@ -78,6 +81,8 @@ static int on_confirm(void *user, const char *question) {
  * console as on a POSIX terminal. */
 
 static int g_drawn; /* characters of the live line now on screen (0 = none) */
+static int g_bytes_line; /* (round 6a) the line drawn is a file's on its way: cleared before any other output */
+static int g_show_progress; /* the progress line is drawn (a terminal; not --json) */
 
 /* the line in place of the one drawn, cut to the terminal's width */
 static void prog_put(char *line) {
@@ -123,10 +128,63 @@ static void prog_line(const nmzc_progress *p) {
     free(line);
 }
 
+static void bytes_clear(void) {
+    if (!g_bytes_line) return;
+    g_bytes_line = 0;
+    if (g_drawn > 0) {
+        printf("\r%*s\r", g_drawn, "");
+        fflush(stdout);
+    }
+    g_drawn = 0;
+}
+
+/* bytes for people: 858 B, 12.3 KB, 4.5 MB, 1.25 GB */
+static const char *fmt_size(long long n, char *b, size_t bn) {
+    if (n < 1024) snprintf(b, bn, "%lld B", n);
+    else if (n < 1024LL * 1024) snprintf(b, bn, "%.1f KB", (double)n / 1024.0);
+    else if (n < 1024LL * 1024 * 1024) snprintf(b, bn, "%.1f MB", (double)n / (1024.0 * 1024.0));
+    else snprintf(b, bn, "%.2f GB", (double)n / (1024.0 * 1024.0 * 1024.0));
+    return b;
+}
+
+/* (round 6a) a file on its way, on a terminal: what it is at, how much has gone and the time left; erased when it is
+ * all there, or before the next output */
+static void bytes_line(const nmzc_progress *p) {
+    const char *what = p->transfer == NMZC_TRANSFER_SENDING     ? "uploading"
+                       : p->transfer == NMZC_TRANSFER_RECEIVING ? "downloading"
+                                                                : "reading", /* (its SHA-256: the server may have it) */
+               *file = p->file ? p->file : "", *base = file;
+    char a[32], b[32], *line;
+    size_t room;
+    int n;
+    if (!g_show_progress) return;
+    for (; *file; file++)
+        if (*file == '/' || *file == '\\') base = file + 1;
+    if (p->size > 0 && p->done >= p->size && !p->now) return;
+    if (p->size > 0 && p->done >= p->size) { /* all of it: the line goes */
+        g_bytes_line = 1;
+        bytes_clear();
+        return;
+    }
+    room = strlen(base) + 160;
+    if (!(line = malloc(room))) return;
+    n = snprintf(line, room, "  %s %s  %s", what, base, fmt_size(p->done, a, sizeof a));
+    if (p->size > 0 && n > 0 && (size_t)n < room)
+        n += snprintf(line + n, room - (size_t)n, " of %s (%d%%)", fmt_size(p->size, b, sizeof b),
+                      (int)(100.0 * (double)p->done / (double)p->size));
+    if (p->left >= 0 && n > 0 && (size_t)n < room) snprintf(line + n, room - (size_t)n, "  %s left", CLI_DUR(p->left));
+    else if (n > 0 && (size_t)n < room) snprintf(line + n, room - (size_t)n, "  %s", CLI_DUR(p->elapsed));
+    prog_put(line);
+    g_bytes_line = 1;
+    free(line);
+}
+
 static void on_progress(const nmzc_progress *p) {
     char *line;
     size_t n;
+    if (p->what != NMZC_PROGRESS_BYTES) g_bytes_line = 0; /* (the line is the run's now) */
     switch (p->what) {
+    case NMZC_PROGRESS_BYTES: bytes_line(p); break;
     case NMZC_PROGRESS_LINE: prog_line(p); break;
     case NMZC_PROGRESS_TEXT: /* (as long as the text is, then cut to the terminal's width: it was line[320]) */
         n = strlen(p->lead) + strlen(p->text) + 64;
@@ -344,16 +402,21 @@ static void on_event(void *user, const nmzc_event *ev) {
 
 /* ------------------------------------------------------------ the shell */
 
-/* the prompt: coloured on a terminal unless NO_COLOR is set (Windows: VT processing, term.c) */
+/* the prompt: coloured on a terminal unless NO_COLOR is set (Windows: VT processing, term.c). On a server (since
+ * round 6a) the user's name as the server knows it and the server's host, never its port (nor a token): USER@HOST>,
+ * USER@HOST[MODEL]> with a model; "neuromz@HOST" while the name is not known (no connection yet). Here as before:
+ * neuromz>, neuromz[FILE]> */
 static char *prompt_text(const nmzc_session *s) { /* malloc'd (whole: it was p[1400], a long file name cut) */
     int colour = cli_colour();
     const char *on = colour ? "\x1b[1;36m" : "", *model_on = colour ? "\x1b[33m" : "", *off = colour ? "\x1b[0m" : "";
-    size_t n = (s->host ? strlen(s->host) : 0) + (s->model ? strlen(s->model) : 0) + (s->file ? strlen(s->file) : 0) + 64;
+    const char *user = s->user && s->user[0] ? s->user : "neuromz";
+    size_t n = (s->host ? strlen(s->host) : 0) + (s->model ? strlen(s->model) : 0) + (s->file ? strlen(s->file) : 0) +
+               strlen(user) + 64;
     char *out = malloc(n);
     if (!out) return NULL;
-    if (s->remote) /* the server and the current model on it */
-        snprintf(out, n, "%sneuromz@%s:%d%s%s%s%s%s%s> ", on, s->host, s->port, off, s->model[0] ? "[" : "", model_on,
-                 s->model, off, s->model[0] ? "]" : "");
+    if (s->remote) /* the user, the server and the current model on it */
+        snprintf(out, n, "%s%s@%s%s%s%s%s%s%s> ", on, user, s->host, off, s->model[0] ? "[" : "", model_on, s->model, off,
+                 s->model[0] ? "]" : "");
     else
         snprintf(out, n, "%sneuromz%s%s%s%s%s%s> ", on, off, s->file ? "[" : "", model_on, s->file ? s->file : "", off,
                  s->file ? "]" : "");
@@ -406,6 +469,9 @@ static int repl(nmzc_ctx *ctx) {
     if (s.interactive) {
         printf("NeuroMZ %s. `help` lists the commands; Ctrl-D quits.\n", NMZ_CLI_VERSION);
         if (s.remote) printf("=> %s\n", s.server_line);
+        /* (round 6a) a token's user is known once the server greets: connected now, so the first prompt has the name
+         * (a password login knows it already; a server that cannot be reached is said by the first command) */
+        if (s.remote && !(s.user && s.user[0])) (void)nmzc_has(ctx, "large-messages");
     }
     nmzc_session_free(&s); /* (the caller's copy: round 5d) */
     for (;;) {
@@ -443,6 +509,7 @@ static int repl(nmzc_ctx *ctx) {
             if (!s.interactive && s.echo && !s.json) /* --echo: the script's lines, like a session */
                 printf("> %s\n", line);
             if (nmzc_run(ctx, n, tok) != 0) errors++;
+            bytes_clear();
             if (!s.interactive && s.marker) { /* a program driving the shell knows the command ended */
                 fflush(stderr);
                 printf("%s\n", s.marker);
@@ -478,6 +545,8 @@ int main(int argc, char **argv) {
     o.stdin_terminal = cli_stdin_is_tty();
     o.progress = o.stdout_terminal; /* the line in place, on a terminal */
     if (!(g_ctx = nmzc_create(&cb, &o))) return 2;
+    /* (round 6a) a file's line on its way too: those events come whatever o.progress says; never under --json */
+    g_show_progress = o.progress && !nmzc_args_json(argc, argv);
     cli_console_init(&argc, &argv);
     {
         void (*was)(int) = signal(SIGINT, SIG_IGN); /* (how it came: an ignored Ctrl-C stays ignored) */
@@ -489,6 +558,7 @@ int main(int argc, char **argv) {
         if (!g_int_ignored) cli_on_sigint(on_end);
     }
     rc = nmzc_start(g_ctx, argc, argv, &shell);
+    bytes_clear();
     if (shell) rc = repl(g_ctx);
     rc = nmzc_finish(g_ctx, rc);
     cli_on_sigint(NULL);

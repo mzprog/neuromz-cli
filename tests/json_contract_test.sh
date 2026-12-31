@@ -138,6 +138,25 @@ run ok -m gpt.nmz generate an --length 5
 run fail -m gpt.nmz generate an
 run ok -m gpt.nmz set length 5 end x
 run ok -m lstm.nmz compare lstm.nmz --text anna
+# (round 6a) a text model's units, the vocabulary's review, the counts as options, the device's machine
+"$B" new text 16 8:embed 8:heads=2 280:out --vocab names_en.txt --bpe 280 -o bpe.nmz >/dev/null 2>&1
+run ok -m names.nmz tokenize anna
+run ok -m bpe.nmz tokenize anna maria
+run ok -m names.nmz predict an --top 3
+run ok -m bpe.nmz predict an
+run ok -m bpe.nmz show vocab --full
+tok=$("$B" --json -m bpe.nmz show vocab --full 2>/dev/null | "$PY" -c '
+import json, sys
+d = json.load(sys.stdin)
+toks = d.get("tokens") or next((s["tokens"] for s in d.get("steps", []) if "tokens" in s), [])
+print(next((t["text"] for t in toks if t.get("merge")), "?"))')   # (the first merged token)
+run ok -m bpe.nmz vocab remove "$tok" --dry-run
+run fail -m bpe.nmz vocab remove "$tok"             # --json cannot ask: nothing removed without --yes
+run ok -m bpe.nmz vocab remove "$tok" --yes
+run fail -m names.nmz vocab remove a --yes          # a character model has no tokenizer
+run ok -m xor.nmz train xor.csv --val-file xor.csv --val-file xor.csv --epochs 2 --health-rows 2
+run ok -m xor.nmz test xor.csv --confusion-max 4
+run ok set device cpu
 run ok pack xor.csv --out x.nmzd
 run ok -m xor.nmz save copy.nmz
 run ok -m xor.nmz set lr 0.1
@@ -217,10 +236,11 @@ if [ -n "$SRV" ] && [ -f "$SRV" ]; then
         --set "jobs.dir=$S/jobs" --set "logging.audit_file=$S/audit.log" >"$S/out" 2>&1 &
     SRV_PID=$!
     i=0
-    while [ ! -s "$S/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    while [ ! -s "$S/port" ] && [ $i -lt 600 ] && kill -0 "$SRV_PID" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done # (a loaded machine: up to 60 s)
     PORT=$(tr -d '\r\n' <"$S/port" 2>/dev/null)
     case $PORT in '' | *[!0-9]* | 0)
-        echo "FAIL: the test server did not write its port"
+        echo "FAIL: the test server did not write its port (its output:)"
+        head -20 "$S/out"
         exit 1 ;;
     esac
     NMZ_TEST_PORTS="$PORT"
@@ -269,10 +289,11 @@ PYEOF
         echo "FAIL --profile srv show server: $why"
         fails=$((fails + 1))
     fi
-    # --detach: the job object, as jobs show writes it (round 4a, item 5)
+    # --detach: the job object, as jobs show writes it (round 4a, item 5); 9000 rows: one job, below a server's
+    # 10 000 that would make it a plan whose first stage runs on after the cancel of the last
     "$PY" -c 'import sys
 print("x1,x2,y")
-for i in range(20000): print("%d,%d,%d" % (i % 2, i // 2 % 2, i % 3 == 0))' >long.csv
+for i in range(9000): print("%d,%d,%d" % (i % 2, i // 2 % 2, i % 3 == 0))' >long.csv
     count=$((count + 1))
     "$B" --json --profile srv -m jx train long.csv --epochs 10000 --detach >"$T/out" 2>"$T/err"
     JOB=$("$PY" -c 'import json, sys
@@ -356,6 +377,11 @@ PYEOF
     cp xor.csv st2.csv
     run ok --profile srv new 2 4 1 --name js
     run ok --profile srv -m js train st1.csv st2.csv --stages --epochs 2
+    run ok --profile srv status js --export metrics.csv     # (round 6a) the stages' metrics as a file
+    run ok --profile srv status js --export metrics.json
+    run any --profile srv -m names.nmz tokenize anna       # (round 6a: an older server refuses, naming the capability)
+    run any --profile srv batch pause js
+    run any --profile srv project show
     # (round 5e) a delete's list as data (--dry-run), and its refusal without --yes (--json cannot ask)
     run ok --profile srv models delete js --dry-run
     run fail --profile srv models delete js
@@ -375,10 +401,11 @@ if [ -n "$SRV" ] && [ -n "$OLD_SRV" ] && [ -f "$OLD_SRV" ]; then
         --set "jobs.dir=$O/jobs" --set "logging.audit_file=$O/audit.log" >"$O/out" 2>&1 &
     OLD_PID=$!
     i=0
-    while [ ! -s "$O/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    while [ ! -s "$O/port" ] && [ $i -lt 600 ] && kill -0 "$OLD_PID" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done # (a loaded machine: up to 60 s)
     OPORT=$(tr -d '\r\n' <"$O/port" 2>/dev/null)
     case $OPORT in '' | *[!0-9]* | 0)
-        echo "FAIL: the older test server did not write its port"
+        echo "FAIL: the older test server did not write its port (its output:)"
+        head -20 "$O/out"
         exit 1 ;;
     esac
     NMZ_TEST_PORTS="$PORT $OPORT"

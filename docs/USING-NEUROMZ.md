@@ -470,6 +470,33 @@ Agent said:
 Models with a byte-level BPE tokenizer (`--bpe N` or `--tokenizer`) read
 running text in tokens; separate documents with `<|endoftext|>`.
 
+**Building a BPE vocabulary (2.3).** `new text ... --vocab FILE --bpe N` learns
+N tokens from FILE. Rules for the cuts: `--digits grouped|runs|N` (how numbers
+are cut: `grouped`, the default, is GPT-2's, a run of digits with the space
+before it; `1` each digit alone; `N` groups of up to N; `runs` each run alone),
+`--max-repeat N` (the longest run of one repeated symbol, `.....` or `-----`,
+a token may hold: 4 by default, 0 any) and `--symbols-apart` (the default: no
+token joins a symbol with a letter or a digit; `--no-symbols-apart` allows it).
+`--required FILE` lists tokens the vocabulary must hold, one a line (special
+tokens, words, terms; `\s` is a space), and `--require TOKEN` adds one; BPE
+learns the rest up to N. On a server the client reads FILE and sends its tokens.
+
+Before training, look at it and take out what you do not want:
+
+```text
+neuromz> show vocab --full                 # every token: id, text (␣ a space), byte/special/required/= A + B
+neuromz> vocab remove ␣th ing --dry-run    # what would go: the tokens named and every token built on them
+neuromz> vocab remove ␣th ing              # the same, asked y/n first (--yes: not asked)
+neuromz> save
+```
+
+The free places are filled with the next best merges of the same text, back to
+N tokens; repeat until the vocabulary is right. A model that has been trained
+refuses (its weights belong to its tokens), and says so. On a server the model
+becomes a new version. `tokenize "TEXT"` shows how the model cuts a text: each
+token with its id, and their count (a character model: its characters); and
+`predict TEXT --top N` the N most likely next tokens (10 by default).
+
 `chat` writes a conversation in the turn format stored with the model:
 a user prefix before each of your lines and an agent prefix before each
 answer (`set chat-user "User: " chat-agent "Assistant:"`, or `new ...
@@ -839,7 +866,12 @@ show ID` lists the groups finished so far and `jobs output ID` ranks them.
 | `train` with several files, columns, windows | one job; windows are cut on the server from the series you upload |
 | `release` (admin), `--keep-alive DURATION` | give the server's GPU back now; keep it loaded after each request |
 | `save FILE` | downloads the model: the only command that does, to send it to someone or move it to another server (`load FILE` there); every other command computes on the server and sends back its result |
-| `show device` | the server's devices and memory |
+| `show device` | the server's devices and memory (its first line says `Device on server HOST:PORT`) |
+| `set device D` | this computer's device, for what runs here (it is not sent: `--device D` with a command asks the server for D) |
+| `tokenize TEXT`, `predict TEXT --top N`, `show vocab --full`, `vocab remove TOKEN...` | on the server's model (2.3: capabilities `tokenize`, `count-options`, `vocab-review`; an older server refuses, naming the one it lacks) |
+| `status MODEL --export FILE.csv\|FILE.json` | every stage of the model's plan, every epoch a row: loss, accuracy, the validation's (each validation file's too), learning rate, time |
+| `batch pause B\|MODEL`, `batch resume B\|MODEL` | the running stage of a plan finishes, then nothing more of it starts until resumed (capability `batch-pause`) |
+| `project show`, `project set NAME --description TEXT` | a project's description, its stored size by models, datasets and the rest, when it was last used (capability `project-info`) |
 | `show server`, `show progress-status`, `jobs`, `models`, `datasets`, `project`, `user`, `token`, `grant`, `revoke`, `quota`, `retention`, `settings` | the server's own (above) |
 | `show`, `show params`, `show vocab`, `show weights`, `show filters`, `show sample N` | shown here from the model's structure (its layers, shapes and vocabulary, no weights: 1.1 MiB for GPT-2 small instead of 476) and only the values the view prints; `show sample` predicts on the server |
 | `trace`, `step --verbose`, `compare` | the program's sample (and text) goes to the server, which makes the pass and the library's views (capability `trace-views`); only the printed lines come back (a 256-unit LSTM over 4 characters: 18 KB, not the 50 MB of every value), and `compare`'s numbers are computed there: the same output as locally. `--out FILE` writes every value, so those come back |

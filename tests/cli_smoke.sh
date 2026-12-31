@@ -1082,7 +1082,44 @@ for i in 1 2 3 4 5 6 7 8; do cat "$T/dlg1.txt"; done >"$T/dlg.txt"
 check 0 "Transformer: context 64 tokens" "$B" new --explain text 64 16:embed 16:heads=2 300:out --vocab "$T/dlg.txt" --bpe 300 --seq-len 32 --seed 42 -o "$T/b.nmz"
 check 1 "^error: 299:out: the tokenizer has 300 tokens; write 300:out$" "$B" new text 64 16:embed 16 299:out --vocab "$T/dlg.txt" --bpe 300
 check 0 "tokenizer    byte-level BPE" "$B" -m "$T/b.nmz" show
+# (round 6a) how the tokenizer cuts a text; the vocabulary's review before training: show vocab --full, vocab remove
+check 0 "^b.nmz: [0-9]* tokens$\|: [0-9]* tokens$" "$B" -m "$T/b.nmz" tokenize "User: Hi there<|endoftext|>"
+cp "$T/out" "$T/prev" # (the output above: a check writes $T/out anew)
+check 0 "<|endoftext|>" cat "$T/prev"
+check 0 '"count": [0-9]*, "unknown": 0, "units": "tokens", "tokens": \[{"id": ' "$B" --json -m "$T/b.nmz" tokenize Hi there
+check 1 "^error: usage: tokenize TEXT" "$B" -m "$T/b.nmz" tokenize
+check 0 "^The 3 most likely next tokens after \"User\":" "$B" -m "$T/b.nmz" predict User --top 3
+check 1 "^error: --top takes" "$B" -m "$T/b.nmz" predict User --top 0
+check 0 "^Vocabulary: 300 tokens (byte-level BPE" "$B" -m "$T/b.nmz" show vocab --full
+cp "$T/out" "$T/prev" # (the output above: a check writes $T/out anew)
+check 0 "^  \`vocab remove TOKEN...\` takes tokens out" cat "$T/prev"
+check 0 '"editable": true' "$B" --json -m "$T/b.nmz" show vocab --full
+TOK=$("$B" -m "$T/b.nmz" show vocab --full 2>/dev/null | awk '/ = [0-9]+ \+ [0-9]+$/ {print $2; exit}') # (a merged one)
+check 0 "^Would remove from the vocabulary of " "$B" -m "$T/b.nmz" vocab remove "$TOK" --dry-run
+check 1 "there is no terminal to ask on: nothing removed" "$B" -m "$T/b.nmz" vocab remove "$TOK" </dev/null
+check 1 "with --json it cannot ask" "$B" --json -m "$T/b.nmz" vocab remove "$TOK"
+check 0 "^The vocabulary has 300 tokens again" "$B" -m "$T/b.nmz" vocab remove "$TOK" --yes -o "$T/b-rm.nmz"
+check_not 0 "Also no longer in the vocabulary" "$B" -m "$T/b.nmz" vocab remove "$TOK" --yes -o "$T/b-rm2.nmz"   # (only the listed ones go)
+check_not 0 '"also_gone"' "$B" --json -m "$T/b.nmz" vocab remove "$TOK" --yes
+check 0 "removed so far: " "$B" -m "$T/b-rm.nmz" show vocab --full
+check 1 "is one of the 256 byte tokens" "$B" -m "$T/b.nmz" vocab remove a --yes   # (the library's sentence, as written)
+check 1 "has no token 'nosuch'" "$B" -m "$T/b.nmz" vocab remove nosuch --yes
+# (round 6a) each validation file's loss; the fixed counts as options
+check 0 "" "$B" new 2 4 1 --seed 1 -o "$T/vp.nmz"
+check 0 "^  validation per file (the kept epoch):" "$B" -m "$T/vp.nmz" train examples/xor.csv --val-file examples/xor.csv --val-file examples/xor.csv --epochs 2
+check 0 '"val_losses": \[' "$B" --json -m "$T/vp.nmz" train examples/xor.csv --val-file examples/xor.csv --val-file examples/xor.csv --epochs 2
+check 0 "" "$B" -m "$T/vp.nmz" train examples/xor.csv --epochs 1 --health-rows 2
+check 1 "^error: --health-rows takes a number of rows, 1 or more" "$B" -m "$T/vp.nmz" train examples/xor.csv --health-rows 0
+check 1 "^error: --confusion-max takes a number of outputs, 2 or more" "$B" -m "$T/vp.nmz" test examples/xor.csv --confusion-max 1
+printf 'Assistant\n<|sep|>\n' >"$T/req.txt"
+check 0 "" "$B" new text 64 16:embed 16:heads=2 300:out --vocab "$T/dlg.txt" --bpe 300 --required "$T/req.txt" --require "two plus" --digits 1 --max-repeat 2 --no-symbols-apart --seed 42 -o "$T/b-req.nmz"
+check 0 "^  2 required tokens\|required tokens" "$B" -m "$T/b-req.nmz" show vocab --full
+cp "$T/out" "$T/prev" # (the output above: a check writes $T/out anew)
+check 0 "digits 1, max-repeat 2, symbols with letters" cat "$T/prev"
+check 0 "<|sep|>  *required" cat "$T/prev"
 check 0 ", val [0-9]" "$B" -m "$T/b.nmz" train "$T/dlg.txt" --epochs 2 -o "$T/b.nmz"
+check 1 "has been trained (2 steps\|has been trained" "$B" -m "$T/b.nmz" vocab remove "$TOK" --yes   # (round 6a) refused, saying why
+check 0 "\`vocab remove\` is not possible: the model has been trained" "$B" -m "$T/b.nmz" show vocab --full
 check 0 "" "$B" -m "$T/b.nmz" generate "User: Hi" --length 20 --stop "\nUser:" --end "<|endoftext|>" --seed 1
 check 0 "seed 2" "$B" -m "$T/b.nmz" generate --length 8 --count 2 --seed 1
 check 1 "new-only is for character models" "$B" -m "$T/b.nmz" generate --new-only --length 5
@@ -1299,7 +1336,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         --set "jobs.max_concurrent=2" >"$S/out" 2>&1 &
     SRV_PID=$!
     i=0
-    while [ ! -s "$S/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    while [ ! -s "$S/port" ] && [ $i -lt 600 ] && kill -0 "$SRV_PID" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done # (a loaded machine: up to 60 s)
     PORT=$(tr -d '\r\n' <"$S/port" 2>/dev/null)
     case $PORT in '' | *[!0-9]* | 0) # never a profile without its port (it would mean the default, 6769)
         echo "FAIL: the test server did not write its port (see $S/out): stopping before any remote check"
@@ -1313,7 +1350,16 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     printf 'default = srv\n[srv]\nhost = 127.0.0.1\nport = %s\ntoken = %s\n' "$PORT" "$TOK" >"$T/client2.conf"
     NEUROMZ_CLIENT_CONFIG="$T/client.conf"
     export NEUROMZ_CLIENT_CONFIG
-    check 0 "^Device: [a-z]*, ready (the server's default" "$B" --profile srv show device
+    check 0 "^Device on server 127.0.0.1:[0-9]*: [a-z]*, ready (the server's default" "$B" --profile srv show device
+    check 0 '"machine": "server"' "$B" --json --profile srv show device
+    # (round 6a) set device on a server: this computer's, said; the server's device stays its own
+    printf 'set device cpu
+show device
+' >"$T/sd.in"
+    check 0 "^Device of this computer: cpu" "$B" --profile srv <"$T/sd.in"
+    cp "$T/out" "$T/prev" # (the output above: a check writes $T/out anew)
+    check 0 "^note: the device of server 127.0.0.1:[0-9]* is not changed" cat "$T/prev"
+    check 0 "^Device on server 127.0.0.1:[0-9]*: [a-z]*, ready (the server's default" cat "$T/prev"
     check 0 "Device on server 127.0.0.1" "$B" --profile srv show device --full
     check 0 "cpu    ready" "$B" --profile srv show device --full
     # the protocol both sides agreed on: this program's own with a server of the same build
@@ -1322,7 +1368,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^17 parameters, loss mse, sgd lr 0.5$" "$B" --profile srv new 2 4 1 --name sm-xor   # two lines, as locally
     check 0 "\[default\]" "$B" --profile srv new 2 4 1 --name sm-xor --overwrite --explain --seed 1
     check 0 "built on server 127.0.0.1" "$B" --verbose --profile srv new 2 4 1 --name sm-xor2
-    check 1 "conflict" "$B" --profile srv new 2 4 1 --name sm-xor
+    check 1 '"code": "conflict"' "$B" --json --profile srv new 2 4 1 --name sm-xor   # (round 6a: the name is in --json)
+    check_not 1 "conflict" "$B" --profile srv new 2 4 1 --name sm-xor                 # and never in the text
     check 1 "'x' is not a layer" "$B" --profile srv new 2 x 1 --name sm-bad
     check 0 "uploaded" "$B" --verbose --profile srv -m sm-xor train examples/xor.csv
     check 0 "Converged" "$B" --profile srv -m sm-xor train examples/xor.csv --lr 0.5
@@ -1499,7 +1546,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 '"cancelled": 2, "jobs": 2' "$B" --json --profile srv jobs cancel $CC
     check 1 "^1 of 2 job(s) retried$" "$B" --profile srv jobs retry j999999 $CB   # the one refused, the next one retried
     cp "$T/err" "$T/cr.err"
-    check 0 "not_found: no job j999999" cat "$T/cr.err"
+    check 0 "no job j999999" cat "$T/cr.err"
+    check_not 0 "not_found" cat "$T/cr.err"
     check 0 "^Cancelling job $CB:$" "$B" --profile srv jobs cancel $CB
     # jobs cancel A B: every job given, each reported; non-zero while one is still queued or running
     check 0 "^2 of 2 job(s) cancelled$" "$B" --profile srv jobs cancel $PWB
@@ -1510,10 +1558,10 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     cp "$T/out" "$T/pwc2.out"
     for j in $PWB; do check 0 "^Job $j has already cancelled$" cat "$T/pwc2.out"; done
     check 0 '"cancelled": 2, "jobs": 2' "$B" --json --profile srv jobs cancel $PWB
-    check 0 "^  stage 3/3  j[0-9]*  *@stage3  *succeeded  loss [0-9.e-]*  [0-9.]*s$" "$B" --profile srv jobs wait sm-pw
+    check 0 "^  stage 3/3  j[0-9]*  *sm-pw@stage3  *succeeded  loss [0-9.e-]*  [0-9.]*s$" "$B" --profile srv jobs wait sm-pw
     cp "$T/out" "$T/pwait.out"
     check 0 "^Plan of model sm-pw on .*: 3 stages (batch b[0-9]*), [0-3] done" cat "$T/pwait.out"
-    check 0 "^  stage 1/3  j[0-9]*  *@stage1  *succeeded" cat "$T/pwait.out"
+    check 0 "^  stage 1/3  j[0-9]*  *sm-pw@stage1  *succeeded" cat "$T/pwait.out"
     check 0 "^Plan of model sm-pw on .*: 3 stages (batch b[0-9]*), 3 done" "$B" --profile srv jobs wait sm-pw
     check 0 "^Model sm-none on .*: no job running or waiting" "$B" --profile srv jobs wait sm-none
     check 0 "Deleted model sm-pw" "$B" --profile srv models delete sm-pw --yes
@@ -1552,7 +1600,17 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^Copied $T/xor.nmz to the new model $T/xc.nmz$" "$B" --profile local models copy "$T/xor.nmz" "$T/xc.nmz"
     check 1 "exists (--overwrite replaces it)" "$B" --profile local models copy "$T/xor.nmz" "$T/xc.nmz"
     check 0 "^Network " "$B" --profile local -m "$T/xc.nmz" show
-    check 0 "^  2/2 *j[0-9]* *train *@stage2 .*succeeded *done in [0-9.]*s$" "$B" --profile srv status sm-xor
+    check 0 "^  2/2 *j[0-9]* *train *sm-xor@stage2 .*succeeded *done in [0-9.]*s$" "$B" --profile srv status sm-xor
+    # (round 6a) the stages' metrics as a file: CSV and JSON
+    check 0 "^sm-xor: [0-9]* stages, [0-9]* epoch rows" "$B" --profile srv status sm-xor --export "$T/sx-metrics.csv"
+    check 0 "^stage,job,version,dataset,epoch,loss,accuracy,val_loss,val_accuracy,learning_rate,elapsed_s,improved" head -1 "$T/sx-metrics.csv"
+    check 0 ",sm-xor@stage[0-9]*," cat "$T/sx-metrics.csv"
+    check 0 "" "$B" --profile srv status sm-xor --export "$T/sx-metrics.json"
+    check 0 '"stages": \[' cat "$T/sx-metrics.json"
+    check 0 "" python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$T/sx-metrics.json"
+    check 0 "^stage,job" "$B" --profile srv status sm-xor --export - --format csv
+    check 1 "^error: --format is csv or json" "$B" --profile srv status sm-xor --export - --format xml
+    check 1 "--json's answer uses" "$B" --json --profile srv status sm-xor --export -
     check 0 '"stages": \[{"job": ' "$B" --json --profile srv status sm-xor
     check 1 "is a neuromz-server's command" "$B" --profile local status x
     # (round 5e) the deletes are a server's: locally they say so, and that no file here is deleted
@@ -1588,7 +1646,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     # --as NAME: a copy trained, the model left as it was; NAME taken: conflict
     check 0 "^Model sm-xas: a copy of sm-xor, trained by job j[0-9]" "$B" --profile srvc -m sm-xor train examples/xor.csv --inputs 0-1 --targets 2 --epochs 1 --as sm-xas
     check 0 "^  sm-xas  *client " "$B" --profile srv models list
-    check 1 "conflict: model sm-xas exists" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --as sm-xas
+    check 1 "sm-xas" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --as sm-xas
+    check 1 '"code": "conflict"' "$B" --json --profile srv -m sm-xor train examples/xor.csv --epochs 1 --as sm-xas
     check 1 "--as NAME trains a copy of a server.s model" "$B" -m "$T/reg.nmz" train examples/xor.csv --as x
     check 0 "Deleted model sm-xas" "$B" --profile srv models delete sm-xas --yes
     # status MODEL: not the jobs of a model of that name deleted since (jobs show says so)
@@ -1617,8 +1676,9 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "^  sm-renamed@stage1  *server " "$B" --profile srv models list
     check 0 "^  sm-renamed  *server " "$B" --profile srv models list
     check_not 0 "$CM" "$B" --profile srv models list
-    check 1 "conflict: a model named 'sm-named' exists" "$B" --profile srv models rename sm-renamed sm-named
-    check 1 "not a saved version\|the versions go with their model" "$B" --profile srv models rename sm-renamed@stage1 x
+    check 1 "sm-named" "$B" --profile srv models rename sm-renamed sm-named
+    check 1 '"code": "conflict"' "$B" --json --profile srv models rename sm-renamed sm-named
+    check 1 "not a saved version\|the versions go with their model\|the versions go with it" "$B" --profile srv models rename sm-renamed@stage1 x
     check 0 '"renamed": \[' "$B" --json --profile srv models rename sm-renamed sm-renamed2
     # the session's model follows its rename (a version: its new name, so training it is refused by that name)
     check 1 "sm-renamed3@stage1 is a saved version" sh -c "printf 'load sm-renamed2@stage1\nmodels rename sm-renamed2 sm-renamed3\ntrain examples/xor.csv --epochs 1\n' | '$B' --profile srv 2>&1"
@@ -1640,7 +1700,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     cp "$T/out" "$T/qac.out"
     cp "$T/err" "$T/qac.err"
     check 0 "^Cancelling job $QA:$" cat "$T/qac.out"
-    check 0 "not_found: no job j999999" cat "$T/qac.err"
+    check 0 "no job j999999" cat "$T/qac.err"
     "$B" --profile srv jobs wait "$QB" >/dev/null 2>&1
     check 1 "only a waiting job is paused" "$B" --profile srv jobs pause "$QA"
     # AUC per bce output, checkpoints, the history in jobs show --json
@@ -1715,7 +1775,8 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "of 500 MiB" "$B" --profile srv show storage
     awk 'BEGIN { for (i = 0; i < 200000; i++) print i "," i % 7 "," i % 3 }' >"$T/big.csv"   # about 2 MiB
     check 0 "quota_mb" "$B" --profile srv user quota admin 1
-    check 1 "quota_exceeded: this upload (.* MiB) does not fit admin's quota: 1 MiB, of which .* MiB used, .* MiB free" "$B" --profile srv datasets upload "$T/big.csv"
+    check 1 "admin's quota" "$B" --profile srv datasets upload "$T/big.csv"
+    check 1 '"code": "quota_exceeded"' "$B" --json --profile srv datasets upload "$T/big.csv"
     check 0 "quota_mb" "$B" --profile srv user quota admin inherit
     check 1 "is a server's" "$B" --profile local show storage
     cp examples/xor.csv "$T/xor-again.csv"
@@ -1737,9 +1798,9 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         check 0 "tags: a,b,c,d,e,$T30$" "$B" --profile srv jobs show "$("$B" --profile srv jobs list --tag e 2>/dev/null | awk '/^  j[0-9]/ {print $1; exit}')"
         check 0 "^Model sm-x$T30$T30$T30: a copy of sm-xor" "$B" --profile srvc -m sm-xor train examples/xor.csv --epochs 1 --as "sm-x$T30$T30$T30"
     else
-        check 1 "^error: server 127.0.0.1:[0-9]*: bad_request: --tag: 5 tags, more than the server at 127.0.0.1:[0-9]* (.*) takes (at most 4 tags on a job): the server does not have the capability no-fixed-limits$" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag a --tag b --tag c --tag d --tag e
-        check 1 "bad_request: --tag '$T30' has 30 characters, more than the server .* (a tag of at most 24 characters)" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag "$T30"
-        check 1 "bad_request: --as 'sm-x$T30$T30$T30' has 94 characters, more than the server .* (a name of at most 64 characters)" "$B" --profile srvc -m sm-xor train examples/xor.csv --epochs 1 --as "sm-x$T30$T30$T30"
+        check 1 "^error: server 127.0.0.1:[0-9]*: --tag: 5 tags, more than the server at 127.0.0.1:[0-9]* (.*) takes (at most 4 tags on a job): the server does not have the capability no-fixed-limits$" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag a --tag b --tag c --tag d --tag e
+        check 1 "\--tag '$T30' has 30 characters, more than the server .* (a tag of at most 24 characters)" "$B" --profile srv -m sm-xor train examples/xor.csv --epochs 1 --tag "$T30"
+        check 1 "\--as 'sm-x$T30$T30$T30' has 94 characters, more than the server .* (a name of at most 64 characters)" "$B" --profile srvc -m sm-xor train examples/xor.csv --epochs 1 --as "sm-x$T30$T30$T30"
     fi
     check 0 "tagged night" "$B" --profile srv jobs list --tag night
     check_not 0 "sm-xor" "$B" --profile srv jobs list --tag nothing-such
@@ -1758,7 +1819,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     if "$B" --json --profile srv show server --full 2>/dev/null | grep -q '"no-fixed-limits"'; then
         check 1 "a batch of 3000000000 jobs does not fit: [0-9]* fit now" "$B" --profile srv batch create whole --jobs 3000000000
     else
-        check 1 "^error: server 127.0.0.1:[0-9]*: bad_request: --jobs 3000000000, more than the server at 127.0.0.1:[0-9]* (.*) takes (a batch of 100000 jobs at most): the server does not have the capability no-fixed-limits$" "$B" --profile srv batch create whole --jobs 3000000000
+        check 1 "^error: server 127.0.0.1:[0-9]*: --jobs 3000000000, more than the server at 127.0.0.1:[0-9]* (.*) takes (a batch of 100000 jobs at most): the server does not have the capability no-fixed-limits$" "$B" --profile srv batch create whole --jobs 3000000000
     fi
     check 1 "^error: --jobs N: the number of jobs the batch will have, 1 or more, not '0'$" "$B" --profile srv batch create whole --jobs 0
     BD=$("$B" --profile srv batch list 2>/dev/null | awk '$1 ~ /^b[0-9]+$/ {print $1; exit}')
@@ -1841,7 +1902,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 1 "not both" "$B" --profile srv datasets delete "$DX" -m sm-st
     if ! "$B" --json --profile srv show server --full 2>/dev/null | grep -q '"lacks": \[[^]]*"datasets-delete-many"'; then
         check 0 "frees [0-9]" "$B" --profile srv datasets delete "$DX" --dry-run
-        check 1 "not_found" "$B" --profile srv datasets delete no-such-prefix-zz'*' --dry-run
+        check 1 '"code": "not_found"' "$B" --json --profile srv datasets delete no-such-prefix-zz'*' --dry-run
         check 0 '"models": \[{"name": "sm-st"' "$B" --json --profile srv datasets delete -m sm-st --dry-run
         check 0 "^Would delete in " "$B" --profile srv datasets truncate --dry-run
         # a dataset a plan still reads, and its model: the dry runs warn, the deletes are refused (the server's words)
@@ -1853,8 +1914,11 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
         check 0 "^warning: model sm-blk is used by job j[0-9]*: the delete is refused until it ends" "$B" --profile srv models delete sm-blk --dry-run
         check 0 "^warning: project [^ ]* has waiting or running [0-9]* jobs (j.*), of batch.* $BB.*: datasets truncate is refused" "$B" --profile srv datasets truncate --dry-run
         check 0 '"waiting_or_running": {"jobs": \["j' "$B" --json --profile srv datasets truncate --dry-run
-        check 1 "conflict: " "$B" --profile srv datasets delete "$DR" --yes
-        check 1 "conflict: " "$B" --profile srv datasets truncate --yes
+        # (round 6a) refused at once, before the question: the client reads the server's dry run first
+        check 1 "^error: nothing deleted: dataset $DR is used by a job, so the delete is refused until it ends" "$B" --profile srv datasets delete "$DR" --yes
+        check 1 "^error: nothing deleted: project [^ ]* has jobs waiting or running" "$B" --profile srv datasets truncate --yes
+        check 1 "^error: nothing deleted: model sm-blk is used by job j[0-9]*" "$B" --profile srv models delete sm-blk
+        check_not 1 "\[y/N\]" "$B" --profile srv models delete sm-blk
         "$B" --profile srv batch cancel "$BB" >/dev/null 2>&1
         "$B" --profile srv jobs wait sm-blk >/dev/null 2>&1   # (its jobs ended: cancelled)
     else
@@ -2180,7 +2244,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     "$B" --profile local new 2 3 1 -o "$T/dd.nmz" >/dev/null   # another file of the same name: uploaded, a new version
     check 0 '"version": 2, "uploaded": true' "$B" --json --profile srv -m "$T/dd.nmz" predict 1 1
     check 1 "no model selected" "$B" --profile srv test examples/xor.csv
-    check 1 "unauthorized" "$B" --host "127.0.0.1:$PORT" --token wrong-token-0123456789abcdef show device
+    check 1 '"code": "unauthorized"' "$B" --json --host "127.0.0.1:$PORT" --token wrong-token-0123456789abcdef show device
     check_not 1 "(profile" "$B" --host "127.0.0.1:$PORT" --token wrong-token-0123456789abcdef show device   # no profile was used
     check 1 "cannot connect" "$B" --host 127.0.0.1:1 show device
     check 2 "no \[nope\]" "$B" --profile nope show device
@@ -2212,6 +2276,48 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     DSN=$("$B" --profile srv datasets list 2>/dev/null | awk '/xor-csv/ {print $1; exit}')
     check 0 "Deleted dataset $DSN" "$B" --profile srv datasets delete "$DSN" --yes
     check 1 "is a neuromz-server.s command" "$B" --profile local jobs list
+    # --- (round 6a) a text model's units, the review of its vocabulary, the counts, a plan's pause, project info, the
+    # models list's columns: this server's, or an older one's refusals naming the capability
+    check 0 "" "$B" --profile srv new text 64 16:embed 16:heads=2 300:out --vocab "$T/dlg.txt" --bpe 300 --seed 42 --name sm-bpe
+    check 0 "^  name  *storage  *ver  *size  *kind  *parameters  *context  *owner  *updated" "$B" --profile srv models list
+    if "$B" --json --profile srv show server --full 2>/dev/null | grep -q '"lacks": \[[^]]*"tokenize"'; then
+        check 1 "no capability tokenize" "$B" --profile srv -m sm-bpe tokenize Hi there
+        check 1 "no capability vocab-review" "$B" --profile srv -m sm-bpe vocab remove He --yes
+        check 1 "no capability vocab-review" "$B" --profile srv new text 64 16:embed 16:heads=2 300:out --vocab "$T/dlg.txt" --bpe 300 --required "$T/req.txt" --name sm-req
+        check 0 "gives the 10 most likely only (no capability count-options)" "$B" --profile srv -m sm-bpe predict User --top 12
+        check 1 "no capability count-options" "$B" --profile srv -m sm-bpe test "$T/dlg.txt" --confusion-max 5
+        check 1 "no capability batch-pause" "$B" --profile srv batch pause sm-bpe
+    else
+        check 0 "^sm-bpe: [0-9]* tokens$" "$B" --profile srv -m sm-bpe tokenize "User: Hi there<|endoftext|>"
+        check 0 "^sm-bpe: [0-9]* tokens (on server " "$B" --verbose --profile srv -m sm-bpe tokenize Hi
+        check 0 '"units": "tokens", "tokens": \[{"id": ' "$B" --json --profile srv -m sm-bpe tokenize Hi there
+        check 0 "^The 3 most likely next tokens after" "$B" --profile srv -m sm-bpe predict User --top 3
+        check 0 "^Vocabulary of sm-bpe: 300 tokens (byte-level BPE)" "$B" --profile srv -m sm-bpe show vocab --full
+        RTOK=$(awk '/ = [0-9]+ \+ [0-9]+$/ {print $2; exit}' "$T/out")
+        check 0 "^Would remove from the vocabulary of sm-bpe" "$B" --profile srv -m sm-bpe vocab remove "$RTOK" --dry-run
+        check 1 "there is no terminal to ask on: nothing removed" "$B" --profile srv -m sm-bpe vocab remove "$RTOK" </dev/null
+        check 0 "^Removed from the vocabulary of sm-bpe" "$B" --profile srv -m sm-bpe vocab remove "$RTOK" --yes
+        check 1 "is one of the 256 byte tokens" "$B" --profile srv -m sm-bpe vocab remove a --yes   # (the server's words)
+        check 0 "" "$B" --profile srv new text 64 16:embed 16:heads=2 300:out --vocab "$T/dlg.txt" --bpe 300 --required "$T/req.txt" --seed 42 --name sm-req
+        check 0 "<|sep|>  *required" "$B" --profile srv -m sm-req show vocab --full
+        check 0 " sm-bpe  *server  *v[0-9]*  *[0-9.]* [KM]iB  *text  *[0-9]*  *64 " "$B" --profile srv models list
+        check 0 "" "$B" --profile srv -m sm-bpe train "$T/dlg.txt" --epochs 1 --val 0.5 --health-rows 4
+        check 1 "trained" "$B" --profile srv -m sm-bpe vocab remove "$RTOK" --yes
+        check 0 "" "$B" --profile srv new 2 4 1 --seed 1 --name sm-vp
+        check 0 "^  validation per file (the kept epoch):" "$B" --profile srv -m sm-vp train examples/xor.csv --val-file examples/xor.csv --val-file examples/xor.csv --epochs 2
+        # (a plan whose stages run long enough to pause the ones waiting: 4 stages of 4000 rows, then cancelled)
+        awk 'BEGIN { print "a,b,y"; for (k = 0; k < 4000; k++) { a = k % 2; b = int(k / 2) % 2; print a "," b "," (a != b) } }' >"$T/long.csv"
+        check 0 "" "$B" --profile srv -m sm-vp train "$T/long.csv" "$T/long.csv" "$T/long.csv" "$T/long.csv" --stages --epochs 10000 --detach
+        check 0 "^Paused batch b[0-9]* (the plan of model sm-vp)" "$B" --profile srv batch pause sm-vp
+        BV=$(sed -n 's/^Paused batch \(b[0-9]*\) .*/\1/p' "$T/out")
+        check 0 "paused" "$B" --profile srv batch show "$BV"
+        check 0 "^Resumed batch b[0-9]* (the plan of model sm-vp)" "$B" --profile srv batch resume sm-vp
+        check 0 "" "$B" --profile srv batch cancel "$BV"
+        "$B" --profile srv jobs wait sm-vp >/dev/null 2>&1 # (until the cancelled stage has stopped: its end, whatever)
+        check 0 "Deleted model sm-vp" "$B" --profile srv models delete sm-vp --yes
+        check 0 "Deleted model sm-req" "$B" --profile srv models delete sm-req --yes
+    fi
+    check 0 "Deleted model sm-bpe" "$B" --profile srv models delete sm-bpe --yes
     kill "$SRV_PID" 2>/dev/null
     wait "$SRV_PID" 2>/dev/null
     SRV_PID= # (stopped: not again at the end)
@@ -2228,7 +2334,7 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     "$NMZ_SERVER" $UFLAGS --port 0 --port-file "$U/port" --log-file "$U/server.log" >"$U/out" 2>&1 &
     USR_PID=$!
     i=0
-    while [ ! -s "$U/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    while [ ! -s "$U/port" ] && [ $i -lt 600 ] && kill -0 "$USR_PID" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done # (a loaded machine: up to 60 s)
     UPORT=$(tr -d '\r\n' <"$U/port" 2>/dev/null)
     case $UPORT in '' | *[!0-9]* | 0)
         echo "FAIL: the users-mode test server did not write its port (see $U/out): stopping"
@@ -2272,6 +2378,15 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "Created project shared" "$B" --profile alice project create shared
     if ! command -v cygpath >/dev/null 2>&1; then : >>"$T/client.state" && chmod 644 "$T/client.state"; fi
     check 0 "Using project shared" "$B" --profile alice project use shared
+    if "$B" --json --profile alice show server --full 2>/dev/null | grep -q '"lacks": \[[^]]*"project-info"'; then
+        check 1 "no capability project-info" "$B" --profile alice project set shared --description hi
+    else # (round 6a) a description, the stored size by kind, when last used
+        check 0 "description set" "$B" --profile alice project set shared --description "the smoke test's project"
+        check 0 "the smoke test's project" "$B" --profile alice project show shared
+        cp "$T/out" "$T/prev" # (the output above: a check writes $T/out anew)
+        check 0 "last used" cat "$T/prev"
+        check 0 "stored: models " cat "$T/prev"
+    fi
     if ! command -v cygpath >/dev/null 2>&1; then check 0 "^-rw-------" ls -l "$T/client.state"; fi # private
     check 0 "Models in shared" "$B" --profile alice models list
     check 0 "user's default project" "$B" --profile alice project use -
@@ -2297,10 +2412,10 @@ if [ -n "$NMZ_SERVER" ] && [ -f "$NMZ_SERVER" ]; then
     check 0 "Created API token ci" cat "$T/tok.out"
     CI_TOK=$(awk '/^  nmz_/ {print $1; exit}' "$T/tok.out")
     check 0 "um " "$B" --host "127.0.0.1:$UPORT" --token "$CI_TOK" models list
-    check 1 "forbidden" "$B" --host "127.0.0.1:$UPORT" --token "$CI_TOK" -m um train examples/xor.csv
+    check 1 '"code": "forbidden"' "$B" --json --host "127.0.0.1:$UPORT" --token "$CI_TOK" -m um train examples/xor.csv
     check 0 "ci " "$B" --profile alice token list
     check 0 "Deleted API token ci" "$B" --profile alice token delete ci
-    check 1 "unauthorized" "$B" --host "127.0.0.1:$UPORT" --token "$CI_TOK" models list
+    check 1 '"code": "unauthorized"' "$B" --json --host "127.0.0.1:$UPORT" --token "$CI_TOK" models list
     check 0 "Changed the password of alice" sh -c "printf 'alice password 2\n' | '$B' --profile alice user passwd --password-stdin"
     check 1 "user name or the password" "$B" --profile alice show server   # the old one
     SMOKE_ALICE_PW="alice password 2"

@@ -320,6 +320,15 @@ goes on from the part an interrupted run left in `FILE.part`). `jobs cancel`: `j
  "error": {"message": "cannot read data: no file /home/me/missing.csv"}}
 ```
 
+A server's refusal has `code`, the server's name for it (`not_found`, `conflict`, `invalid_name`, `unauthorized`,
+`forbidden`, `quota_exceeded`, ...: PROTOCOL.md's §11) beside its message, which is the server's own words (since
+2.3.0 the text and the message no longer begin with the name):
+
+```json
+{"step": "models delete", "ok": false, "error": {"message": "on server 127.0.0.1:40421: no model named 'x' in project default",
+ "code": "not_found"}}
+```
+
 `test 1 1` (numbers where a data file goes):
 
 ```json
@@ -348,6 +357,16 @@ id: **a script that read it as the id reads `job.id` now**);
 Ctrl-C prints the `stopped` object (it printed nothing); `upload_bytes`
 and `upload_wire_bytes` are in a step once, their sum (a step that sent
 two files had each twice).
+
+**2.3.0, round 6a.** An error from a server has `code` (above). `show device` and `set device` have `machine`
+(`"local"` this computer, `"server"` the server's). New steps: `tokenize` (`count`, `unknown`, `units`, `tokens`
+`[{"id", "text", "bytes"}]`, the bytes in hex; id -1 for a character the vocabulary lacks), `predict TEXT` on a
+text model (`text`, `top`, `next` `[{"id"?, "text", "p"}]`), `show vocab --full` of a BPE model (`size`, `recipe`,
+`editable`, `why_not`, `tokens` `[{"id", "text", "bytes", "special"?, "required"?, "merge"?: [A, B]}]`), `vocab`
+(`dry_run`, `remove` `[{"id", "text", "with"?}]`, `count`; removed: `added`, `also_gone`?, `size`), `batch pause` /
+`batch resume` (`batch`, `model`?, `paused` / `resumed`: the job ids), `status --export` (`export`, `format`,
+`stages`, `rows`, `batch`?), `project set` (`project`, `description`). A train step with several `--val-file` has
+`val_losses` and `val_accuracies` (each file's, at the kept epoch), and its `history` epochs too.
 
 ## Changes from 2.0.0
 
