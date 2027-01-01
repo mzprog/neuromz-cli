@@ -39,9 +39,18 @@ static void on_flush(void *user, int stream) {
     fflush(stream == NMZC_OUT ? stdout : stderr);
 }
 
+/* (round 6b) generate --top waits for a number: Ctrl-C sets this, and the read waits for a line or for it */
+static volatile sig_atomic_t g_choice_on, g_choice_stop;
+
 static char *on_read_line(void *user) {
+    char *line;
     (void)user;
-    return cli_read_line(stdin);
+    if (g_choice_on && cli_stdin_is_tty() && !cli_wait_line(&g_choice_stop)) return NULL; /* (Ctrl-C) */
+    line = cli_read_line(stdin);
+    /* a terminal's Ctrl-D or a Ctrl-C that broke off the read (generate --top's choice) ends this input, not the
+     * terminal's: the shell reads on (stdio keeps an end or an error of the stream until it is cleared) */
+    if (cli_stdin_is_tty()) clearerr(stdin);
+    return line;
 }
 
 static char *on_read_password(void *user, const char *prompt) { /* (whole: read_secret's buffer was 512 bytes) */
@@ -326,6 +335,18 @@ static void on_stop_repeat(int sig) {
     nmzc_request_stop(g_ctx);
 }
 
+/* (round 6b) Ctrl-C while the user is asked to choose (generate --top): the choosing ends with the text so far; the
+ * handler stays for the next one, and the read it broke off returns */
+static void on_stop_choice(int sig) {
+#if defined(_WIN32)
+    signal(sig, on_stop_choice); /* Windows resets it to the default on delivery */
+#else
+    (void)sig;
+#endif
+    g_choice_stop = 1;
+    nmzc_request_stop(g_ctx);
+}
+
 static void on_detach(int sig) {
     (void)sig;
     cli_echo_back();
@@ -339,9 +360,12 @@ static void on_detach(int sig) {
 }
 
 static void catch_kind(int kind) {
+    if (kind == NMZC_STOP_CHOICE && !g_choice_on) g_choice_stop = 0; /* (a choosing begins) */
+    g_choice_on = kind == NMZC_STOP_CHOICE;
     if (kind == NMZC_STOP_TRAIN || kind == NMZC_STOP_GENERATE) cli_on_sigint(on_stop_once);
     else if (kind == NMZC_STOP_REPEATS) cli_on_sigint(on_stop_repeat);
     else if (kind == NMZC_STOP_DETACH) signal(SIGINT, on_detach);
+    else if (kind == NMZC_STOP_CHOICE) cli_on_sigint_breaking(on_stop_choice);
     else cli_on_sigint(g_json && !g_int_ignored ? on_end : NULL);
 }
 

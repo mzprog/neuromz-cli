@@ -38,6 +38,8 @@ for t in $types; do
     n=$(page new "$t") || { bad "help new $t failed: $(head -2 "$T/page")"; continue; }
     if [ "$n" -le "$LIMIT" ]; then ok; else bad "help new $t is $n bytes (at most $LIMIT)"; fi
 done
+n=$(page generate top) || bad "help generate top failed: $(head -2 "$T/page")" # (round 6b: a page of its own)
+if [ -n "$n" ] && [ "$n" -le "$LIMIT" ]; then ok; else bad "help generate top is $n bytes (at most $LIMIT)"; fi
 "$B" help new nothing >"$T/page" 2>&1 && bad "help new nothing succeeded" || ok
 
 # every example of `help new` and `help new TYPE` (a line `    new ...`) runs as written, in an empty folder

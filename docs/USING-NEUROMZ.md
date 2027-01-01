@@ -731,6 +731,43 @@ output before the first stop text, which is never printed;
 `--continuation` prints only what was generated; `--file` takes a
 text with newlines. The same `--seed` gives the same text.
 
+**Choosing each token yourself.** `generate TEXT --top N` builds the text one
+unit (token, or character of a character model) at a time: it shows the text
+so far and the N most likely next units, numbered, each with its probability
+(at temperature 1; a space is shown as `␣` and a line break as `⏎`, as
+`tokenize` shows them). Type a number and that unit is added, and the list for
+the next one follows; `0`, Ctrl-D (the input's end) or Ctrl-C ends it and
+prints the whole text. An empty line asks again, and a number that is not in
+the list is refused in a sentence and asked again:
+
+```text
+neuromz> generate "Once upon" --top 3
+Choose the text one token at a time: type the number of the next one; 0, Ctrl-D or Ctrl-C ends.
+The text so far: Once upon
+     1. ␣a                61.20%
+     2. ␣the              12.05%
+     3. ,                  4.33%
+Next (1-3, or 0 to end): 1
+The text so far: Once upon a
+...
+Next (1-3, or 0 to end): 0
+The text (1 token chosen):
+Once upon a
+```
+
+The numbers may come from standard input too, one a line (`printf '1\n2\n0\n'
+| neuromz -m story.nmz generate "Once upon" --top 3`). Nothing is drawn, so
+the options of a drawn text (`--temperature`, `--top-k`, `--top-p`,
+`--length`, `--stop`, `--seed`, `--count`, ...) are refused with `--top`;
+`--file FILE` gives the text and `--escape` prints it on one line. The text is
+kept as the model's units: the prime is cut once, as `tokenize` cuts it, and
+each chosen unit is added to it (it is never cut again). With no text it
+begins where `generate` begins, after the model's end of a text. On a server
+each choice goes to the server, which sends the next list back (an older
+server cannot, and the program says so). NeuroMZ Lab has the same on a text
+model's page: the list to click, the text above it, and a way to end.
+`help generate top` has it in full.
+
 `--out FILE` writes each result to a file instead of the screen (its
 folders are made), and `--run CMD` runs a command after each one, on this
 machine through its shell, also when the model is on a server:
@@ -869,6 +906,7 @@ show ID` lists the groups finished so far and `jobs output ID` ranks them.
 | `show device` | the server's devices and memory (its first line says `Device on server HOST:PORT`) |
 | `set device D` | this computer's device, for what runs here (it is not sent: `--device D` with a command asks the server for D) |
 | `tokenize TEXT`, `predict TEXT --top N`, `show vocab --full`, `vocab remove TOKEN...` | on the server's model (2.3: capabilities `tokenize`, `count-options`, `vocab-review`; an older server refuses, naming the one it lacks) |
+| `generate TEXT --top N` | each choice goes to the server's model and its next list comes back (2.3, round 6b: capability `predict-ids`; an older server refuses, naming it) |
 | `status MODEL --export FILE.csv\|FILE.json` | every stage of the model's plan, every epoch a row: loss, accuracy, the validation's (each validation file's too), learning rate, time |
 | `batch pause B\|MODEL`, `batch resume B\|MODEL` | the running stage of a plan finishes, then nothing more of it starts until resumed (capability `batch-pause`) |
 | `project show`, `project set NAME --description TEXT` | a project's description, its stored size by models, datasets and the rest, when it was last used (capability `project-info`) |

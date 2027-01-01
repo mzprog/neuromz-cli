@@ -6,6 +6,7 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <signal.h> /* sig_atomic_t (cli_wait_line) */
 
 #include "neuromz_client.h"
 #include "duration.h"
@@ -20,6 +21,8 @@ char *cli_home_dir(void); /* HOME / USERPROFILE, malloc'd; NULL = not set */
 /* Windows: UTF-8 console output and UTF-8 argv; elsewhere nothing */
 void cli_console_init(int *argc, char ***argv);
 void cli_on_sigint(void (*fn)(int)); /* SIGINT's handler, kept; NULL = the default */
+void cli_on_sigint_breaking(void (*fn)(int)); /* the same, and Ctrl-C breaks off a read of the terminal */
+int cli_wait_line(volatile sig_atomic_t *stop); /* a line to read (1), or *stop set (0) */
 /* the terminal's echo of typed keys: off while a command writes (keys typed ahead stay out of its output), on
  * again after; nothing when standard input is not a terminal. cli_echo_back is safe in a signal handler */
 void cli_echo(int on);

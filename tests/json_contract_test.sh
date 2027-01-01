@@ -93,6 +93,33 @@ run() { # run WANT ARGS...: one --json run (WANT ok, fail, or any: the shape alo
     fi
 }
 
+run_in() { # run_in INPUT WANT ARGS...: run with INPUT (printf's escapes) on standard input (round 6b)
+    printf '%b' "$1" >"$T/in"
+    shift
+    run "$@" <"$T/in"
+}
+
+jcheck() { # jcheck WHAT EXPR: EXPR (Python, of d: the last run's object, s: its last step, caps: the server's
+    # capabilities, from caps.json) holds (round 6b)
+    count=$((count + 1))
+    if "$PY" "$T/jcheck.py" "$T/out" "$T/caps.json" "$2" >"$T/jc" 2>&1; then
+        echo "ok   $1"
+    else
+        echo "FAIL $1: $(head -c 600 "$T/out") $(cat "$T/jc")"
+        fails=$((fails + 1))
+    fi
+}
+cat >"$T/jcheck.py" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+s = d["steps"][-1] if d["steps"] else {}
+try:
+    caps = json.load(open(sys.argv[2], encoding="utf-8"))
+except (OSError, ValueError):
+    caps = []
+sys.exit(0 if eval(sys.argv[3]) else 1)
+EOF
+
 cd "$T" || exit 2
 cp "$ex/xor.csv" "$ex/names_en.txt" .
 "$B" new 2 4 1 -o xor.nmz >/dev/null 2>&1
@@ -145,6 +172,32 @@ run ok -m bpe.nmz tokenize anna maria
 run ok -m names.nmz predict an --top 3
 run ok -m bpe.nmz predict an
 run ok -m bpe.nmz show vocab --full
+# (round 6b) generate TEXT --top N: the numbers from standard input, one step when it ends
+run_in '1\n2\n0\n' ok -m names.nmz generate an --top 3
+jcheck "generate --top: top, prime, text, units, ids, chosen, next" 's["top"] == 3 and s["prime"] == "an" and \
+    s["units"] == "characters" and len(s["chosen"]) == 2 and [c["choice"] for c in s["chosen"]] == [1, 2] and \
+    all(set(c) == {"choice", "id", "text", "bytes", "p"} for c in s["chosen"]) and len(s["next"]) == 3 and \
+    all(set(c) == {"id", "text", "bytes", "p"} for c in s["next"]) and len(s["ids"]) == 4 and \
+    s["text"].startswith("an") and s["ids"][2:] == [c["id"] for c in s["chosen"]] and "interrupted" not in s'
+run_in 'x\n\n1\n' ok -m bpe.nmz generate an --top 2
+jcheck "generate --top: a wrong number in the notes, the input's end ends it" 's["units"] == "tokens" and \
+    len(s["chosen"]) == 1 and any("is not one of the numbers" in n for n in s.get("notes", []))'
+run_in '' ok -m bpe.nmz generate --top 2
+# (round 6b) --top has no bound but the vocabulary (the JSON's top as asked, past 2^31 too); a text holding the byte
+# 0x00 (a byte-level token) is written whole, as \u0000
+run ok -m bpe.nmz predict an --top 3000000000
+jcheck "predict --top 3000000000: top as asked, every unit listed" 's["top"] == 3000000000 and len(s["next"]) > 10'
+ZN=$("$PY" -c '
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))["steps"][-1]
+print([k + 1 for k, u in enumerate(s["next"]) if u.get("text") == "\\x00"][0])' "$T/out")
+run_in "$ZN\\n0\\n" ok -m bpe.nmz generate an --top 3000000000
+jcheck "generate --top: the byte 0x00 chosen, the text whole (\\u0000)" 's["text"] == "an\x00" and \
+    s["chosen"][0]["bytes"] == "00"'
+count=$((count + 1))
+if grep -q '"text": "an\\u0000"' "$T/out"; then echo "ok   ... written as \\u0000"; else echo "FAIL the NUL byte not as \\u0000"; fails=$((fails + 1)); fi
+run_in '1\n' fail -m names.nmz generate an --top 3 --temperature 2
+run_in '1\n' fail -m names.nmz generate an --top 0
 tok=$("$B" --json -m bpe.nmz show vocab --full 2>/dev/null | "$PY" -c '
 import json, sys
 d = json.load(sys.stdin)
@@ -380,6 +433,21 @@ PYEOF
     run ok --profile srv status js --export metrics.csv     # (round 6a) the stages' metrics as a file
     run ok --profile srv status js --export metrics.json
     run any --profile srv -m names.nmz tokenize anna       # (round 6a: an older server refuses, naming the capability)
+    # (round 6b) generate --top on the server (an older one refuses, naming predict-ids), and an older server's
+    # note that predict --top gives its ten, in the step's notes
+    "$B" --json --profile srv show server --full 2>/dev/null | "$PY" -c '
+import json, sys
+d = json.load(sys.stdin)
+st = d["steps"][-1] if d.get("steps") else {}
+print(json.dumps(st.get("capabilities", [])))' >"$T/caps.json"
+    run_in '1\n0\n' any --profile srv -m names.nmz generate an --top 3
+    jcheck "generate --top on the server, or refused by an older one" '("predict-ids" in caps and s["ok"] and \
+        len(s["chosen"]) == 1 and len(s["next"]) == 3) or ("predict-ids" not in caps and not s["ok"] and \
+        "predict-ids" in s["error"]["message"])'
+    run ok --profile srv -m names.nmz predict an --top 12
+    jcheck "predict --top 12 on the server: twelve, or the older server's ten and its note in notes" \
+        '("count-options" in caps and len(s["next"]) == 12) or ("count-options" not in caps and \
+        len(s["next"]) == 10 and any("gives the 10 most likely only" in n for n in s.get("notes", [])))'
     run any --profile srv batch pause js
     run any --profile srv project show
     # (round 5e) a delete's list as data (--dry-run), and its refusal without --yes (--json cannot ask)

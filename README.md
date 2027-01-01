@@ -560,7 +560,10 @@ the training data: `train` stores the file's path and, for one-item-per-line
 data, a hash of every item in the model, so this works without the file;
 `--data FILE` uses another list), `--out FILE` (each result to a file;
 `{n}` its number with `--count`) and `--run CMD` (a command on this machine
-after each result, `{out}` its file). In the shell, `! COMMAND` runs a
+after each result, `{out}` its file). `generate TEXT --top N` builds the text
+one character or token at a time, chosen by you from the N most likely next
+ones (numbered, with their probabilities; 0, Ctrl-D or Ctrl-C ends and
+prints the text). In the shell, `! COMMAND` runs a
 command of the system's shell here. `show vocab` lists the characters with their
 counts. The perplexity e^loss reads as "as unsure as a uniform choice among
 that many characters".
@@ -1462,7 +1465,7 @@ is marked `[yours]`; the rest is still explained.
   `show device` / `show gates [--data FILE]` / `show attention [--data FILE] [--layer N --head H]` (without a
   text: an excerpt of the file the model was trained on) /
   `show sample N [--data SPEC]` / `show importance --data FILE`, `compare A.nmz B.nmz ... --text TEXT`,
-  `generate [--context N] [--no-cache]`,
+  `generate [--context N] [--no-cache]`, `generate TEXT --top N` (each next unit chosen from the N likeliest),
   `test DATA [--out FILE]`, `predict X... | --sample N | --rows FILE | --data FILE [--out FILE]`,
   `pack FILE.csv`, `reinit [SEED]`,
   `save [FILE] [--no-optimizer]`, `load FILE`, `clear`, `help [COMMAND]`.

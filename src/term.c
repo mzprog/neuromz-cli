@@ -25,6 +25,8 @@
 #define _DARWIN_C_SOURCE /* TIOCGWINSZ on macOS */
 #include <glob.h>
 #include <limits.h>
+#include <errno.h>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -184,6 +186,45 @@ void cli_on_sigint(void (*fn)(int)) {
 #endif
 }
 
+
+/* (round 6b) the same, and a read that waits for the terminal is broken off by Ctrl-C (POSIX: no SA_RESTART, so
+ * the read returns EINTR and the line read so far, or none, comes back): while the program waits for a choice */
+void cli_on_sigint_breaking(void (*fn)(int)) {
+#if defined(NMZ_POSIX)
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = fn ? fn : SIG_DFL;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGINT, &sa, NULL);
+#else
+    signal(SIGINT, fn ? fn : SIG_DFL);
+#endif
+}
+
+/* (round 6b) wait until the terminal has a line to read, or *stop is set (Ctrl-C): 1 a line, 0 stopped. A Ctrl-C
+ * just before the read began would not break it off (the signal came first): so the read waits here, looking at
+ * the flag every tenth of a second. A terminal (canonical mode) gives a line per read, so stdio holds nothing of
+ * the next one when a line begins. Windows: 1 (the read itself; its console ends a read at Ctrl-C) */
+int cli_wait_line(volatile sig_atomic_t *stop) {
+#if defined(NMZ_POSIX)
+    for (;;) {
+        struct pollfd p;
+        int r;
+        if (*stop) return 0;
+        p.fd = 0;
+        p.events = POLLIN;
+        p.revents = 0;
+        r = poll(&p, 1, 100);
+        if (*stop) return 0;
+        if (r > 0) return 1; /* (a line, the input's end or an error: the read tells which) */
+        if (r < 0 && errno != EINTR) return 1;
+    }
+#else
+    (void)stop;
+    return 1;
+#endif
+}
 
 /* the echo turned off by cli_echo(0), and the terminal's settings to put back */
 static volatile sig_atomic_t g_echo_off;

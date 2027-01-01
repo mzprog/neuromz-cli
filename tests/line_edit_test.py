@@ -37,7 +37,8 @@ def run(keys, cwd, wait=0.4):
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(cwd)
-        env = dict(os.environ, NO_COLOR="1", NEUROMZ_CLIENT_CONFIG=os.path.join(cwd, "client.conf"), TERM="xterm")
+        env = dict(os.environ, NO_COLOR="1", NEUROMZ_CLIENT_CONFIG=os.path.join(cwd, "client.conf"), HOME=cwd,
+                   TERM="xterm")
         os.execve(PROG, [PROG], env)
     out = b""
 
@@ -212,7 +213,7 @@ def screen_run(steps, cwd, width, colour=False):
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(cwd)
-        env = dict(os.environ, NEUROMZ_CLIENT_CONFIG=os.path.join(cwd, "client.conf"), TERM="xterm")
+        env = dict(os.environ, NEUROMZ_CLIENT_CONFIG=os.path.join(cwd, "client.conf"), HOME=cwd, TERM="xterm")
         env.pop("NO_COLOR", None)
         if not colour:
             env["NO_COLOR"] = "1"
@@ -430,6 +431,53 @@ with tempfile.TemporaryDirectory() as d:
     out, echo, status = generate(1000000, 2)
     check(b"QZQZ" not in out and echo and (status == 0 or os.WIFSIGNALED(status)),
           "a second Ctrl-C ends the program, the echo back (status %d)" % status)
+
+    # (round 6b) generate TEXT --top N in the shell: a number a line (a wrong one asked again), Ctrl-C ends the
+    # choosing with the text so far and the shell goes on; 0 ends it; Ctrl-D ends it and the shell still reads
+    out = run([b"load run.nmz\r", b"generate the --top 3\r", b"1\r", b"x\r", b"2\r", b"\x03", b"help\r",
+               b"generate the --top 2\r", b"0\r", b"generate qu --top 2\r", b"\x04", b"help\r"], d, wait=0.8)
+    check(out.count("Next (1-3, or 0 to end): ") >= 3 and "     1. " in out, "generate --top: the numbered list, asked")
+    check("'x' is not one of the numbers" in out, "generate --top: a wrong number refused, asked again")
+    check("Stopped (Ctrl-C)" in out and "The text (2 characters chosen):" in out,
+          "generate --top: Ctrl-C ends it with the text so far")
+    check(out.count(HELP_LINE) >= 2, "generate --top: the shell goes on after Ctrl-C and after Ctrl-D")
+    check("The text (0 characters chosen):\r\nthe" in out, "generate --top: 0 ends it, the text printed")
+    check("The text (0 characters chosen):\r\nqu" in out, "generate --top: Ctrl-D ends it, the text printed")
+
+    # ... and a one-shot command reading the terminal: Ctrl-C ends the choosing, prints the text, exits 0
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve(PROG, [PROG, "-m", os.path.join(d, "run.nmz"), "generate", "the", "--top", "2"], env)
+    out, t0, step = b"", time.time(), 0
+    while time.time() - t0 < 60:
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if r:
+            try:
+                data = os.read(fd, 65536)
+            except OSError:
+                break
+            if not data:
+                break
+            out += data
+        if step == 0 and out.count(b"Next (1-2, or 0 to end): ") == 1:
+            os.write(fd, b"2\r")
+            step = 1
+        elif step == 1 and out.count(b"Next (1-2, or 0 to end): ") == 2:
+            os.write(fd, b"\x03")
+            step = 2
+    for _ in range(50):  # (it ends at once; still running after 5 s more: a failure, and it is stopped)
+        done_pid, status = os.waitpid(pid, os.WNOHANG)
+        if done_pid:
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(pid, 9)
+        _, status = os.waitpid(pid, 0)
+        status = -1
+    os.close(fd)
+    check(step == 2 and b"Stopped (Ctrl-C)" in out and b"The text (1 character chosen):" in out and status == 0,
+          "generate --top in one command on a terminal: Ctrl-C ends it with the text, status 0 (step %d, status %d: %r)"
+          % (step, status, out[-300:]))
 
 print("%d failed" % fails)
 sys.exit(1 if fails else 0)

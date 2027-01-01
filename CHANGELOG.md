@@ -192,8 +192,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   wrote it, without its error's name (`--json`'s error object has it as
   `code`).
 
+- Round 6b: `generate TEXT --top N` builds a text one token (or character)
+  at a time, chosen by you: it shows the text so far and the N most likely
+  next units, numbered with their probabilities (a space `␣`, a line break
+  `⏎`, as `tokenize` shows them); a number adds that unit and the next list
+  follows; 0, Ctrl-D or Ctrl-C ends it and prints the whole text. An empty
+  line asks again; a number that is not in the list is refused in a
+  sentence and asked again. The numbers come from the terminal (also in the
+  shell) or from standard input, one a line. The options of a drawn text
+  (`--temperature`, `--top-k`, `--length`, `--seed`, ...) are refused with
+  it. On a server each choice goes to the server (`models.predict` with the
+  ids, capability `predict-ids`; nothing is downloaded); an older server
+  refuses it and the program says so. A model changed meanwhile (loaded
+  again, trained, its vocabulary edited) is refused on the next choice:
+  begin again. `--json`: one step with `top`, `prime`, `text`, `units`,
+  `ids`, `chosen`, `next` and `interrupted` (docs/JSON.md).
+
 ### Fixed
 
+- Round 6b: `generate` of a server's model took at most 16 `--stop` texts
+  (a limit of this program's, not the server's): any number now, as here.
+- Round 6b: `predict TEXT --top N` with N past 2^31 − 1 had `top` cut to
+  2147483647 in `--json`: it is N as asked now (any number; the list has the
+  model's units, at most).
+- Round 6b: a text holding the byte 0x00 (a byte-level BPE model can make
+  one) was cut there in `--json`: it is written whole, the byte as `\u0000`
+  (`generate`, here and on a server, and `generate --top`; `--out` writes
+  its bytes whole as well). Local `generate --count N` waits for the
+  library's byte lengths.
+- Round 6b: `predict TEXT --top N` on a server older than round 6a, which
+  gives its ten, had the note that says so in the text only: `--json` has it
+  in the step's `notes` now (it is a message on standard error, as every
+  note).
 - Round 6a: a delete that a job blocks (`models delete`, `datasets delete`,
   `datasets truncate`) is refused at once, before the y/n question. On a
   server without `delete-preview` (round 4a) `models delete` and

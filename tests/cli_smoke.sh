@@ -713,6 +713,14 @@ check 0 "^(only [0-9]* distinct item(s) after 200 attempts)$" env NEUROMZ_CLIENT
 check 0 "^(only [0-9]* distinct item(s) after 5000 attempts)$" "$B" -m "$T/n.nmz" generate --seed 7 --count 100 --length 1
 printf 'generate_attempts = 0\n' >"$T/att.conf"
 check 2 "^error: client.conf: generate_attempts is a whole number of tries an item, 1 or more, not '0'$" env NEUROMZ_CLIENT_CONFIG="$T/att.conf" "$B" -m "$T/n.nmz" generate --count 2
+# (round 6b) a text holding the byte 0x00 (a vocabulary that has it): written whole, as \u0000 in --json and
+# byte for byte by --out, one text or several
+printf 'a\000b\na\000b\n' >"$T/nul.txt"
+check 0 "" "$B" new text 8 8:embed 8 4:out --vocab "$T/nul.txt" --seed 1 -o "$T/nul.nmz"
+check 0 '"text": "a[^"]*\\u0000' "$B" --json -m "$T/nul.nmz" generate a --length 12 --seed 1 --temperature 3
+check 0 '"texts": \[{"seed": 1, "text": "[^"]*\\u0000.*"seed": 2, "text": "[^"]*\\u0000' "$B" --json -m "$T/nul.nmz" generate a --length 12 --count 2 --seed 1 --temperature 3
+check 0 "(13 bytes)" "$B" -m "$T/nul.nmz" generate a --length 12 --seed 1 --temperature 3 --out "$T/nul-out.txt"
+check 0 "^13$" sh -c "wc -c <'$T/nul-out.txt' | tr -d ' '" # (a and the 12 units: the bytes 0x00 among them)
 # 2.3.0: more --stop texts than 16, and a model of 1,002 blocks named whole (it was "block 4 x63": 64 items at most)
 check 0 "" "$B" -m "$T/n.nmz" generate --seed 7 --count 2 --stop a --stop b --stop c --stop d --stop e --stop f --stop g \
     --stop h --stop i --stop j --stop k --stop l --stop m --stop n --stop o --stop p --stop q --stop r
@@ -1090,6 +1098,20 @@ check 0 '"count": [0-9]*, "unknown": 0, "units": "tokens", "tokens": \[{"id": ' 
 check 1 "^error: usage: tokenize TEXT" "$B" -m "$T/b.nmz" tokenize
 check 0 "^The 3 most likely next tokens after \"User\":" "$B" -m "$T/b.nmz" predict User --top 3
 check 1 "^error: --top takes" "$B" -m "$T/b.nmz" predict User --top 0
+# (round 6b) generate TEXT --top N: a number a line from standard input; a wrong one asked again; 0 or the end ends it
+printf '1\nx\n\n2\n0\n' >"$T/top_in"
+check 0 "^The text (2 tokens chosen):$" "$B" -m "$T/b.nmz" generate User --top 3 <"$T/top_in"
+cp "$T/out" "$T/prev"; cp "$T/err" "$T/prev_err"
+check 0 "^     1\. .*%$" cat "$T/prev"
+check 0 "^Next (1-3, or 0 to end): 1$" cat "$T/prev"
+check 0 "^'x' is not one of the numbers: type 1 to 3 for the next token, or 0 to end$" cat "$T/prev_err"
+check 0 "^The text (0 tokens chosen):$" "$B" -m "$T/b.nmz" generate User --top 2 </dev/null
+check 0 '"chosen": \[{"choice": 1, "id": ' "$B" --json -m "$T/b.nmz" generate User --top 3 <"$T/top_in"
+check 0 "^The text (1 character chosen):$" sh -c 'printf "2\n" | "$0" -m "$1" generate an --top 4' "$B" "$T/n.nmz"
+check 1 "^error: --temperature does not apply with --top" "$B" -m "$T/b.nmz" generate User --top 3 --temperature 2 </dev/null
+check 1 "^error: --count does not apply with --top" "$B" -m "$T/b.nmz" generate User --count 2 --top 3 </dev/null
+check 1 "^error: --top takes any whole number of units" "$B" -m "$T/b.nmz" generate User --top -1 </dev/null
+check 1 "^error: generate --top needs a text model" "$B" -m "$T/xor.nmz" generate --top 3 </dev/null
 check 0 "^Vocabulary: 300 tokens (byte-level BPE" "$B" -m "$T/b.nmz" show vocab --full
 cp "$T/out" "$T/prev" # (the output above: a check writes $T/out anew)
 check 0 "^  \`vocab remove TOKEN...\` takes tokens out" cat "$T/prev"
@@ -2285,6 +2307,7 @@ show device
         check 1 "no capability vocab-review" "$B" --profile srv -m sm-bpe vocab remove He --yes
         check 1 "no capability vocab-review" "$B" --profile srv new text 64 16:embed 16:heads=2 300:out --vocab "$T/dlg.txt" --bpe 300 --required "$T/req.txt" --name sm-req
         check 0 "gives the 10 most likely only (no capability count-options)" "$B" --profile srv -m sm-bpe predict User --top 12
+        check 0 '"notes": \[".*gives the 10 most likely only' "$B" --json --profile srv -m sm-bpe predict User --top 12
         check 1 "no capability count-options" "$B" --profile srv -m sm-bpe test "$T/dlg.txt" --confusion-max 5
         check 1 "no capability batch-pause" "$B" --profile srv batch pause sm-bpe
     else
@@ -2316,6 +2339,34 @@ show device
         "$B" --profile srv jobs wait sm-vp >/dev/null 2>&1 # (until the cancelled stage has stopped: its end, whatever)
         check 0 "Deleted model sm-vp" "$B" --profile srv models delete sm-vp --yes
         check 0 "Deleted model sm-req" "$B" --profile srv models delete sm-req --yes
+    fi
+    # (round 6b) any number of --stop texts on a server too (it was at most 16 here; a server before generate-2
+    # takes one)
+    S20=""
+    for w in a b c d e f g h i j k l m n o p q r s t; do S20="$S20 --stop $w"; done
+    "$B" --json --profile srv show server --full >"$T/lacks" 2>/dev/null
+    if grep -q '"lacks": \[[^]]*"generate-2"' "$T/lacks"; then
+        check 1 "no capability generate-2" "$B" --profile srv -m sm-bpe generate User --length 8 --seed 1 $S20
+    else # (this build's server takes any number; an older one has a limit of its own, said in its words)
+        count=$((count + 1))
+        if "$B" --profile srv -m sm-bpe generate User --length 8 --seed 1 $S20 >"$T/s20.out" 2>"$T/s20.err"; then :
+        elif grep -q '^error: server 127.0.0.1:[0-9]*: stop is a str or a list of at most 16 str$' "$T/s20.err"; then :
+        else
+            echo "FAIL 20 --stop texts on the server: $(cat "$T/s20.err")"
+            fails=$((fails + 1))
+        fi
+    fi
+    printf '1\n2\n0\n' >"$T/top_in"
+    if "$B" --json --profile srv show server --full 2>/dev/null | grep -q '"lacks": \[[^]]*"predict-ids"'; then
+        check 1 "no capability predict-ids" "$B" --profile srv -m sm-bpe generate User --top 3 <"$T/top_in"
+        check 1 "no capability predict-ids" "$B" --json --profile srv -m sm-bpe generate User --top 3 <"$T/top_in"
+    else
+        check 0 "^The text (2 tokens chosen):$" "$B" --profile srv -m sm-bpe generate User --top 3 <"$T/top_in"
+        cp "$T/out" "$T/prev"
+        check 0 "^Next (1-3, or 0 to end): 2$" cat "$T/prev"
+        check 0 '"chosen": \[{"choice": 1, "id": ' "$B" --json --profile srv -m sm-bpe generate User --top 3 <"$T/top_in"
+        check 0 "^The text (0 tokens chosen):$" "$B" --profile srv -m sm-bpe generate --top 2 </dev/null
+        check 1 "^error: --seed does not apply with --top" "$B" --profile srv -m sm-bpe generate User --top 3 --seed 1 </dev/null
     fi
     check 0 "Deleted model sm-bpe" "$B" --profile srv models delete sm-bpe --yes
     kill "$SRV_PID" 2>/dev/null

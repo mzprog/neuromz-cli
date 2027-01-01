@@ -230,6 +230,29 @@ model: `items` (`text`, `known`). A diffusion model: `seed` and `files` (the PNG
 {"step": "generate", "ok": true, "items": [{"text": "ubJRisYxAMNPRRaKYKtFugNhJstgkqBzHzWaDOHHhrvR", "known": false}, "..."]}
 ```
 
+`generate TEXT --top N` (the text chosen one unit at a time, round 6b) is one step like any other, written
+when the choosing ends (the run's object has no line per choice: `--json` prints one object, `--jsonl` one line
+per command): `top`, `prime`, `text` (the whole text: the prime and the units chosen), `units` (`"tokens"` or
+`"characters"`), `ids` (the text's unit ids, the prime's and then the chosen ones), `chosen` (each choice in
+order: `choice`, its number in the list, `id`, `text` (the unit as `tokenize` shows it, `␣` a space),
+`bytes` (hex), `p`), `next` (the list it ended at: `id`, `text`, `bytes`, `p`) and `interrupted` (`true` when
+Ctrl-C ended it). The numbers are read from standard input, one a line; the lists and the questions are not
+in the object (they are the text mode's), and a line that is no number of the list is in the step's `notes`.
+
+```text
+$ printf '2\n1\n0\n' | neuromz --json -m names.nmz generate an --top 3
+```
+
+```json
+{"step": "generate", "ok": true, "top": 3, "prime": "an", "text": "andd", "units": "characters", "ids": [1, 10, 4, 4],
+ "chosen": [{"choice": 2, "id": 4, "text": "d", "bytes": "64", "p": 0.21001558123852121},
+            {"choice": 1, "id": 4, "text": "d", "bytes": "64", "p": 0.50151769814947544}],
+ "next": [{"id": 4, "text": "d", "bytes": "64", "p": 0.50723922895733298}, {"id": 6, "text": "f", "bytes": "66", "p": 0.087810737016973089},
+          {"id": 0, "text": "⏎", "bytes": "0a", "p": 0.076867403278408991}]}
+```
+
+(a small character model of a few names, trained a little: its probabilities.)
+
 ### `compare`
 
 `models` (`file`, `kind`, `last_loss`, `h_left`: what is left of the
@@ -367,6 +390,12 @@ text model (`text`, `top`, `next` `[{"id"?, "text", "p"}]`), `show vocab --full`
 `batch resume` (`batch`, `model`?, `paused` / `resumed`: the job ids), `status --export` (`export`, `format`,
 `stages`, `rows`, `batch`?), `project set` (`project`, `description`). A train step with several `--val-file` has
 `val_losses` and `val_accuracies` (each file's, at the kept epoch), and its `history` epochs too.
+
+**2.3.0, round 6b.** `generate TEXT --top N` (above: `top`, `prime`, `text`, `units`, `ids`, `chosen`, `next`,
+`interrupted`?). `predict TEXT --top N` on a server older than round 6a (which gives its ten) has the note that
+says so in the step's `notes`, as the text mode says it (it was printed in the text only). `predict`'s `top` is N as asked,
+past 2^31 too (it was cut at 2147483647). A text that holds the byte 0x00 (a byte-level BPE model can make one) is
+written whole, the byte as `\u0000` (it was cut there).
 
 ## Changes from 2.0.0
 
