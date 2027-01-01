@@ -721,6 +721,21 @@ check 0 '"text": "a[^"]*\\u0000' "$B" --json -m "$T/nul.nmz" generate a --length
 check 0 '"texts": \[{"seed": 1, "text": "[^"]*\\u0000.*"seed": 2, "text": "[^"]*\\u0000' "$B" --json -m "$T/nul.nmz" generate a --length 12 --count 2 --seed 1 --temperature 3
 check 0 "(13 bytes)" "$B" -m "$T/nul.nmz" generate a --length 12 --seed 1 --temperature 3 --out "$T/nul-out.txt"
 check 0 "^13$" sh -c "wc -c <'$T/nul-out.txt' | tr -d ' '" # (a and the 12 units: the bytes 0x00 among them)
+# (round 6c) train --sample prints the sample whole, a byte 0x00 in it too (printf's %s ended it there)
+i=0; while [ $i -lt 10 ]; do printf 'a\000b\nU:A:\n'; i=$((i + 1)); done >"$T/nul2.txt"
+check 0 "" "$B" new text 64 8:embed 8 7:out --vocab "$T/nul2.txt" --seed 1 -o "$T/nul2.nmz"
+"$B" -m "$T/nul2.nmz" train "$T/nul2.txt" --epochs 1 --sample a --sample-length 30 >"$T/smp" 2>&1
+check 0 "" sh -c "tr '\\000' '@' <'$T/smp' | grep -q 'sample after epoch 1: a.*@.'"
+# (round 6c) chat's history keeps the answers whole, a byte 0x00 in them too: the next turn's prompt holds the whole
+# answer, so the session's cache gives more of it than the bytes before the 0x00 (the history was cut there)
+check 0 "" "$B" -m "$T/nul2.nmz" set chat-user U: chat-agent A: -o "$T/nulc.nmz"
+"$B" --json -m "$T/nulc.nmz" chat --say a --say b --length 10 --temperature 3 --seed 1 >"$T/chat0" 2>&1
+command -v python3 >/dev/null 2>&1 && check 0 "" python3 -c '
+import json, sys
+t = json.load(open(sys.argv[1], encoding="utf-8"))["steps"][-1]["turns"]
+a = t[0]["agent"]
+assert "\x00" in a, t
+assert t[1]["cached"] > len("U:a\nA:") + a.index("\x00") + 1, t' "$T/chat0"
 # 2.3.0: more --stop texts than 16, and a model of 1,002 blocks named whole (it was "block 4 x63": 64 items at most)
 check 0 "" "$B" -m "$T/n.nmz" generate --seed 7 --count 2 --stop a --stop b --stop c --stop d --stop e --stop f --stop g \
     --stop h --stop i --stop j --stop k --stop l --stop m --stop n --stop o --stop p --stop q --stop r
@@ -1126,6 +1141,41 @@ check_not 0 '"also_gone"' "$B" --json -m "$T/b.nmz" vocab remove "$TOK" --yes
 check 0 "removed so far: " "$B" -m "$T/b-rm.nmz" show vocab --full
 check 1 "is one of the 256 byte tokens" "$B" -m "$T/b.nmz" vocab remove a --yes   # (the library's sentence, as written)
 check 1 "has no token 'nosuch'" "$B" -m "$T/b.nmz" vocab remove nosuch --yes
+# (round 6c) the network explorer's views: the stages, a slice of a stage's weights, the values of a text's pass
+check 0 "^The network in 5 stages, a neuron for each position of the text" "$B" -m "$T/n.nmz" show stages
+check 0 "^      2  layer 2 · rnn  *128  1  *16  dense  *yes  *yes  *tanh$" "$B" -m "$T/n.nmz" show stages
+check 0 '"stages": \[{"stage": 1, "name": "layer 1 · embedding", "layer": 0, "source": 0, "units": 16, "inputs": 53, "links": "table"' "$B" --json -m "$T/n.nmz" show stages
+check 0 "^  neurons 1-2 of 128, inputs 1-3 of 16$" "$B" -m "$T/n.nmz" show weights --stage 2 --units 1-2 --inputs 1-3
+check 0 '"units": \[1, 2\], "inputs": \[1, 3\], "bias": \[[^]]*\], "weights": \[\[' "$B" --json -m "$T/n.nmz" show weights --stage 2 --units 1-2 --inputs 1-3
+check 0 "^  neurons 1-16 of 16, tokens 0-2 of the 53 (ids)$" "$B" -m "$T/n.nmz" show weights --stage 1 --tokens 0-2 --full
+check 0 "^  neurons 5-5 of 128, inputs 1-12 of 16 (--units A-B, --inputs C-D, --full: all)$" "$B" -m "$T/n.nmz" show weights --stage 'layer 2 · rnn' --units 5
+check 0 "^  neurons 5-5 of 128, inputs 1-12 of 16 (" "$B" -m "$T/n.nmz" show weights --stage 'LAYER 2 . RNN' --units 5
+check 0 "^      2  layer 2 . rnn  *128 " "$B" --ascii -m "$T/n.nmz" show stages    # (--ascii: the names' · as .)
+check 0 "^The text in 3 tokens: a \\\\n b$" "$B" --ascii -m "$T/n.nmz" show values --text 'a\nb' --stage 2
+check 1 "^error: --stage 9: this network has stages 1 to 5 (see \`show stages\`)$" "$B" -m "$T/n.nmz" show weights --stage 9
+check 1 "this network has no stage of that name" "$B" -m "$T/n.nmz" show weights --stage 'layer 7'
+check 1 "give --tokens" "$B" -m "$T/n.nmz" show weights --stage 1 --inputs 1-2
+check 1 "^error: --units 0-3:" "$B" -m "$T/n.nmz" show weights --stage 2 --units 0-3
+check 1 "^error: --units 3-200: give a range A-B (or one number) of 1 to 128$" "$B" -m "$T/n.nmz" show weights --stage 2 --units 3-200
+check 1 "--stage" "$B" -m "$T/n.nmz" show weights --units 1-2 --stage
+check 0 "^The text in 3 tokens: a n n$" "$B" -m "$T/n.nmz" show values --text ann --stage 2 --units 1-3
+check 0 "^  at position 2 (from 0): n$" "$B" -m "$T/n.nmz" show values --text ann --stage 2 --units 1-3
+check 0 "^  at position 0 (from 0): a$" "$B" -m "$T/n.nmz" show values --text ann --pos 0 --stage 2
+check 0 "^The text in 3 tokens: a ⏎ b$" "$B" -m "$T/n.nmz" show values --text 'a\nb' --stage 2    # (\n as a line break, as generate's)
+check 0 '"text": "ann", "tokens": \["a", "n", "n"\], "pos": 2, "stage": 2, "name": "layer 2 · rnn", "activation": "tanh", "units": \[1, 2\], "input": \[' "$B" --json -m "$T/n.nmz" show values --text ann --stage 2 --units 1-2
+check 1 "needs the text" "$B" -m "$T/n.nmz" show values --stage 2
+check 1 "position" "$B" -m "$T/n.nmz" show values --text ann --pos 3 --stage 2
+check 1 "^error: no model" "$B" show stages
+check 0 "^  neurons 1-2 of 128, inputs 1-3 of 16$" "$B" show weights --stage 2 --units 1-2 --inputs 1-3 --file "$T/n.nmz"    # (a file, slice by slice)
+check 0 "^The text in 2 tokens: a n$" "$B" show values --text an --stage 5 --file "$T/n.nmz"
+check 1 "^error: the model file: no file .*none.nmz$" "$B" show stages --file "$T/none.nmz"
+check 0 "" "$B" new 4 8:relu 3:softmax --loss ce --seed 1 -o "$T/ex4.nmz"
+check 0 "^The sample's 4 numbers$" "$B" -m "$T/ex4.nmz" show values 1 2 3 4 --stage 1
+check 0 '"inputs": \[1, 2, 3, 4\]' "$B" --json -m "$T/ex4.nmz" show values 1 2 3 4 --stage 1
+check 1 "4 numbers" "$B" -m "$T/ex4.nmz" show values 1 2 3 --stage 1
+check 0 "^  neurons 1-8 of 8, inputs 2-3 of 4$" "$B" -m "$T/ex4.nmz" show weights --stage 1 --inputs 2-3
+printf 'show stages\nshow weights --stage 2 --units 1\nshow values 1 0 1 0 --stage 2\n' >"$T/ex.in"
+check 0 "^The sample's 4 numbers$" "$B" -m "$T/ex4.nmz" <"$T/ex.in"    # (in a session too)
 # (round 6a) each validation file's loss; the fixed counts as options
 check 0 "" "$B" new 2 4 1 --seed 1 -o "$T/vp.nmz"
 check 0 "^  validation per file (the kept epoch):" "$B" -m "$T/vp.nmz" train examples/xor.csv --val-file examples/xor.csv --val-file examples/xor.csv --epochs 2
@@ -2367,6 +2417,27 @@ show device
         check 0 '"chosen": \[{"choice": 1, "id": ' "$B" --json --profile srv -m sm-bpe generate User --top 3 <"$T/top_in"
         check 0 "^The text (0 tokens chosen):$" "$B" --profile srv -m sm-bpe generate --top 2 </dev/null
         check 1 "^error: --seed does not apply with --top" "$B" --profile srv -m sm-bpe generate User --top 3 --seed 1 </dev/null
+    fi
+    # (round 6c) the network explorer on a server: slices only, the model never downloaded; an older server refuses
+    "$B" --json --profile srv show server --full >"$T/lacks" 2>/dev/null
+    if grep -q '"lacks": \[[^]]*"explore"' "$T/lacks"; then
+        check 1 "^error: server 127.0.0.1:[0-9]* runs .*, which is older than the network explorer: show stages needs a newer server$" "$B" --profile srv -m sm-bpe show stages
+        check 1 "older than the network explorer: show weights needs a newer server" "$B" --profile srv -m sm-bpe show weights --stage 2
+        check 1 "older than the network explorer: show values needs a newer server" "$B" --profile srv -m sm-bpe show values --text Hi --stage 2
+        check 1 '"hint": "update the server, or walk a model file here' "$B" --json --profile srv -m sm-bpe show stages
+    else
+        check 0 "^The network in [0-9]* stages" "$B" --profile srv -m sm-bpe show stages
+        check 0 "block 1 · attention q" "$B" --profile srv -m sm-bpe show stages
+        NEUROMZ_TIMING=1 "$B" --profile srv -m sm-bpe show weights --stage 'block 1 · ffn hidden' --units 1-2 --inputs 1-3 >"$T/xw.out" 2>"$T/xw.err"
+        check 0 "^  neurons 1-2 of [0-9]*, inputs 1-3 of 16$" cat "$T/xw.out"
+        check 0 "models.stage_weights: answered" cat "$T/xw.err"
+        check_not 0 "models.download\|models.parameters" cat "$T/xw.err"    # (the slice alone: the model is not fetched)
+        NEUROMZ_TIMING=1 "$B" --profile srv -m sm-bpe show values --text "User: Hi" --stage 3 --units 1-2 >"$T/xv.out" 2>"$T/xv.err"
+        check 0 "^The text in [0-9]* tokens: " cat "$T/xv.out"
+        check 0 "models.stage_values: answered" cat "$T/xv.err"
+        check_not 0 "models.download" cat "$T/xv.err"
+        check 0 '"links": "table"' "$B" --json --profile srv -m sm-bpe show weights --stage 1 --tokens 0-1 --units 1-2
+        check 1 "^error: --stage 99: this network has stages 1 to " "$B" --profile srv -m sm-bpe show weights --stage 99
     fi
     check 0 "Deleted model sm-bpe" "$B" --profile srv models delete sm-bpe --yes
     kill "$SRV_PID" 2>/dev/null

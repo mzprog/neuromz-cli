@@ -861,6 +861,33 @@ in a 4 MiB frame), the same numbers as locally; a row larger than a frame
 `predict --data` (a job) is faster still. A remote run says once where it
 runs (`=> server HOST:PORT (profile)`); `--quiet` never.
 
+**The network stage by stage** (round 6c; NeuroMZ Lab's network explorer
+draws the same numbers): `show stages` lists the network in stages, each a
+column of neurons: a layer, or a part of one (a Transformer block's layer
+norms, attention q, k and v, its output, its ffn layers). A stage reads
+another (its `reads` column, 0 the inputs) through its lines: `dense` (each
+neuron reads all the inputs), `one-to-one` (a layer norm's gain), `kernel`
+(a conv layer's filters), `table` (an embedding: a row for each token) or
+`none` (no weights of its own: an addition, a position encoding).
+
+    neuromz -m story.nmz show stages
+    neuromz -m story.nmz show weights --stage 'block 1 · ffn hidden' --units 1-4 --inputs 1-8
+    neuromz -m story.nmz show weights --stage 1 --tokens 0-9 --full
+    neuromz -m story.nmz show values --text "Once upon" --stage 7 --pos 0 --units 1-16
+    neuromz -m xor.nmz show values 1 0 --stage 1
+    neuromz show weights --stage 3 --file big.nmz
+
+Stages and neurons count from 1 (`--stage` takes the number or the name; a
+`.` stands for `·`), an embedding's token ids and the text's positions from
+0 (as `tokenize` shows them). `show values` prints each neuron's Input
+(what reaches it: the weighted sum before its bias, or the value it reads),
+Z (after the weights and the bias) and A (after the activation) for the
+token at `--pos` (the last by default). `--file FILE.nmz` reads a model file
+slice by slice without loading it, for a model too big to load (its values
+still need the whole model in memory once). On a server only the slice asked
+for comes back: nothing is downloaded (an older server cannot, and the
+program says so). `help show stages` has every option.
+
 **Every parameter**: `show weights` prints the first 12 columns of each
 matrix; `show weights --full` every column (in blocks of 12) and
 `show weights --out FILE.csv` every parameter as `layer,tensor,shape,index,value`
@@ -913,6 +940,7 @@ show ID` lists the groups finished so far and `jobs output ID` ranks them.
 | `show server`, `show progress-status`, `jobs`, `models`, `datasets`, `project`, `user`, `token`, `grant`, `revoke`, `quota`, `retention`, `settings` | the server's own (above) |
 | `show`, `show params`, `show vocab`, `show weights`, `show filters`, `show sample N` | shown here from the model's structure (its layers, shapes and vocabulary, no weights: 1.1 MiB for GPT-2 small instead of 476) and only the values the view prints; `show sample` predicts on the server |
 | `trace`, `step --verbose`, `compare` | the program's sample (and text) goes to the server, which makes the pass and the library's views (capability `trace-views`); only the printed lines come back (a 256-unit LSTM over 4 characters: 18 KB, not the 50 MB of every value), and `compare`'s numbers are computed there: the same output as locally. `--out FILE` writes every value, so those come back |
+| `show stages`, `show weights --stage S`, `show values` | the stages from the server, then only the slice of weights or values asked for (capability `explore`, round 6c); the model is never downloaded. An older server cannot, and the program says so; `--file FILE.nmz` reads a file here instead |
 | `show gates`, `show attention` | computed on the server (capability `model-inspect`) over `--text`, `--data FILE` (the excerpt is sent) or, without either, the model's training data on the server (the dataset its job trained on); only the numbers come back, printed as locally: the same output |
 | `step`, `gradcheck`, `compare NAME...`, `reinit`, `set` | on the server: `step` changes the model's current version in place, with no new version per step, and keeps its optimizer state, so the next step goes on from it; `set` (the training settings) is in place too, `reinit` makes a new version. The three are refused while a training job of the model is queued or running (`jobs wait ID` first). `gradcheck` and `compare` only read |
 | `chat` | a chat session on the server (capability `chat`): the same turns and answers as locally, streamed; the session computes on its device (`--device` or `set device`, else the server's default: its GPU where it has one) and keeps the model and its cache there between turns, until the chat ends (a session on the GPU holds it until then: `show device` counts them) |

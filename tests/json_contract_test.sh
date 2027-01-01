@@ -198,6 +198,29 @@ count=$((count + 1))
 if grep -q '"text": "an\\u0000"' "$T/out"; then echo "ok   ... written as \\u0000"; else echo "FAIL the NUL byte not as \\u0000"; fails=$((fails + 1)); fi
 run_in '1\n' fail -m names.nmz generate an --top 3 --temperature 2
 run_in '1\n' fail -m names.nmz generate an --top 0
+# (round 6c) the network explorer's views: the stages, a slice of a stage's weights, a text's values at a stage
+run ok -m names.nmz show stages
+jcheck "show stages: every stage with its numbers from 1" 'len(s["stages"]) == 5 and \
+    [x["stage"] for x in s["stages"]] == [1, 2, 3, 4, 5] and all(set(x) >= {"stage", "name", "layer", "source", \
+    "units", "inputs", "links", "kernel", "bias", "values", "activation"} for x in s["stages"]) and \
+    s["stages"][0]["links"] == "table" and s["stages"][1]["activation"] == "tanh" and s["stages"][1]["source"] == 1'
+run ok -m names.nmz show weights --stage 2 --units 3-4 --inputs 1-5
+jcheck "show weights --stage: the slice, a list of inputs a neuron, its biases" 's["stage"] == 2 and \
+    s["links"] == "dense" and s["units"] == [3, 4] and s["inputs"] == [1, 5] and len(s["weights"]) == 2 and \
+    all(len(w) == 5 for w in s["weights"]) and len(s["bias"]) == 2'
+run ok -m names.nmz show weights --stage 1 --tokens 0-2 --units 1
+jcheck "show weights of an embedding: token ids from 0" 's["tokens"] == [0, 2] and "inputs" not in s and \
+    s["units"] == [1, 1] and len(s["weights"]) == 1 and len(s["weights"][0]) == 3 and "bias" not in s'
+run ok -m names.nmz show values --text 'an\nb' --stage 2 --units 1-3
+jcheck "show values: the text, its tokens, the position, input/z/a" 's["text"] == "an\nb" and \
+    s["tokens"] == ["a", "n", "⏎", "b"] and s["pos"] == 3 and s["stage"] == 2 and s["activation"] == "tanh" and \
+    s["units"] == [1, 3] and all(len(s[k]) == 3 for k in ("input", "z", "a"))'
+run ok -m xor.nmz show values 1 0 --stage 1
+jcheck "show values of a model of numbers: the inputs" 's["inputs"] == [1, 0] and "text" not in s and len(s["a"]) == 4'
+run ok show weights --stage 3 --file names.nmz --units 1-2 --inputs 1-2
+run fail -m names.nmz show weights --stage 9
+run fail -m names.nmz show values --stage 2
+run fail show stages
 tok=$("$B" --json -m bpe.nmz show vocab --full 2>/dev/null | "$PY" -c '
 import json, sys
 d = json.load(sys.stdin)
@@ -448,6 +471,17 @@ print(json.dumps(st.get("capabilities", [])))' >"$T/caps.json"
     jcheck "predict --top 12 on the server: twelve, or the older server's ten and its note in notes" \
         '("count-options" in caps and len(s["next"]) == 12) or ("count-options" not in caps and \
         len(s["next"]) == 10 and any("gives the 10 most likely only" in n for n in s.get("notes", [])))'
+    # (round 6c) the network explorer on the server: its slices, or an older server's refusal in a sentence
+    run any --profile srv -m names.nmz show stages
+    jcheck "show stages on the server, or refused by an older one" '("explore" in caps and s["ok"] and \
+        len(s["stages"]) == 5) or ("explore" not in caps and not s["ok"] and \
+        "older than the network explorer" in s["error"]["message"])'
+    run any --profile srv -m names.nmz show weights --stage 2 --units 1-2 --inputs 1-3
+    jcheck "show weights --stage on the server" '("explore" in caps and s["units"] == [1, 2] and \
+        len(s["weights"][0]) == 3) or ("explore" not in caps and not s["ok"])'
+    run any --profile srv -m names.nmz show values --text anna --stage 5 --units 1-3
+    jcheck "show values on the server" '("explore" in caps and s["tokens"] == ["a", "n", "n", "a"] and \
+        len(s["a"]) == 3) or ("explore" not in caps and not s["ok"])'
     run any --profile srv batch pause js
     run any --profile srv project show
     # (round 5e) a delete's list as data (--dry-run), and its refusal without --yes (--json cannot ask)

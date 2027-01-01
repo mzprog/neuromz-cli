@@ -186,6 +186,32 @@ event with `type`, `layer`, and only what applies (`time_step`, `detail`,
 * `show importance`: `samples`, `repeats`, `base_loss`, `scale_ratio`,
   `groups` (`rank`, `name`, `inputs`, `delta`, `ci95`, `weight_rms`,
   `verdict`, `no_effect`, `repeats`?, `targets`?, `targets_ci95`?), `seeds`?, `target_base`?
+* `show stages` (round 6c, the network explorer's stages): `stages`
+  (`stage` from 1, `name`, `layer` from 0, `source`: the stage it reads, 0
+  the network's inputs, `units`, `inputs`, `links`: `"none"`, `"dense"`,
+  `"one_to_one"`, `"kernel"` or `"table"`, `kernel`, `bias`, `values`,
+  `activation`: its name or null)
+* `show weights --stage S`: `stage`, `name`, `links`, `kernel`, `units`
+  (`[first, last]`, from 1), `inputs` (`[first, last]`, from 1) or, for a
+  `table` stage (an embedding), `tokens` (`[first, last]`, token ids from
+  0), `bias` (a list, the neurons'; absent when the stage has none),
+  `weights` (a list a neuron: its inputs' weights, or a `kernel` stage's
+  filter's kernels channel after channel; absent for a stage with no
+  weights)
+* `show values --text T --stage S` (or `show values X1 ... Xn --stage S`
+  on a model of numbers): `text` (as read, `\n` a line break) or `inputs`,
+  `tokens` (the labels of the text's units), `pos` (from 0), `stage`,
+  `name`, `activation`, `units` (`[first, last]`), `input`, `z`, `a` (a
+  number a neuron each)
+
+```json
+{"step": "show weights", "ok": true, "stage": 2, "name": "layer 2 · rnn", "links": "dense", "kernel": 1,
+ "units": [3, 4], "inputs": [1, 3], "bias": [0, 0], "weights": [[0.041, -0.135, 0.2], [0.11, 0.093, -0.102]]}
+{"step": "show values", "ok": true, "text": "ann", "tokens": ["a", "n", "n"], "pos": 2, "stage": 2,
+ "name": "layer 2 · rnn", "activation": "tanh", "units": [1, 2], "input": [-0.2, 0.18], "z": [-0.16, 0.17],
+ "a": [-0.16, 0.168]}
+```
+
 * `show device`: `device`, `ready`, `requested`; with `--full` also
   `cpu_kernels`, `cpu_isa`, `gpu_driver`?, `cudnn`?, `protocol`. On a
   server: `device`, `ready`; with `--full` also `gpu_thread_states`?,
@@ -396,6 +422,11 @@ text model (`text`, `top`, `next` `[{"id"?, "text", "p"}]`), `show vocab --full`
 says so in the step's `notes`, as the text mode says it (it was printed in the text only). `predict`'s `top` is N as asked,
 past 2^31 too (it was cut at 2147483647). A text that holds the byte 0x00 (a byte-level BPE model can make one) is
 written whole, the byte as `\u0000` (it was cut there).
+
+**2.3.0, round 6c.** The network explorer's views, new steps: `show stages`, `show weights --stage S`, `show
+values` (above). On a server without the explorer (capability `explore`) they fail, the message saying the server
+is older. `chat`'s turns and `train --sample`'s samples are whole when they hold the byte 0x00 (the history and the
+sample were cut there).
 
 ## Changes from 2.0.0
 

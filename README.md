@@ -266,6 +266,7 @@ What works remotely:
 | `train`, `test`, `predict`, `generate` | run on the server, with every option; `train` shows the epochs live (events pushed by the server on the same connection) |
 | `trace`, `step --verbose`, `compare` | the server makes the pass and the library's views from the program's sample; only the printed lines (and `compare`'s numbers) come back: the same output as locally |
 | `show`, `show params`, `vocab`, `weights`, `filters`, `sample N` | shown here from the model's structure and the values each view prints, never a download (GPT-2 small: 1.1 MiB instead of 476); `show sample` predicts on the server |
+| `show stages`, `show weights --stage S`, `show values` | the network explorer's views: only the slice asked for comes back, never the model (an older server cannot, and the program says so) |
 | `show gates`, `show attention` | computed on the server over `--text`, `--data FILE` (the excerpt is sent) or the model's training data there; the numbers come back, printed as locally |
 | `show device` | the server's devices, memory and version |
 | `step`, `gradcheck`, `compare`, `reinit`, `set` | on the server: `step` changes the model's current version in place (no new version), its optimizer state kept with it; `set` too; `reinit` makes a new version; all three wait while a training job of the model is queued or running; `compare NAME...` takes models on the server |
@@ -1465,6 +1466,8 @@ is marked `[yours]`; the rest is still explained.
   `show device` / `show gates [--data FILE]` / `show attention [--data FILE] [--layer N --head H]` (without a
   text: an excerpt of the file the model was trained on) /
   `show sample N [--data SPEC]` / `show importance --data FILE`, `compare A.nmz B.nmz ... --text TEXT`,
+  `show stages` / `show weights --stage S [--units A-B] [--inputs C-D]` / `show values --text T --stage S
+  [--pos P]` (the network stage by stage, as Lab's network explorer draws it; `--file FILE.nmz` slice by slice),
   `generate [--context N] [--no-cache]`, `generate TEXT --top N` (each next unit chosen from the N likeliest),
   `test DATA [--out FILE]`, `predict X... | --sample N | --rows FILE | --data FILE [--out FILE]`,
   `pack FILE.csv`, `reinit [SEED]`,

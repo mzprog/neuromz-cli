@@ -207,8 +207,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   again, trained, its vocabulary edited) is refused on the next choice:
   begin again. `--json`: one step with `top`, `prime`, `text`, `units`,
   `ids`, `chosen`, `next` and `interrupted` (docs/JSON.md).
+- Round 6c: the network explorer's views, the numbers NeuroMZ Lab's
+  explorer draws. `show stages` lists the network in stages (a layer, or a
+  part of one: a Transformer block's layer norms, attention q, k, v, its
+  output and ffn layers), each with its neurons, the stage it reads, its
+  inputs, its lines (dense, one-to-one, kernel, table, none), bias and
+  activation. `show weights --stage S [--units A-B] [--inputs C-D |
+  --tokens C-D] [--full]` prints a slice of a stage's weights and biases
+  (S its number or its name; neurons and inputs from 1, an embedding's
+  token ids from 0). `show values --text T --stage S [--pos P] [--units
+  A-B]` runs a text through the model (`\n` a line break) and prints each
+  neuron's Input, Z and A at a token position (from 0, the last by
+  default); `show values X1 ... Xn --stage S` for a model of numbers.
+  `--file FILE.nmz` reads a model file slice by slice without loading it.
+  On a server only the slice comes back (capability `explore`: nothing is
+  downloaded); an older server cannot, and the program says so in a
+  sentence. `help show stages`; `--json` in docs/JSON.md.
 
 ### Fixed
+
+- Round 6c: `chat` kept each answer in its history only up to a byte 0x00
+  in it (a byte-level BPE model can make one), so the next turn's prompt
+  lost the rest: the history keeps the answers whole, here and on a server.
+- Round 6c: `train --sample` printed the sample only up to a byte 0x00 in
+  it, here and on a server (and in `jobs show`): it is printed whole.
+- Round 6c: `generate --new-only` (and the known items of `--data FILE`)
+  compared an item only up to a byte 0x00 in it: the whole item is compared.
 
 - Round 6b: `generate` of a server's model took at most 16 `--stop` texts
   (a limit of this program's, not the server's): any number now, as here.
