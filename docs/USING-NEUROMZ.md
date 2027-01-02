@@ -916,6 +916,83 @@ measured one after the other, each with all its repeats: Ctrl-C (or `jobs
 cancel`) keeps the groups finished by then, and while a job runs `jobs
 show ID` lists the groups finished so far and `jobs output ID` ranks them.
 
+### Retrieval: embeddings, collections, search, generate with context
+
+A text model gives a text's **embedding** (2.3.0, round 6d): the model's last
+hidden state at each token (what its output layer reads, after the final
+norm), their mean over every token (`--pool last`: the last token's), scaled
+to length 1. D values: a Transformer's width, an LSTM's hidden size.
+
+```sh
+neuromz -m story.nmz embed "Where is the cat?"            # the vector, comma-separated
+neuromz -m story.nmz embed --file note.txt --out note.vec  # into a file (one line)
+```
+
+A **collection** holds texts and their vectors, made by one model. Here it is
+a file `NAME.nmzc` (and `NAME.nmzc.hnsw`, its index once it is large); on a
+server it is in the current project, beside its datasets.
+
+```sh
+neuromz -m story.nmz collections create notes      # notes.nmzc, for this model
+neuromz collections add notes "The cat sat on the mat." "The dog ran away."
+neuromz collections add notes --file manual.txt --file 'docs/*.txt'   # cut into chunks
+neuromz collections show notes --items
+neuromz search notes "where is the cat" --k 5
+neuromz collections remove notes --source manual.txt   # a changed document: remove it, add it again
+neuromz collections delete notes                       # lists what it frees, asks y/n (--yes, --dry-run)
+```
+
+A file is cut into **chunks** of about `--chunk N` tokens of the model (256),
+neighbours sharing `--overlap N` (32); a chunk ends at a sentence or a line
+where it can. Each item keeps its text, its file and place (bytes, first
+line) and an id. The collection records its model (here: the model's file
+and a fingerprint of its vocabulary and layers): `search` and `add` use it
+without `-m`, and another model, or the same one grown to vectors of another
+size, is refused in a sentence that names both. A newer version with vectors
+of the same size is used (`show` says which versions made the vectors).
+
+`search` gives the nearest items by cosine similarity, best first, with
+their score, id and source. Below `collections.hnsw_min_items` items (20000)
+every vector is read (in blocks: a collection larger than memory too); from
+there the collection keeps an **HNSW index**, updated with each add and
+remove, and searches through it (`--exact` reads every vector anyway). The
+settings (`client.conf` here, the server's settings of the same names
+there): `collections.chunk_tokens`, `chunk_overlap`, `hnsw_min_items`,
+`hnsw_m` (16), `hnsw_ef_construction` (200), `hnsw_ef_search` (100),
+`hnsw_rebuild_removed` (20 %), `compact_removed` (30 %: removed items' space
+comes back), `search_k` (10) and `context_k` (4).
+
+**Generation with context (RAG)**: `generate "QUESTION" --context NAME
+[--k N]` searches the collection with the question, puts the nearest texts
+before it in the model's layout, lists the items it used, and generates;
+`chat --context NAME` does it for each line. The layout is stored with the
+model:
+
+```sh
+neuromz -m story.nmz set context-layout "Notes:\n{context}Question: {question}\nAnswer:" \
+    context-item "[{n}] {text}\n" context-k 3 -o story.nmz
+neuromz -m story.nmz generate "Where is the cat?" --context notes
+# Context: 3 items of collection notes (exact search):
+#   1. #12     0.8731  manual.txt:40
+#   ...
+neuromz -m story.nmz generate "Where is the cat?" --context notes --prompt-only   # the prompt alone
+```
+
+Defaults: layout `{context}{question}`, item `{text}\n\n` (`{n}`, `{text}`:
+the item's text without the line ends it ends with, so the default leaves
+one blank line after each, `{source}`, `{line}`, `{id}`, `{score}`). Items
+that do not fit the window with the question and the answer's room (the
+length, at most a third of the window) are dropped, the farthest first, and
+that is said. The window is the model's, or the smaller one given with
+`--window N` (or `--context N`) beside `--context NAME`:
+`generate "Q" --context notes --window 512`. The search
+uses the collection's own model; another model may generate. `--context N`
+(a whole number) is still generate's smaller window (`--window N` is its
+synonym), so a collection's name is never a plain number. On a server a file added goes up as a dataset does
+(its progress, resumable) and the server's collect job chunks, embeds and
+adds it, followed as `train` follows its job (`--detach` returns at once:
+`jobs wait ID`). An older server refuses each of these in a sentence.
+
 ## 7. What runs remotely
 
 | command | with a server profile |
@@ -943,6 +1020,7 @@ show ID` lists the groups finished so far and `jobs output ID` ranks them.
 | `show stages`, `show weights --stage S`, `show values` | the stages from the server, then only the slice of weights or values asked for (capability `explore`, round 6c); the model is never downloaded. An older server cannot, and the program says so; `--file FILE.nmz` reads a file here instead |
 | `show gates`, `show attention` | computed on the server (capability `model-inspect`) over `--text`, `--data FILE` (the excerpt is sent) or, without either, the model's training data on the server (the dataset its job trained on); only the numbers come back, printed as locally: the same output |
 | `step`, `gradcheck`, `compare NAME...`, `reinit`, `set` | on the server: `step` changes the model's current version in place, with no new version per step, and keeps its optimizer state, so the next step goes on from it; `set` (the training settings) is in place too, `reinit` makes a new version. The three are refused while a training job of the model is queued or running (`jobs wait ID` first). `gradcheck` and `compare` only read |
+| `embed`, `collections ...`, `search`, `generate --context NAME`, `chat --context NAME` | on the server (capability `collections`, round 6d): collections live in the current project; a file added is uploaded (resumable) and a `collect` job chunks and embeds it there; `--context`'s search is the server's, the layout is made here from the model's settings. An older server refuses each in a sentence |
 | `chat` | a chat session on the server (capability `chat`): the same turns and answers as locally, streamed; the session computes on its device (`--device` or `set device`, else the server's default: its GPU where it has one) and keeps the model and its cache there between turns, until the chat ends (a session on the GPU holds it until then: `show device` counts them) |
 | `import FILE\|DIR [--name NAME] [--overwrite]` | the files the import reads (the weights, `config.json`, the tokenizer's files) are uploaded, in pieces that resume after a lost connection, and imported on the server: the model a local import makes, byte for byte; NAME defaults to the folder's or file's name; a file the server holds already is not sent again |
 | `train FILE.csv` on a text model | the rows, as locally: uploaded as a csv dataset, each row input + output with the output counted |

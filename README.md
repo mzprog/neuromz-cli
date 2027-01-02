@@ -267,6 +267,7 @@ What works remotely:
 | `trace`, `step --verbose`, `compare` | the server makes the pass and the library's views from the program's sample; only the printed lines (and `compare`'s numbers) come back: the same output as locally |
 | `show`, `show params`, `vocab`, `weights`, `filters`, `sample N` | shown here from the model's structure and the values each view prints, never a download (GPT-2 small: 1.1 MiB instead of 476); `show sample` predicts on the server |
 | `show stages`, `show weights --stage S`, `show values` | the network explorer's views: only the slice asked for comes back, never the model (an older server cannot, and the program says so) |
+| `embed`, `collections`, `search`, `generate --context NAME`, `chat --context NAME` | collections of the current project on the server; a file added is uploaded (resumable) and chunked and embedded there by a `collect` job (an older server refuses in a sentence) |
 | `show gates`, `show attention` | computed on the server over `--text`, `--data FILE` (the excerpt is sent) or the model's training data there; the numbers come back, printed as locally |
 | `show device` | the server's devices, memory and version |
 | `step`, `gradcheck`, `compare`, `reinit`, `set` | on the server: `step` changes the model's current version in place (no new version), its optimizer state kept with it; `set` too; `reinit` makes a new version; all three wait while a training job of the model is queued or running; `compare NAME...` takes models on the server |
@@ -1388,6 +1389,26 @@ model writes the space itself. When the history no longer fits the
 context window, the oldest turns are dropped (and you are told). Defaults:
 the model's temperature, top-k 40 (`--temperature`, `--top-k`, `--seed`).
 `chat` runs in local mode.
+
+### Retrieval: answers from your own documents
+
+A text model also gives a text's **embedding** (the mean of its last hidden
+states, length 1), and a **collection** keeps texts with their vectors for a
+search by meaning; `generate --context` puts the nearest ones before the
+question (retrieval-augmented generation):
+
+```sh
+neuromz -m story.nmz collections create notes
+neuromz collections add notes --file manual.txt     # cut into chunks of 256 tokens, 32 shared
+neuromz search notes "how do I reset it" --k 5       # the nearest items, their score and source
+neuromz -m story.nmz generate "How do I reset it?" --context notes --k 4
+neuromz -m story.nmz chat --context notes
+```
+
+Locally a collection is a file `NAME.nmzc`; on a server it lives in the
+project. A large collection (20000 items by default) keeps an HNSW index and
+searches through it (`--exact` reads every vector). `help rag` has the
+layout of the prompt; [the guide](docs/USING-NEUROMZ.md) has the rest.
 
 ### Importing a model
 

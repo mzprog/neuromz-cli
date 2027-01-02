@@ -7,6 +7,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## 2.3.0 — unreleased
 
+### Added (round 6d: retrieval)
+
+- `embed TEXT` (or `--file FILE`): a text model's embedding of a text, the
+  mean of its last hidden states over the tokens (`--pool last`: the last
+  token's), length 1; printed, or written with `--out FILE`; `--json` has the
+  vector. Locally and on a server.
+- Collections, managed as datasets: `collections create|list|show|add|remove|
+  delete`. A collection holds texts and their vectors, made by one model: here
+  a file `NAME.nmzc`, on a server in the project. `collections add NAME TEXT...`
+  or `--file FILE...` (cut into chunks, `--chunk N` tokens, `--overlap N`;
+  ending at a sentence or a line where it can; each item keeps its text,
+  file, place and id). A file goes to a server as a dataset does, with its
+  progress and resumable, and the server's `collect` job embeds it
+  (`--detach`, `jobs wait`). Another model (`-m`, here or on a server), or
+  vectors of another size, is refused in a sentence. `delete` lists what it frees and asks (`--yes`,
+  `--dry-run`).
+- `search NAME TEXT [--k N] [--exact]`: the nearest items by cosine
+  similarity, with score, id and source. Exact below
+  `collections.hnsw_min_items` items (20000), through an HNSW index above;
+  the index's parameters are settings (client.conf here, the server's
+  settings there). `--json` has `search_ms`, the search's own time. In the
+  shell (and NeuroMZ Lab) the collection last searched here stays open with
+  its index loaded, so the next search does not read it again.
+- `generate QUESTION --context NAME [--k N]` and `chat --context NAME`: the
+  nearest items are put before the question in the model's layout (`set
+  context-layout`, `context-item`, `context-k`; `help rag`), those that do not
+  fit the window dropped, the farthest first; the items used are listed (and
+  in `--json`). `--prompt-only` gives the prompt without generating.
+  `--context N` (a number) is still the smaller window; `--window N` is a
+  new synonym of it, so the two read well together (`--context docs
+  --window 512`: the items fit the window used). `{text}` in the item is
+  the item's text without the line ends it ends with.
+- An older server refuses each of these in a sentence ("... which is older
+  than collections: ... needs a newer server").
+
 ### Changed
 
 - A training run of one epoch, local or on a server, measures its loss and
@@ -225,6 +260,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   sentence. `help show stages`; `--json` in docs/JSON.md.
 
 ### Fixed
+
+- (round 6d) `show values` of a model of numbers says the position it read (0)
+  for `--pos -1`, as Lab's explorer does (it echoed -1), locally and on a
+  server (an older server's -1 is resolved here).
+- (round 6d) A server's line-per-item model's items are printed whole when
+  they hold the byte 0x00 (they were cut there).
 
 - Round 6c: `chat` kept each answer in its history only up to a byte 0x00
   in it (a byte-level BPE model can make one), so the next turn's prompt

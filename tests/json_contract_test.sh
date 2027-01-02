@@ -221,6 +221,58 @@ run ok show weights --stage 3 --file names.nmz --units 1-2 --inputs 1-2
 run fail -m names.nmz show weights --stage 9
 run fail -m names.nmz show values --stage 2
 run fail show stages
+run ok -m xor.nmz show values 1 0 --stage 1
+jcheck "show values of a model of numbers: the position read, not -1 (round 6d)" 's["pos"] == 0'
+# (round 6d) embed, collections (here: files NAME.nmzc), search, generate and chat --context
+"$B" new text 64 8:embed 8:heads=2 96:out --seed 1 -o rag.nmz >/dev/null 2>&1   # (printable ASCII: a running text)
+run ok -m rag.nmz embed anna
+jcheck "embed: the model, D, the pool, the tokens, the vector" 's["dim"] == 8 and len(s["vector"]) == 8 and \
+    s["pool"] == "mean" and s["tokens"] == 4 and abs(sum(v * v for v in s["vector"]) - 1) < 1e-4'
+run ok -m rag.nmz embed anna --pool last --out emb.txt
+jcheck "embed --out: the file" 's["file"].endswith("emb.txt") and s["pool"] == "last"'
+run fail -m xor.nmz embed anna
+run ok -m rag.nmz collections create kb
+jcheck "collections create: the collection" 's["collection"]["name"] == "kb" and s["collection"]["dim"] == 8 and \
+    s["collection"]["items"] == 0 and s["collection"]["file"].endswith("kb.nmzc")'
+run fail -m rag.nmz collections create 7
+run ok collections add kb anna bob 'cara\ndan'
+jcheck "collections add TEXT...: the ids" 's["ids"] == [0, 1, 2] and s["added"] == 3 and s["collection"] == "kb"'
+run ok collections add kb --file names_en.txt --chunk 12 --overlap 2
+jcheck "collections add --file: each file's items and ids" 's["files"][0]["ok"] and s["files"][0]["first_id"] == 3 and \
+    s["bytes"] == s["files"][0]["bytes"] > 0 and \
+    s["added"] == s["files"][0]["items"] > 0 and s["files"][0]["last_id"] == 2 + s["added"]'
+run ok collections list
+jcheck "collections list" 'any(c["name"] == "kb" and c["items"] > 3 for c in s["collections"])'
+run ok collections show kb --items
+jcheck "collections show --items: the collection, its files, its items" 's["collection"]["name"] == "kb" and \
+    s["sources"][0]["items"] > 0 and s["items"][0] == {"id": 0, "source": "", "start": 0, "end": 0, "line": 0, \
+    "text": "anna"} and s["items"][2]["text"] == "cara\ndan"'
+run ok search kb anna --k 2
+jcheck "search: the hits, best first" 's["search"] == "exact" and s["k"] == 2 and len(s["hits"]) == 2 and \
+    s["hits"][0]["score"] >= s["hits"][1]["score"] and set(s["hits"][0]) == {"id", "score", "source", "start", \
+    "end", "line", "text"}'
+run fail search kb
+run ok -m rag.nmz generate anna --context kb --k 2 --length 4
+jcheck "generate --context: the items used, the prompt, the text" 's["context"]["collection"] == "kb" and \
+    len(s["context"]["items"]) + len(s["context"]["dropped"]) == 2 and s["prompt"].endswith("anna") and \
+    s["text"].startswith("anna")'
+run ok -m rag.nmz generate anna --context kb --prompt-only
+jcheck "generate --prompt-only: the prompt and its items, nothing generated" '"text" not in s and \
+    s["prompt"].endswith("anna") and "items" in s["context"]'
+run fail -m rag.nmz generate anna --k 2
+run ok -m rag.nmz set chat-user U: chat-agent A: context-k 1 -o ragc.nmz
+jcheck "set context-k: the context settings" 'd["steps"][1]["context_settings"] == {"layout": "", "item": "", "k": 1}'
+run ok -m ragc.nmz chat --context kb --say an --length 3
+jcheck "chat --context: each turn's items" 's["turns"][0]["user"] == "an" and \
+    len(s["turns"][0]["context"]["items"]) + len(s["turns"][0]["context"]["dropped"]) == 1'
+run ok collections remove kb 0 99999
+jcheck "collections remove" 's["removed"] == 1'
+run ok collections delete kb --dry-run
+jcheck "collections delete --dry-run: the list" 's["dry_run"] and s["items"][0]["name"] == "kb" and s["freed"] > 0'
+run fail collections delete kb
+run ok collections delete kb --yes
+jcheck "collections delete --yes" 's["deleted"] == ["kb"] and not s["dry_run"]'
+run fail search kb anna
 tok=$("$B" --json -m bpe.nmz show vocab --full 2>/dev/null | "$PY" -c '
 import json, sys
 d = json.load(sys.stdin)
@@ -482,6 +534,35 @@ print(json.dumps(st.get("capabilities", [])))' >"$T/caps.json"
     run any --profile srv -m names.nmz show values --text anna --stage 5 --units 1-3
     jcheck "show values on the server" '("explore" in caps and s["tokens"] == ["a", "n", "n", "a"] and \
         len(s["a"]) == 3) or ("explore" not in caps and not s["ok"])'
+    # (round 6d) collections on the server, or an older server's refusal in a sentence
+    run any --profile srv -m rag.nmz embed anna
+    jcheck "embed on the server, or refused by an older one" '("collections" in caps and s["ok"] and \
+        s["dim"] == 8 and len(s["vector"]) == 8) or ("collections" not in caps and not s["ok"] and \
+        "older than collections" in s["error"]["message"])'
+    run any --profile srv -m rag.nmz collections create jkb
+    jcheck "collections create on the server" '("collections" in caps and s["collection"]["name"] == "jkb" and \
+        s["collection"]["model"] == "rag") or ("collections" not in caps and not s["ok"])'
+    run any --profile srv collections add jkb anna bob
+    jcheck "collections add on the server" '("collections" in caps and s["ids"] == [0, 1]) or \
+        ("collections" not in caps and not s["ok"])'
+    run any --profile srv collections add jkb --file names_en.txt --chunk 12 --overlap 2
+    jcheck "collections add --file on the server: the upload, the collect job, its items" '("collections" in caps and \
+        s["files"][0]["ok"] and s["added"] > 0 and s["files"][0]["job"].startswith("j") and s["files"][0]["upload_bytes"] > 0 and \
+        s["upload_bytes"] == s["files"][0]["upload_bytes"] and s["upload_wire_bytes"] >= 0) or \
+        ("collections" not in caps and not s["ok"])'
+    run any --profile srv collections show jkb --items
+    run any --profile srv search jkb anna --k 2
+    jcheck "search on the server" '("collections" in caps and len(s["hits"]) == 2 and s["search"] == "exact") or \
+        ("collections" not in caps and not s["ok"])'
+    run any --profile srv -m rag.nmz generate an --context jkb --k 2 --length 3
+    jcheck "generate --context on the server" '("collections" in caps and s["context"]["collection"] == "jkb" and \
+        s["text"].startswith("an")) or ("collections" not in caps and not s["ok"])'
+    run any --profile srv -m rag.nmz generate an --context jkb --prompt-only
+    run any --profile srv collections delete jkb --dry-run
+    run fail --profile srv collections delete jkb
+    run any --profile srv collections delete jkb --yes
+    jcheck "collections delete on the server" '("collections" in caps and s["deleted"] == ["jkb"]) or \
+        ("collections" not in caps and not s["ok"])'
     run any --profile srv batch pause js
     run any --profile srv project show
     # (round 5e) a delete's list as data (--dry-run), and its refusal without --yes (--json cannot ask)
@@ -516,6 +597,9 @@ if [ -n "$SRV" ] && [ -n "$OLD_SRV" ] && [ -f "$OLD_SRV" ]; then
     run ok --profile old new 2 4 1 --name js
     run ok --profile old -m js train st1.csv st2.csv --stages --epochs 2
     run ok --profile old -m js train st1.csv st2.csv --stages --epochs 2 --detach
+    run fail --profile old collections list      # (round 6d) refused in a sentence: the server is older
+    jcheck "an older server: collections refused" '"older than collections" in d["error"]["message"]'
+    run fail --profile old -m js generate an --context jkb
 fi
 
 echo

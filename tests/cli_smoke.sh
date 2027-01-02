@@ -116,7 +116,7 @@ quote_check() { # quote_check PATTERN LINE [OPTIONS]: LINE in the shell (started
 # --- basics
 check 0 "^Models$" "$B" --help   # the commands by group, one line each
 # every command of `help` has its own help
-for c in new load save import show set reinit clear preset train test predict pack trace step gradcheck compare generate chat \
+for c in new load save import show set reinit clear preset train test predict pack trace step gradcheck compare generate chat embed collections search \
     status jobs datasets models batch project grant revoke user token quota retention settings release options version quit exit; do
     check 0 "^usage: \|Global options\|^  -m FILE" "$B" help "$c"
 done
@@ -1173,6 +1173,9 @@ check 0 "" "$B" new 4 8:relu 3:softmax --loss ce --seed 1 -o "$T/ex4.nmz"
 check 0 "^The sample's 4 numbers$" "$B" -m "$T/ex4.nmz" show values 1 2 3 4 --stage 1
 check 0 '"inputs": \[1, 2, 3, 4\]' "$B" --json -m "$T/ex4.nmz" show values 1 2 3 4 --stage 1
 check 1 "4 numbers" "$B" -m "$T/ex4.nmz" show values 1 2 3 --stage 1
+# (round 6d) a model of numbers: the position read is said as it is, not -1
+check 0 '"pos": 0, "stage": 1' "$B" --json -m "$T/ex4.nmz" show values 1 2 3 4 --stage 1
+check 0 '"pos": 0, "stage": 1' "$B" --json -m "$T/ex4.nmz" show values 1 2 3 4 --stage 1 --pos -1
 check 0 "^  neurons 1-8 of 8, inputs 2-3 of 4$" "$B" -m "$T/ex4.nmz" show weights --stage 1 --inputs 2-3
 printf 'show stages\nshow weights --stage 2 --units 1\nshow values 1 0 1 0 --stage 2\n' >"$T/ex.in"
 check 0 "^The sample's 4 numbers$" "$B" -m "$T/ex4.nmz" <"$T/ex.in"    # (in a session too)
@@ -1290,6 +1293,96 @@ if [ -n "${NEUROMZ_GPT2_DIR:-}" ] && [ -d "$NEUROMZ_GPT2_DIR" ]; then   # the or
 else
     echo "skip the import of GPT-2's files (set NEUROMZ_GPT2_DIR to its Hugging Face directory)"
 fi
+
+# --- (round 6d) embeddings, collections, search, generate and chat --context (here: files NAME.nmzc)
+check 0 "" "$B" new text 128 32:embed 32 96:out --length 12 --seed 1 -o "$T/rag.nmz"
+check 0 "" "$B" new text 128 48:embed 48 96:out --seed 1 -o "$T/rag2.nmz"
+check 0 "^Embedding of 11 tokens by .*rag.nmz (mean of the last hidden states, 32 values, length 1):$" "$B" -m "$T/rag.nmz" embed "hello world"
+check 0 '"dim": 32, "pool": "last", "tokens": 11, "vector": \[' "$B" --json -m "$T/rag.nmz" embed "hello world" --pool last
+check 0 "^Embedding of 11 tokens (mean, 32 values, length 1) -> " "$B" -m "$T/rag.nmz" embed "hello world" --out "$T/emb.txt"
+check 0 "" awk -F, 'NF != 32 { exit 1 }' "$T/emb.txt"
+printf 'one text\nof two lines\n' >"$T/emb-in.txt"
+check 0 "^Embedding of 22 tokens" "$B" -m "$T/rag.nmz" embed --file "$T/emb-in.txt"
+check 1 "^error: --pool is mean or last, not 'max'" "$B" -m "$T/rag.nmz" embed hi --pool max
+check 1 "makes no embedding" "$B" -m "$T/xor.nmz" embed hi
+check 1 "^error: usage: embed TEXT" "$B" -m "$T/rag.nmz" embed
+i=0
+while [ $i -lt 40 ]; do
+    printf 'Line %s of the notes. The cat sat on the mat number %s, and the dog ran far away.\n' "$i" "$i"
+    i=$((i + 1))
+done >"$T/notes.txt"
+check 0 "^Collection .*notes.nmzc: made by model .*rag.nmz (32 values a vector)" "$B" -m "$T/rag.nmz" collections create "$T/notes"
+check 1 "^error: collection .*notes.nmzc exists" "$B" -m "$T/rag.nmz" collections create "$T/notes"
+check 1 "^error: '123' is a plain number, which generate --context N reads as a smaller window" "$B" -m "$T/rag.nmz" collections create 123
+check 1 "" "$B" collections create "$T/nomodel"
+check 0 "^Added 3 texts to collection .*notes.nmzc: ids 0, 1, 2$" "$B" -m "$T/rag.nmz" collections add "$T/notes" "the cat" "a dog" 'two\nlines'
+check 0 "^Added .*notes.txt to collection .*notes.nmzc: [0-9]* items (ids 3 to [0-9]*)$" "$B" collections add "$T/notes" --file "$T/notes.txt" --chunk 60 --overlap 8
+check 1 "must be less than the chunk" "$B" collections add "$T/notes" --file "$T/notes.txt" --chunk 8 --overlap 8
+check 1 "are for files" "$B" collections add "$T/notes" "a text" --chunk 10
+check 1 "texts or files, not both" "$B" collections add "$T/notes" "a text" --file "$T/notes.txt"
+check 1 "its vectors were made by the model" "$B" -m "$T/rag2.nmz" collections add "$T/notes" "another model"
+check 0 "notes.nmzc .*rag.nmz" "$B" collections list "$T"
+check 0 '"collections": \[{"name": "notes", "file": ' "$B" --json collections list "$T"
+check 0 "^  items      [0-9]*, from 1 file$" "$B" collections show "$T/notes"
+check 0 "^    #0        (a text)  *the cat$" "$B" collections show "$T/notes" --items
+check 0 "^    #3 " "$B" collections show "$T/notes" --source "$T/notes.txt"
+check 0 "^The 3 nearest of .*notes to the text (exact search):$" "$B" search "$T/notes" "the cat sat" --k 3
+check 0 '"search": "exact", "k": 2, "search_ms": [0-9.e-]*, "hits": \[{"id": [0-9]*, "score": ' "$B" --json search "$T/notes" "the cat sat" --k 2
+check 1 "its vectors were made by the model" "$B" -m "$T/rag2.nmz" search "$T/notes" "cat"
+check 1 "^error: usage: search NAME" "$B" search "$T/notes"
+check 1 "^error: --k needs a whole number, 1 or more, not '0'" "$B" search "$T/notes" cat --k 0
+check 1 "^error: there is no collection at .*/none.nmzc (no such file)$" "$B" search "$T/none" cat
+check 1 "^error: there is no collection named 'none-here' in this folder (no file none-here.nmzc)$" "$B" search none-here cat
+# from its size setting on, an HNSW index: its search, and --exact all the same
+printf 'collections.hnsw_min_items = 5\n' >"$T/hnsw.conf"
+check 0 "(hnsw search)" env NEUROMZ_CLIENT_CONFIG="$T/hnsw.conf" "$B" search "$T/notes" "the cat sat" --k 3
+check 0 "(exact search)" env NEUROMZ_CLIENT_CONFIG="$T/hnsw.conf" "$B" search "$T/notes" "the cat sat" --k 3 --exact
+check 0 "^Added 1 text to collection" env NEUROMZ_CLIENT_CONFIG="$T/hnsw.conf" "$B" collections add "$T/notes" "the cat sat on the mat"
+check 0 "" test -f "$T/notes.nmzc.hnsw"   # (written by an add: a search reads the collection only)
+check 0 "its HNSW index [0-9.]* [KM]*i*B of it" env NEUROMZ_CLIENT_CONFIG="$T/hnsw.conf" "$B" collections show "$T/notes"
+check 0 "#[0-9]* *(a text) *the cat sat on the mat" env NEUROMZ_CLIENT_CONFIG="$T/hnsw.conf" "$B" search "$T/notes" "the cat sat on the mat" --k 1
+printf 'collections.hnsw_rebuild_removed = 0\n' >"$T/bad.conf"
+check 2 "collections.hnsw_rebuild_removed is a whole percentage, 1 to 100" env NEUROMZ_CLIENT_CONFIG="$T/bad.conf" "$B" search "$T/notes" cat
+# generate --context: the nearest texts before the question, in the model's layout (the defaults here)
+check 0 "^Context: 2 items of collection .*notes (exact search):$" "$B" -m "$T/rag.nmz" generate "Where is the cat?" --context "$T/notes" --k 2 --seed 1
+check 0 "^Where is the cat?" "$B" -m "$T/rag.nmz" generate "Where is the cat?" --context "$T/notes" --k 2 --seed 1
+check 0 '"context": {"collection": ".*notes", "search": "exact", "items": \[{"id": ' "$B" --json -m "$T/rag.nmz" generate "Where is the cat?" --context "$T/notes" --k 2 --seed 1
+check 0 '"prompt": ".*\\n\\n.*\\n\\nWhere is the cat?"' "$B" --json -m "$T/rag.nmz" generate "Where is the cat?" --context "$T/notes" --k 2 --prompt-only
+check_not 0 '"text": "Where is' "$B" --json -m "$T/rag.nmz" generate "Where is the cat?" --context "$T/notes" --k 2 --prompt-only
+check 0 "^Context: 1 item of collection" "$B" -m "$T/rag2.nmz" generate "Q?" --context "$T/notes" --k 1 --length 3 --continuation   # (the search by the collection's own model)
+check 0 "dropped, the farthest first" "$B" -m "$T/rag.nmz" generate "Where is the cat?" --context "$T/notes" --k 20 --length 40
+check 0 "" "$B" -m "$T/rag.nmz" generate "Q" --context 50 --length 3   # a whole number: the smaller window, as before
+check 0 "" "$B" -m "$T/rag.nmz" generate "Q" --window 50 --length 3    # (its synonym)
+check 1 "give the smaller window once" "$B" -m "$T/rag.nmz" generate "Q" --context "$T/notes" --window 50 --context 40
+check 1 "^error: --window needs a whole number of units, not 'x'$" "$B" -m "$T/rag.nmz" generate "Q" --window x
+check 0 "dropped, the farthest first: they do not fit the window" "$B" -m "$T/rag.nmz" generate "Where?" --context "$T/notes" --k 2 --window 20 --prompt-only
+check_not 0 '\\n\\n\\n' "$B" --json -m "$T/rag.nmz" generate "Where?" --context "$T/notes" --k 2 --prompt-only   # {text}: no trailing line ends
+check 1 "needs a question" "$B" -m "$T/rag.nmz" generate --context "$T/notes"
+check 1 "is for a drawn text, not --top" "$B" -m "$T/rag.nmz" generate Q --context "$T/notes" --top 3
+check 1 "is the number of items of --context COLLECTION" "$B" -m "$T/rag.nmz" generate Q --k 3
+check 1 "^error: --prompt-only prints the prompt" "$B" -m "$T/rag.nmz" generate Q --prompt-only
+# the layout: the model's settings, saved with it
+check 1 "has no {question}" "$B" -m "$T/rag.nmz" set context-layout "{context}"
+check 0 '^Context: layout "Notes:\\n{context}Q: {question}", item "\[{n}\] {text}\\n", k 2$' "$B" -m "$T/rag.nmz" set context-layout 'Notes:\n{context}Q: {question}' context-item '[{n}] {text}\n' context-k 2 chat-user "U: " chat-agent "A:" -o "$T/rag.nmz"
+check 0 '"prompt": "Notes:\\n\[1\] .*\\nQ: Where?"' "$B" --json -m "$T/rag.nmz" generate "Where?" --context "$T/notes" --prompt-only   # (a window of 64: one item fits)
+check 0 '^Context: layout the default' "$B" -m "$T/rag.nmz" set context-layout "" context-item "" context-k 0
+check 0 "^Context: 2 items of collection" "$B" -m "$T/rag.nmz" chat --context "$T/notes" --say "cat?" --say "dog?" --length 6
+check 0 '"turns": \[{"user": "cat?", "agent": ".*", "cached": [0-9]*, "context": {"collection": ' "$B" --json -m "$T/rag.nmz" chat --context "$T/notes" --say "cat?" --length 4
+check 1 "chat --context takes a collection, not a number" "$B" -m "$T/rag.nmz" chat --context 5 --say hi --length 4
+# remove, delete
+check 0 "^Removed 2 items from collection .*notes.nmzc$" "$B" collections remove "$T/notes" 0 1 999
+cp "$T/out" "$T/prev"
+check 0 "(1 of the ids given is not in it)" cat "$T/prev"
+check 1 "is not an item's id" "$B" collections remove "$T/notes" abc
+check 0 "^Removed [0-9]* items from collection .*notes.nmzc (those of .*notes.txt)$" "$B" collections remove "$T/notes" --source "$T/notes.txt"
+check 0 "^Would delete here:$" "$B" collections delete "$T/notes" --dry-run
+check 0 '"dry_run": true, "items": \[{"name": ".*notes", "file": ' "$B" --json collections delete "$T/notes" --dry-run
+check 1 "there is no terminal to ask on: nothing deleted" "$B" collections delete "$T/notes" </dev/null
+check 0 "" test -f "$T/notes.nmzc"
+check 0 "^Deleted collection .*notes.nmzc.$" "$B" collections delete "$T/notes" --yes
+check 0 "" test ! -f "$T/notes.nmzc"
+check 0 "" test ! -f "$T/notes.nmzc.hnsw"
+check 1 "there is no collection" "$B" collections delete "$T/notes" --yes
 
 # --- CIFAR-10 (only when `cmake --build build --target data-cifar10` has been run)
 check 0 "^Network: " "$B" new --preset cifar10-cnn --epochs 1 -o "$T/cf.nmz"
@@ -2439,6 +2532,64 @@ show device
         check 0 '"links": "table"' "$B" --json --profile srv -m sm-bpe show weights --stage 1 --tokens 0-1 --units 1-2
         check 1 "^error: --stage 99: this network has stages 1 to " "$B" --profile srv -m sm-bpe show weights --stage 99
     fi
+    # (round 6d) embeddings, collections, search and --context on a server: in its current project; an older server
+    # refuses each in a sentence
+    check 0 "" "$B" --profile srv new text 128 32:embed 32 96:out --length 12 --chat-user "U: " --chat-agent "A:" --seed 1 --name sm-rag
+    if grep -q '"lacks": \[[^]]*"collections"' "$T/lacks"; then
+        check 1 "^error: server 127.0.0.1:[0-9]* runs .*, which is older than collections: embed needs a newer server$" "$B" --profile srv -m sm-rag embed hi
+        check 1 "older than collections: collections create needs a newer server" "$B" --profile srv -m sm-rag collections create sm-notes
+        check 1 "older than collections: collections list needs a newer server" "$B" --profile srv collections list
+        check 1 "older than collections: collections add --file needs a newer server" "$B" --profile srv collections add sm-notes --file "$T/notes.txt"
+        check 1 "older than collections: search needs a newer server" "$B" --profile srv search sm-notes cat
+        check 1 "older than collections: collections delete needs a newer server" "$B" --profile srv collections delete sm-notes --yes
+        check 1 "older than collections: generate --context needs a newer server" "$B" --profile srv -m sm-rag generate Q --context sm-notes
+        check 1 "older than collections: chat --context needs a newer server" "$B" --profile srv -m sm-rag chat --context sm-notes --say hi
+        check 1 "older than collections: set context-layout, context-item or context-k needs a newer server" "$B" --profile srv -m sm-rag set context-k 2
+        check 1 '"hint": "update the server, or keep the collection here' "$B" --json --profile srv collections list
+        check 0 "" "$B" --profile srv -m sm-rag generate Q --context 20 --length 3   # (a window: as before)
+    else
+        check 0 "^Embedding of 2 tokens by sm-rag on server 127.0.0.1:[0-9]*" "$B" --profile srv -m sm-rag embed hi
+        "$B" --json --profile srv -m sm-rag embed "hello world" | sed 's/.*"vector": //' >"$T/emb-srv"
+        "$B" --json --profile srv -m sm-rag save "$T/smrag.nmz" >/dev/null 2>&1
+        "$B" --json -m "$T/smrag.nmz" embed "hello world" | sed 's/.*"vector": //' >"$T/emb-here"
+        check 0 "" cmp "$T/emb-srv" "$T/emb-here"   # the server's vector, the same as here
+        "$B" --profile srv new 2 4 1 --name sm-numr >/dev/null 2>&1
+        check 1 "makes no embedding\|not a text model" "$B" --profile srv -m sm-numr embed hi
+        "$B" --profile srv models delete sm-numr --yes >/dev/null 2>&1
+        check 0 "^Collection sm-notes in .* on server 127.0.0.1:[0-9]*: made by model sm-rag (32 values a vector)" "$B" --profile srv -m sm-rag collections create sm-notes
+        check 1 "has a collection named 'sm-notes'" "$B" --profile srv -m sm-rag collections create sm-notes
+        check 1 "plain number" "$B" --profile srv -m sm-rag collections create 42
+        check 1 "needs the model that makes the vectors" "$B" --profile srv collections create sm-none
+        check 0 "^Added 2 texts to collection sm-notes on server 127.0.0.1:[0-9]*: ids 0, 1$" "$B" --profile srv collections add sm-notes "the cat" 'a\ndog'
+        check 0 "^Added .*notes.txt to collection sm-notes on server 127.0.0.1:[0-9]*: [0-9]* items (ids 2 to [0-9]*)" "$B" --profile srv collections add sm-notes --file "$T/notes.txt" --chunk 60 --overlap 8
+        check 0 '"job": "j[0-9]*"' "$B" --json --profile srv collections add sm-notes --file "$T/notes.txt" --chunk 60 --overlap 8
+        check 0 'detached: `jobs wait j[0-9]*` follows it' "$B" --profile srv collections add sm-notes --file "$T/notes.txt" --detach
+        JC=$(awk '{for (i = 1; i <= NF; i++) if ($i ~ /^j[0-9]+$/) {print $i; exit}}' "$T/out")
+        check 0 "" "$B" --profile srv jobs wait "$JC"
+        check 0 "sm-notes .*sm-rag@" "$B" --profile srv collections list
+        check 0 "^  items      [0-9]*, from 1 file$" "$B" --profile srv collections show sm-notes
+        check 0 "^    #0 .*the cat$" "$B" --profile srv collections show sm-notes --items
+        check 0 "^The 3 nearest of sm-notes to the text (exact search on server 127.0.0.1:[0-9]*" "$B" --profile srv search sm-notes "the cat sat" --k 3
+        check 0 '"search": "exact", "k": 2, "model_version": [0-9]*, "search_ms": [0-9.e-]*, "hits": \[{"id": ' "$B" --json --profile srv search sm-notes "the cat sat" --k 2
+        check 1 "^error: collection 'sm-notes': its vectors were made by the model 'sm-rag', not by 'sm-bpe'" "$B" --profile srv -m sm-bpe collections add sm-notes "another model"
+        check 1 "not by 'sm-bpe'" "$B" --profile srv -m sm-bpe search sm-notes cat
+        check 1 "not by 'sm-bpe'" "$B" --profile srv -m sm-bpe collections add sm-notes --file "$T/notes.txt"
+        check 0 "^Context: [12] items* of collection sm-notes (exact search):$" "$B" --profile srv -m sm-rag generate "Where is the cat?" --context sm-notes --k 2 --seed 1
+        check 0 "^Where is the cat?" "$B" --profile srv -m sm-rag generate "Where is the cat?" --context sm-notes --k 2 --seed 1
+        check 0 '"prompt": ".*Where is the cat?"' "$B" --json --profile srv -m sm-rag generate "Where is the cat?" --context sm-notes --k 2 --prompt-only
+        check 0 '"context": {"collection": "sm-notes", "search": "exact", "items": \[{"id": ' "$B" --json --profile srv -m sm-rag generate "Where is the cat?" --context sm-notes --k 2 --seed 1
+        check 0 '^Context: layout "N:{context}Q:{question}", item the default .*, k 1$' "$B" --profile srv -m sm-rag set context-layout 'N:{context}Q:{question}' context-k 1
+        check 0 '"prompt": "N:.*Q:Where?"' "$B" --json --profile srv -m sm-rag generate "Where?" --context sm-notes --prompt-only
+        check 0 "^Context: 1 item of collection sm-notes" "$B" --profile srv -m sm-rag chat --context sm-notes --say "cat?" --length 4
+        check 0 "^Removed 1 item from collection sm-notes on server" "$B" --profile srv collections remove sm-notes 0
+        check 1 "" "$B" --profile srv collections remove sm-notes 0   # (none removed: the server says so)
+        check 0 "(those of .*notes.txt)" "$B" --profile srv collections remove sm-notes --source "$T/notes.txt"
+        check 0 "^Would delete on server\|collection *sm-notes" "$B" --profile srv collections delete sm-notes --dry-run
+        check 1 "nothing deleted" "$B" --profile srv collections delete sm-notes </dev/null
+        check 0 "Deleted" "$B" --profile srv collections delete sm-notes --yes
+        check 1 "" "$B" --profile srv search sm-notes cat
+    fi
+    check 0 "Deleted model sm-rag" "$B" --profile srv models delete sm-rag --yes
     check 0 "Deleted model sm-bpe" "$B" --profile srv models delete sm-bpe --yes
     kill "$SRV_PID" 2>/dev/null
     wait "$SRV_PID" 2>/dev/null

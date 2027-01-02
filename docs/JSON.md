@@ -279,6 +279,41 @@ $ printf '2\n1\n0\n' | neuromz --json -m names.nmz generate an --top 3
 
 (a small character model of a few names, trained a little: its probabilities.)
 
+### `embed`, `collections`, `search`, `--context` (2.3.0, round 6d)
+
+* `embed`: `model` (the model file here, its name on a server), `model_version` (a server's), `dim`, `pool`
+  (`"mean"` or `"last"`), `tokens` (the units read), `vector` (D numbers, length 1); with `--out`: `file`, `bytes`.
+* `collections create` and `collections show`: `collection`, the collection. Here: `name`, `file`, `model` (the model
+  file), `fingerprint`, `dim`, `items`, `removed`, `size` (bytes with the index), `indexed`, `index_size`,
+  `sources`, `next_id`, `created`, `changed` (unix seconds). On a server the server's object: `name`, `owner`,
+  `project`, `model`, `model_version`, `model_version_oldest`, `model_now` (`null`: the model is gone), `dim`,
+  `items`, `removed`, `size`, `index_size`, `indexed`, `sources`, `next_id`, `created`, `changed`, `writing` (the
+  collect job writing it, or `null`). `show` adds `sources` (`source`, `items`) and with `--items` `items` (`id`,
+  `source`, `start`, `end`, `line`, `text`; on a server `version` too).
+* `collections list`: `collections` (the collections, as above).
+* `collections add NAME TEXT...`: `collection`, `ids`, `added`. `collections add NAME --file FILE...`:
+  `collection`, `files` (`file`, `ok`, `items`, `first_id`, `last_id`; here `bytes`, the file's; on a server `job`,
+  `upload_bytes`, `upload_wire_bytes` and `ids`: `[[first, last], ...]`), `added`, the files' sum as the step's
+  `bytes` here and `upload_bytes` / `upload_wire_bytes` on a server (as train's), and `interrupted` when Ctrl-C
+  stopped it here (the items added stay); with `--detach` the job object and `detached`, as train's.
+* `collections remove`: `collection`, `removed`; on a server `missing` (the ids it did not have).
+* `collections delete`: as `models delete`: `dry_run`, `items` (`name`, `size`, `freed`, `items`; here `file`),
+  `freed`, and when it deleted `deleted` (the names). Without `--yes` nothing is deleted (it cannot ask).
+* `search`: `collection`, `search` (`"exact"` or `"hnsw"`), `k`, `model_version` (a server's), `search_ms` (the
+  search's own time, the embedding of the text not counted), `hits` (`id`,
+  `score`: the cosine similarity, `source`: `""` for a single text, `start`, `end`, `line`, `text`), best first.
+* `generate TEXT --context NAME`: generate's fields, plus `context` (`collection`, `search`, `items`: the hits used,
+  as `search`'s, `dropped`: the ids that did not fit the window) and `prompt` (the whole text the model read; `text`
+  is still the question and what followed). `--prompt-only`: `context` and `prompt` alone, nothing generated.
+* `chat --context NAME`: each turn of `turns` has `context` as above.
+* `set context-layout`, `context-item`, `context-k`: `context_settings` (`layout`, `item`, `k`; `""` and `0`: unset).
+
+```json
+{"step": "search", "ok": true, "collection": "notes", "search": "exact", "k": 2,
+ "hits": [{"id": 88, "score": 0.849700987, "source": "doc1.txt", "start": 2550, "end": 2588, "line": 12,
+           "text": "and on. Sat a hills rivers rivers sat "}, "..."]}
+```
+
 ### `compare`
 
 `models` (`file`, `kind`, `last_loss`, `h_left`: what is left of the
@@ -427,6 +462,12 @@ written whole, the byte as `\u0000` (it was cut there).
 values` (above). On a server without the explorer (capability `explore`) they fail, the message saying the server
 is older. `chat`'s turns and `train --sample`'s samples are whole when they hold the byte 0x00 (the history and the
 sample were cut there).
+
+**2.3.0, round 6d.** New steps: `embed`, `collections` (`create`, `list`, `show`, `add`, `remove`, `delete`),
+`search`, and `context` / `prompt` in `generate` and `chat`'s turns with `--context NAME` (above); `set` has
+`context_settings`. `show values` of a model of numbers has the position read in `pos` (0 for a stage of one
+position), not the -1 asked. On a server without collections (capability `collections`) the new steps fail, the
+message saying the server is older.
 
 ## Changes from 2.0.0
 
